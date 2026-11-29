@@ -65,7 +65,8 @@
     "test:amongus:extra-tasks-browser": "node scripts/check-amongus-extra-tasks-browser.mjs",
     "test:amongus:round-browser": "node --import tsx scripts/check-amongus-round-browser.mjs",
     "test:amongus:reliability-browser": "node scripts/check-amongus-reliability-browser.mjs",
-    "test:amongus:lobby-browser": "node scripts/check-amongus-lobby-browser.mjs"
+    "test:amongus:lobby-browser": "node scripts/check-amongus-lobby-browser.mjs",
+    "test:inline": "tsx scripts/check-inline-whisper-replay.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

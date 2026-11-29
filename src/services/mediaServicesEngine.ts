@@ -52,6 +52,8 @@ export interface WhisperRecord {
   openedBy: WhisperReader[];
   locked: boolean;
   createdAt: number;
+  /** Independent states for the inline choices sharing this secret. */
+  inlineChoices?: Partial<Record<WhisperMode, { openedBy: WhisperReader[]; locked: boolean }>>;
 }
 
 export interface PendingWhisperDraft {
