@@ -231,6 +231,7 @@ interface TelegramInlineQuery {
   from: TelegramUser;
   query: string;
   offset?: string;
+  chat_type?: 'sender' | 'private' | 'group' | 'supergroup' | 'channel';
 }
 
 interface TelegramUpdate {
@@ -4738,9 +4739,46 @@ export class TelegramBotManager {
     const uid = deployerId ? `|${deployerId}` : '';
 
     if (!q) {
-      // Telegram permits only one action button above inline results. A normal
-      // result sends a message, so use the private menu instead of fake cards.
-      await this.answerInlineQuery(iq.id, [], { text: '🤫 الهمسة وأقسام الألعاب', start_parameter: 'inline_menu' });
+      // Each article is sent as a message when selected. Its button performs
+      // the requested navigation; it cannot act directly from the result list.
+      // Telegram does not support switch_inline_query_current_chat in channels.
+      const canUseCurrentChat = iq.chat_type === 'private' || iq.chat_type === 'sender' ||
+        iq.chat_type === 'group' || iq.chat_type === 'supergroup';
+      const whisperButton = canUseCurrentChat
+        ? { text: '🤫 اكتب همستك', switch_inline_query_current_chat: 'همسة ' }
+        : { text: '🤫 اكتب همستك', switch_inline_query: 'همسة ' };
+      const results: any[] = [{
+        type: 'article', id: 'menu:whisper', title: '🤫 همسة',
+        description: 'تنشر رسالة بيها زر لكتابة الهمسة',
+        input_message_content: { message_text: '🤫 اكتب همستك من الزر' },
+        reply_markup: { inline_keyboard: [[whisperButton]] }
+      }];
+      const botUsername = await this.getBotUsername();
+      if (!botUsername || !/^[A-Za-z0-9_]{5,32}$/.test(botUsername)) {
+        // Never publish category buttons with broken or guessed bot URLs.
+        await this.answerInlineQuery(iq.id, results, { text: '🎮 أقسام الألعاب', start_parameter: 'inline_menu' });
+        return;
+      }
+      const sections = [
+        ['group', '🎉 الألعاب الجماعية'],
+        ['solo', 'الألعاب الفردية'],
+        ['duo', '👥 الألعاب الثنائية 1v1'],
+        ['team', '⚔️ ألعاب الفرق 2v2'],
+        ['team3', '🔥 ألعاب الفرق 3v3'],
+        ['team4', '🏰 ألعاب الفرق 4v4'],
+        ['interactive', '🎮 الألعاب التفاعلية']
+      ];
+      for (const [section, title] of sections) {
+        results.push({
+          type: 'article', id: `menu:${section}`, title,
+          description: 'تنشر رسالة بيها زر يفتح القسم بالخاص',
+          input_message_content: { message_text: title },
+          reply_markup: { inline_keyboard: [[{
+            text: 'افتح القسم بالخاص', url: `https://t.me/${botUsername}?start=inline_${section}`
+          }]] }
+        });
+      }
+      await this.answerInlineQuery(iq.id, results);
       return;
     }
 

@@ -26,9 +26,9 @@ globalThis.fetch = (async (input: any, init?: any) => {
 }) as typeof fetch;
 const bot: any = new TelegramBotManager('TEST:TOKEN', '42', true);
 const user = { id: 111, first_name: 'Owner', is_bot: false };
-const query = async (text: string) => {
+const query = async (text: string, chat_type?: string) => {
   calls.length = 0;
-  await bot.handleInlineQuery({ id: 'iq', from: user, query: text });
+  await bot.handleInlineQuery({ id: 'iq', from: user, query: text, chat_type });
   const call = calls.find(c => c.method === 'answerInlineQuery');
   assert(call, `missing inline response for ${text}`);
   return call.body;
@@ -39,11 +39,32 @@ const cb = (id: number, username: string, data: string, inline = 'inline-message
 const answer = () => calls.filter(c => c.method === 'answerCallbackQuery').at(-1)?.body;
 const lastEdit = () => calls.filter(c => c.method === 'editMessageText').at(-1)?.body;
 
-const home = await query('');
-assert.deepEqual(home.button, { text: '🤫 الهمسة وأقسام الألعاب', start_parameter: 'inline_menu' });
+const home = await query('', 'group');
+assert.equal(home.button, undefined, 'no combined switch-to-private button');
 assert(home.is_personal);
-assert.deepEqual(home.results, [], 'empty inline query must not publish menu items as messages');
-assert(!calls.some(c => c.method === 'sendMessage'));
+assert.deepEqual(home.results.map((r: any) => r.id), [
+  'menu:whisper', 'menu:group', 'menu:solo', 'menu:duo', 'menu:team', 'menu:team3', 'menu:team4', 'menu:interactive'
+]);
+assert.equal(home.results[0].title, '🤫 همسة');
+assert.equal(home.results[0].reply_markup.inline_keyboard[0][0].switch_inline_query_current_chat, 'همسة ');
+for (const result of home.results.slice(1)) {
+  assert.equal(result.type, 'article');
+  assert(result.input_message_content.message_text, 'selection sends a message');
+  assert.equal(result.reply_markup.inline_keyboard[0][0].url, `https://t.me/testbot?start=inline_${result.id.slice(5)}`);
+  assert(!JSON.stringify(result).includes('اللعب مرة أخرى'));
+}
+assert(!calls.some(c => c.method === 'sendMessage'), 'searching alone never sends a message');
+for (const chatType of ['channel', undefined]) {
+  const whisper = (await query('', chatType)).results[0].reply_markup.inline_keyboard[0][0];
+  assert.equal(whisper.switch_inline_query, 'همسة ', 'channels and unknown chats use the chat picker');
+  assert.equal(whisper.switch_inline_query_current_chat, undefined);
+}
+const originalUsername = bot.getBotUsername;
+bot.getBotUsername = async () => undefined;
+const fallback = await query('', 'group');
+assert.deepEqual(fallback.results.map((r: any) => r.id), ['menu:whisper']);
+assert.equal(fallback.button.start_parameter, 'inline_menu', 'no broken category links if getMe fails');
+bot.getBotUsername = originalUsername;
 
 const ownerBot: any = new TelegramBotManager('TEST:TOKEN', '42', true);
 calls.length = 0;
@@ -64,6 +85,10 @@ for (const section of ['group', 'duo', 'team', 'team3', 'team4']) {
   const sent = calls.find(c => c.method === 'sendMessage');
   assert(sent?.body.reply_markup.inline_keyboard.flat().some((x: any) => String(x.callback_data || '').startsWith('hub:g:')), section);
 }
+
+calls.length = 0;
+await ownerBot.handleMessage({ message_id: 3, date: 0, chat: { id: 42, type: 'private' }, from: { id: 42, first_name: 'Owner', is_bot: false }, text: '/start inline_interactive' });
+assert(calls.find(c => c.method === 'sendMessage')?.body.reply_markup.inline_keyboard[0][0].web_app.url.endsWith('/interactive'));
 
 calls.length = 0;
 await ownerBot.handleMessage({ message_id: 3, date: 0, chat: { id: 42, type: 'private' }, from: { id: 42, first_name: 'Owner', is_bot: false }, text: '/start inline_solo' });
