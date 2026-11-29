@@ -49,8 +49,8 @@ for (const [kind, label] of Object.entries(MEASUREMENT_GAMES)) {
   assert(menu.keyboard.flat().some((item: any) => item.callback_data === `hub:measure:${kind}` && item.text === label));
   const page = await bot.buildGamesMenu(`measure:${kind}`);
   assert.equal(page.text, `*${label}*`);
-  assert.equal(page.keyboard[0][0].switch_inline_query_chosen_chat.query, `measure ${kind}`);
-  await bot.handleInlineQuery({ id: 'iq', query: `measure ${kind}`, from: { id: 111, first_name: 'ناشر', last_name: 'الأول' } });
+  assert.equal(page.keyboard[0][0].switch_inline_query_chosen_chat.query, `!game measure ${kind}`);
+  await bot.handleInlineQuery({ id: 'iq', query: `!game measure ${kind}`, from: { id: 111, first_name: 'ناشر', last_name: 'الأول' } });
   assert.equal(result[0].title, label);
   assert.equal(result[0].description, undefined);
   assert.equal(result[0].input_message_content.message_text, `*${label}*`);
@@ -83,7 +83,7 @@ for (const [kind, label] of Object.entries(MEASUREMENT_GAMES)) {
     assert(allowed.includes(game.comments[index]), `${kind} comment must match its own percentage`);
   }
   assert.equal(edits.at(-1).parseMode, 'HTML');
-  assert.equal(edits.at(-1).keyboard[0][0].switch_inline_query_chosen_chat.query, `measure ${kind}`);
+  assert.equal(edits.at(-1).keyboard[0][0].switch_inline_query_chosen_chat.query, `!game measure ${kind}`);
   const text = edits.at(-1).text as string;
   assert(text.includes('<b>ناشر الأول</b>'));
   assert(text.includes('<b>ضيف ثاني</b>'));

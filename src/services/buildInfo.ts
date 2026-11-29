@@ -7,13 +7,14 @@
  * القاعدة: كل PR يغيّر `BUILD_TAG`. و`/version` بالبوت و`GET /version`
  * بالـWorker يعرضونه مع وقت أول تشغيل لهذي النسخة.
  */
-export const BUILD_TAG = '2026-10-20-inline-category-cards-v89';
+export const BUILD_TAG = '2026-10-20-inline-personal-whisper-v90';
 
 /** بصمة واجهة الألعاب، وليست نقطة دخول Worker مستقلة. */
 export const INTERACTIVE_APP_BUILD = '2026-10-20-amongus-lobby-solo-v73';
 
 /** ملخّص اللي بهذي النسخة — يظهر بـ /version حتى نتأكد إن الميزة موجودة. */
 export const BUILD_FEATURES: string[] = [
+  'همسات مباشرة وألعاب شخصية بالإنلاين',
   'بطاقات الهمسة وأقسام الألعاب بالإنلاين',
   'قائمة أقسام عادية بدل ميني آب الإنلاين',
   'قائمة الإنلاين وزر إعادة اللعب بعد النهاية',

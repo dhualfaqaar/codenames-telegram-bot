@@ -40,37 +40,60 @@ const answer = () => calls.filter(c => c.method === 'answerCallbackQuery').at(-1
 const lastEdit = () => calls.filter(c => c.method === 'editMessageText').at(-1)?.body;
 
 const home = await query('', 'group');
-assert.equal(home.button, undefined, 'no combined switch-to-private button');
+assert.equal(home.button, undefined);
 assert(home.is_personal);
-assert.deepEqual(home.results.map((r: any) => r.id), [
-  'menu:whisper', 'menu:group', 'menu:solo', 'menu:duo', 'menu:team', 'menu:team3', 'menu:team4', 'menu:interactive'
-]);
-assert.equal(home.results[0].title, '🤫 همسة');
-assert.equal(home.results[0].reply_markup.inline_keyboard[0][0].switch_inline_query_current_chat, 'همسة ');
-for (const result of home.results.slice(1)) {
-  assert.equal(result.type, 'article');
-  assert(result.input_message_content.message_text, 'selection sends a message');
-  assert.equal(result.reply_markup.inline_keyboard[0][0].url, `https://t.me/testbot?start=inline_${result.id.slice(5)}`);
-  assert(!JSON.stringify(result).includes('اللعب مرة أخرى'));
-}
-assert(!calls.some(c => c.method === 'sendMessage'), 'searching alone never sends a message');
-for (const chatType of ['channel', undefined]) {
-  const whisper = (await query('', chatType)).results[0].reply_markup.inline_keyboard[0][0];
-  assert.equal(whisper.switch_inline_query, 'همسة ', 'channels and unknown chats use the chat picker');
-  assert.equal(whisper.switch_inline_query_current_chat, undefined);
-}
-const originalUsername = bot.getBotUsername;
-bot.getBotUsername = async () => undefined;
-const fallback = await query('', 'group');
-assert.deepEqual(fallback.results.map((r: any) => r.id), ['menu:whisper']);
-assert.equal(fallback.button.start_parameter, 'inline_menu', 'no broken category links if getMe fails');
-bot.getBotUsername = originalUsername;
+assert.deepEqual(home.results.map((r: any) => r.id), ['whisper:hint']);
+assert(home.results[0].title.includes('اكتب همستك'));
+assert(!calls.some(c => c.method === 'sendMessage'), 'searching never publishes a message');
+
+// Prior statistics seed only known games; each player's counts and ordering are isolated.
+const favoritesBot: any = new TelegramBotManager('TEST:TOKEN', '42', true);
+const firstPerson = { id: 101, first_name: 'أول', is_bot: false };
+const second = { id: 202, first_name: 'ثاني', is_bot: false };
+const firstRecord = favoritesBot.trackUser(firstPerson, false);
+firstRecord.gqStats = { flags: { games: 3, wins: 1, points: 2 } };
+firstRecord.rpsGames = 1;
+const favoriteQuery = async (person: any) => {
+  calls.length = 0;
+  await favoritesBot.handleInlineQuery({ id: 'favorites', from: person, query: '' });
+  return calls.find(c => c.method === 'answerInlineQuery')?.body;
+};
+let favorites = await favoriteQuery(firstPerson);
+assert.deepEqual(favorites.results.map((r: any) => r.id), ['gq:flags:normal', 'rps:5']);
+assert.deepEqual((await favoriteQuery(second)).results.map((r: any) => r.id), ['whisper:hint']);
+const played = RPS.createGame('-100101', 'كروب', 15, '101');
+played.players = [{ id: '101', name: 'أول', score: 0 }, { id: '202', name: 'ثاني', score: 0 }];
+played.messageId = 99;
+await favoritesBot.paintRPSBoard(played);
+assert.equal(firstRecord.inlineGameUsage, undefined, 'a lobby is not a played game');
+played.status = 'playing';
+await favoritesBot.paintRPSBoard(played);
+await favoritesBot.paintRPSBoard(played);
+assert.equal(firstRecord.inlineGameUsage.rps.count, 2, 'one game is counted once on top of past statistics');
+assert.equal(firstRecord.inlineGameUsage.rps.query, 'rps 15');
+favorites = await favoriteQuery(firstPerson);
+assert.deepEqual(favorites.results.map((r: any) => r.id), ['gq:flags:normal', 'rps:15']);
+assert.deepEqual((await favoriteQuery(second)).results.map((r: any) => r.id), ['rps:15']);
+favoritesBot.rpsGames.set('-100101', played);
+const restoredFavorites: any = new TelegramBotManager('TEST:TOKEN', '42', true);
+restoredFavorites.importState(structuredClone(favoritesBot.exportState()));
+const restoredGame = restoredFavorites.rpsGames.get('-100101');
+assert(restoredGame);
+// When a board was saved, repainting it after restart cannot count it twice.
+await restoredFavorites.paintRPSBoard(restoredGame);
+assert.equal(restoredFavorites.users.get('101').inlineGameUsage.rps.count, 2);
+firstRecord.inlineGameUsage['gq:flags'] = { count: 2, lastUsed: 500, query: 'gq speed flags' };
+firstRecord.gqStats.flags.games = 2;
+firstRecord.inlineGameUsage.rps.lastUsed = 100;
+favorites = await favoriteQuery(firstPerson);
+assert.deepEqual(favorites.results.map((r: any) => r.id), ['gq:flags:speed', 'rps:15'], 'recent play breaks equal-count ties');
+assert(!favorites.results.some((r: any) => r.id.startsWith('menu:')));
 
 const ownerBot: any = new TelegramBotManager('TEST:TOKEN', '42', true);
 calls.length = 0;
 await ownerBot.handleMessage({ message_id: 1, date: 0, chat: { id: 42, type: 'private' }, from: { id: 42, first_name: 'Owner', is_bot: false }, text: '/start inline_menu' });
 const menuMessage = calls.find(c => c.method === 'sendMessage');
-assert.equal(menuMessage?.body.reply_markup.inline_keyboard[0][0].switch_inline_query, 'همسة ');
+assert.equal(menuMessage?.body.reply_markup.inline_keyboard[0][0].switch_inline_query, '');
 const menuButtons = menuMessage?.body.reply_markup.inline_keyboard.flat();
 for (const section of ['group', 'solo', 'duo', 'team', 'team3', 'team4']) {
   assert(menuButtons.some((x: any) => x.callback_data === `hub:${section}`), section);
@@ -98,14 +121,34 @@ assert(soloButtons.some((x: any) => x.callback_data === 'sg:new'));
 assert(soloButtons.some((x: any) => x.callback_data === 'ma:new'));
 assert(soloButtons.some((x: any) => new URL(x.web_app?.url || 'https://invalid.test/').pathname === '/sudoku'));
 
+// Every native game-page sharing button must still resolve without game-name search.
+const testedButtons = new Set<string>();
+for (const section of ['group', 'duo', 'team', 'team3', 'team4']) {
+  const page = await ownerBot.buildGamesMenu(section);
+  for (const button of page.keyboard.flat()) {
+    if (!String(button.callback_data || '').startsWith('hub:g:')) continue;
+    const details = await ownerBot.buildGamesMenu(button.callback_data.slice(4));
+    for (const share of details.keyboard.flat()) {
+      const command = share.switch_inline_query_chosen_chat?.query;
+      if (!command || testedButtons.has(command)) continue;
+      testedButtons.add(command);
+      const response = await query(command);
+      assert(response.results.length > 0, `share button must resolve: ${command}`);
+      assert(!response.results[0].id.startsWith('wh-choice-'), `share button is not a whisper: ${command}`);
+    }
+  }
+}
+assert(testedButtons.size > 10);
+
 for (const input of ['cn', 'rps 15', 'gq speed flags', 'gq mm', 'trn football 16', 'arx bs2', 'ge animals', 'st group', 'chess', 'measure loyalty']) {
-  const data = await query(input);
+  const data = await query(`!game ${input}`);
   const buttons = data.results[0]?.reply_markup?.inline_keyboard?.flat() || [];
   assert(!buttons.some((b: any) => b.text === 'اللعب مرة أخرى'), `no replay on the initial card: ${input}`);
 }
 
 const secret = 'كلام سري ومهم';
-const options = await query(`همسة ${secret}`);
+bot.inlineWhisperChoices.clear();
+const options = await query(secret);
 assert.equal(options.results.length, 6);
 assert.equal(new Set(options.results.map((x: any) => x.id)).size, 6);
 for (const result of options.results) {
@@ -129,7 +172,7 @@ saved.importState(restored.exportState());
 await saved.handleExtraServicesCb(cb(444, 'guestthree', first), first);
 assert(!answer().text.includes(secret), 'locked state persists after restart');
 
-const targeted = await query('همسة @Some_User نص مخفي');
+const targeted = await query('@Some_User نص مخفي');
 assert.equal(targeted.results.length, 1);
 const targetButton = targeted.results[0].reply_markup.inline_keyboard[0][0].callback_data;
 assert(targeted.results[0].input_message_content.message_text.includes('@some\\_user'));
@@ -141,12 +184,22 @@ assert(answer().text.includes('نص مخفي'));
 const forged = targetButton.replace(/:1$/, ':all');
 await bot.handleExtraServicesCb(cb(555, 'stranger', forged), forged);
 assert(!answer().text.includes('نص مخفي'), 'target cannot be bypassed by changing mode');
-assert.equal((await query('همسة @bad نص')).results.length, 0, 'invalid username must fail closed');
-assert.equal((await query('همسة @Some_User')).results.length, 0, 'no text means no whisper');
-assert.equal((await query('همسة ' + 'x'.repeat(196))).results.length, 0);
-const previousSize = bot.inlineWhisperChoices.size;
-assert.equal((await query('just a search')).results.length, 0);
-assert.equal(bot.inlineWhisperChoices.size, previousSize, 'unknown searches do not persist secrets');
+assert.equal((await query('@bad نص')).results.length, 0, 'invalid username must fail closed');
+assert.equal((await query('نص @bad')).results.length, 0, 'invalid target at end must fail closed');
+const suffixTarget = await query('نص مخفي @Some_User');
+assert.equal(suffixTarget.results.length, 1, 'targets can follow the text');
+const suffixData = suffixTarget.results[0].reply_markup.inline_keyboard[0][0].callback_data;
+await bot.handleExtraServicesCb(cb(555, 'stranger', suffixData), suffixData);
+assert(!answer().text.includes('نص مخفي'), 'target at end cannot be read by a stranger');
+await bot.handleExtraServicesCb(cb(666, 'some_user', suffixData), suffixData);
+assert(answer().text.includes('نص مخفي'));
+assert.equal((await query('@Some_User')).results.length, 0, 'no text means no whisper');
+assert.equal((await query('x'.repeat(196))).results.length, 0);
+assert.equal((await query('مافيا')).results.length, 6, 'game names are whisper text, not game search');
+assert.equal((await query('just a search')).results.length, 6, 'ordinary text is a whisper');
+const legacy = await query('rps 15');
+assert.equal(legacy.results.length, 7, 'old replay codes retain the game alongside whisper choices');
+assert.equal(legacy.results[6].id, 'rps:15');
 // Generating many inline previews cannot evict previously published old-style whispers.
 const old = MS.createWhisperRecord({ creatorId: '111', creatorName: 'Owner', mode: 'first', text: 'old secret' });
 bot.whispers.set(old.id, old);
@@ -182,15 +235,15 @@ for (const test of boardTests) {
   buttons = lastEdit()?.reply_markup?.inline_keyboard?.flat() || [];
   const replay = buttons.find((b: any) => b.text === 'اللعب مرة أخرى');
   assert(replay, `${test.name} final board has replay`);
-  assert.equal(replay.switch_inline_query_chosen_chat.query, test.replay);
+  assert.equal(replay.switch_inline_query_chosen_chat.query, `!game ${test.replay}`);
   assert(replay.switch_inline_query_chosen_chat.allow_user_chats && replay.switch_inline_query_chosen_chat.allow_group_chats && replay.switch_inline_query_chosen_chat.allow_channel_chats);
-  const result = await query(test.replay);
+  const result = await query(replay.switch_inline_query_chosen_chat.query);
   assert(result.results.length, `${test.name} replay must resolve`);
 }
 const cn = CodenamesEngine.createLobby('-100123', 'قناة', 'arabic_standard', [], '111');
 assert(!(await bot.buildKeyboard(cn)).flat().some((b: any) => b.text === 'اللعب مرة أخرى'));
 cn.status = 'game_over';
-assert.equal((await bot.buildKeyboard(cn)).flat().find((b: any) => b.text === 'اللعب مرة أخرى').switch_inline_query_chosen_chat.query, 'cn');
+assert.equal((await bot.buildKeyboard(cn)).flat().find((b: any) => b.text === 'اللعب مرة أخرى').switch_inline_query_chosen_chat.query, '!game cn');
 // An active round, the result between rounds and an idle paused quiz are not finished.
 const quiz = GG.createQuiz('-100123', 'قناة', 'flags', false, '111');
 quiz.messageId = 99;
@@ -206,4 +259,4 @@ for (const status of ['playing', 'result', 'paused'] as const) {
 calls.length = 0;
 await bot.handleMeasurementCallback(cb(222, 'guest', 'measure:reject:love:111', 'rejected-measure'), 'measure:reject:love:111');
 assert(!lastEdit().reply_markup.inline_keyboard.flat().some((b: any) => b.text === 'اللعب مرة أخرى'));
-console.log('Inline sections, whisper and post-game replay checks passed (Telegram mocked).');
+console.log('Personalized inline games, direct whisper and post-game replay checks passed (Telegram mocked).');
