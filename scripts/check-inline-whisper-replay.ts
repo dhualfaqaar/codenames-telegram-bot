@@ -13,10 +13,6 @@ import * as STORY from '../src/services/truthLieEngine';
 import * as GE from '../src/services/guessEliminationEngine';
 import * as CH from '../src/services/chessGameEngine';
 import * as TRN from '../src/services/tournamentEngine';
-// jsdom does not ship TypeScript declarations in this project.
-// @ts-expect-error Runtime dependency is installed for DOM tests.
-import { JSDOM } from 'jsdom';
-import { readFileSync } from 'node:fs';
 
 const calls: Array<{ method: string; body: any }> = [];
 globalThis.fetch = (async (input: any, init?: any) => {
@@ -44,23 +40,24 @@ const answer = () => calls.filter(c => c.method === 'answerCallbackQuery').at(-1
 const lastEdit = () => calls.filter(c => c.method === 'editMessageText').at(-1)?.body;
 
 const home = await query('');
-assert.equal(home.button.text, '🤫 الهمسة والأقسام');
-assert.equal(new URL(home.button.web_app.url).pathname, '/inline-menu.html');
-assert.equal(new URL(home.button.web_app.url).searchParams.get('bot'), 'testbot');
+assert.deepEqual(home.button, { text: '🤫 الهمسة وأقسام الألعاب', start_parameter: 'inline_menu' });
 assert(home.is_personal);
-assert.deepEqual(home.results, [], 'the empty inline query must not show or send individual games');
+assert.deepEqual(home.results, [], 'empty inline query must not publish menu items as messages');
 assert(!calls.some(c => c.method === 'sendMessage'));
-const originalUsername = bot.getBotUsername;
-bot.getBotUsername = async () => undefined;
-assert.equal((await query('')).button.start_parameter, 'inline_menu', 'when getMe fails, use a private-menu fallback');
-bot.getBotUsername = originalUsername;
 
 const ownerBot: any = new TelegramBotManager('TEST:TOKEN', '42', true);
 calls.length = 0;
 await ownerBot.handleMessage({ message_id: 1, date: 0, chat: { id: 42, type: 'private' }, from: { id: 42, first_name: 'Owner', is_bot: false }, text: '/start inline_menu' });
 const menuMessage = calls.find(c => c.method === 'sendMessage');
 assert.equal(menuMessage?.body.reply_markup.inline_keyboard[0][0].switch_inline_query, 'همسة ');
-assert(menuMessage?.body.reply_markup.inline_keyboard.flat().some((x: any) => x.callback_data === 'hub:group'));
+const menuButtons = menuMessage?.body.reply_markup.inline_keyboard.flat();
+for (const section of ['group', 'solo', 'duo', 'team', 'team3', 'team4']) {
+  assert(menuButtons.some((x: any) => x.callback_data === `hub:${section}`), section);
+  calls.length = 0;
+  await ownerBot.handleGamesMenu({ id: 'menu', from: { id: 42, first_name: 'Owner', is_bot: false }, message: { message_id: 1, chat: { id: 42, type: 'private' } } }, section);
+  assert(calls.some(c => c.method === 'editMessageText'), `${section} opens in private`);
+  assert(!calls.some(c => c.method === 'sendMessage'), `${section} edits the private menu rather than publishing a message`);
+}
 for (const section of ['group', 'duo', 'team', 'team3', 'team4']) {
   calls.length = 0;
   await ownerBot.handleMessage({ message_id: 2, date: 0, chat: { id: 42, type: 'private' }, from: { id: 42, first_name: 'Owner', is_bot: false }, text: `/start inline_${section}` });
@@ -75,23 +72,6 @@ assert(soloButtons.some((x: any) => x.callback_data === 'po:new'));
 assert(soloButtons.some((x: any) => x.callback_data === 'sg:new'));
 assert(soloButtons.some((x: any) => x.callback_data === 'ma:new'));
 assert(soloButtons.some((x: any) => new URL(x.web_app?.url || 'https://invalid.test/').pathname === '/sudoku'));
-
-// Exercise the actual Mini App script using a Telegram API mock.
-const html = readFileSync(new URL('../public/inline-menu.html', import.meta.url), 'utf8');
-const transitions: string[] = [];
-const dom = new JSDOM(html, { url: home.button.web_app.url, runScripts: 'dangerously', beforeParse(window: any) {
-  window.Telegram = { WebApp: { ready() {}, expand() {}, switchInlineQuery(q: string) { transitions.push(`query:${q}`); }, openTelegramLink(url: string) { transitions.push(url); } } };
-} });
-const document = dom.window.document;
-assert.equal(document.querySelector('.list button')?.textContent?.trim().startsWith('🤫 همسة'), true);
-(document.querySelector('[data-action="whisper"]') as HTMLButtonElement).click();
-assert.equal(transitions[0], 'query:همسة ', 'whisper returns to the current inline composer');
-(document.querySelector('[data-section="group"]') as HTMLButtonElement).click();
-assert.equal(transitions[1], 'https://t.me/testbot?start=inline_group');
-(document.querySelector('[data-section="solo"]') as HTMLButtonElement).click();
-assert.equal(transitions[2], 'https://t.me/testbot?start=inline_solo');
-assert(!transitions.some(x => x.includes('sendMessage')));
-dom.window.close();
 
 for (const input of ['cn', 'rps 15', 'gq speed flags', 'gq mm', 'trn football 16', 'arx bs2', 'ge animals', 'st group', 'chess', 'measure loyalty']) {
   const data = await query(input);

@@ -3102,12 +3102,20 @@ export class TelegramBotManager {
           return;
         }
         if (payload === 'inline_games' || payload === 'inline_menu') {
-          const view = await this.buildGamesMenu('main', sender ? this.users.get(String(sender.id)) : undefined);
-          // When opened from an inline switch-to-private button, Telegram can
-          // return this switch_inline_query to the original chat without posting.
-          view.keyboard.unshift([{ text: '🤫 همسة', switch_inline_query: 'همسة ' }]);
-          view.keyboard.splice(2, 0, [{ text: 'الألعاب الفردية', callback_data: 'hub:solo' }]);
-          await this.sendMessage(chatId, GG.toV2(await this.withBotFooter(view.text, true)), view.keyboard, 'MarkdownV2');
+          // Native Telegram buttons, not an inline Mini App. switch_inline_query
+          // asks Telegram to choose a chat; it cannot guarantee the original one.
+          const keyboard = [
+            [{ text: '🤫 همسة', switch_inline_query: 'همسة ' }],
+            [{ text: '🎉 الألعاب الجماعية', callback_data: 'hub:group' }],
+            [{ text: 'الألعاب الفردية', callback_data: 'hub:solo' }],
+            [{ text: '👥 الألعاب الثنائية 1v1', callback_data: 'hub:duo' }],
+            [{ text: '⚔️ ألعاب الفرق 2v2', callback_data: 'hub:team' }],
+            [{ text: '🔥 ألعاب الفرق 3v3', callback_data: 'hub:team3' }],
+            [{ text: '🏰 ألعاب الفرق 4v4', callback_data: 'hub:team4' }],
+            [{ text: '🎮 الألعاب التفاعلية', web_app: { url: this.interactiveGamesUrl } }]
+          ];
+          const text = '*الهمسة وأقسام الألعاب*\nللهمسة بنفس المحادثة، اكتب همسة بعد يوزر البوت ثم نصك.';
+          await this.sendMessage(chatId, GG.toV2(await this.withBotFooter(text, true)), keyboard, 'MarkdownV2');
           return;
         }
         await this.sendPrivateWelcome(chatId, senderName);
@@ -4730,17 +4738,9 @@ export class TelegramBotManager {
     const uid = deployerId ? `|${deployerId}` : '';
 
     if (!q) {
-      // An inline-mode Mini App works in channels and groups without sending a
-      // message; it can return to the current input with switchInlineQuery.
-      const botUsername = await this.getBotUsername();
-      if (botUsername && /^[A-Za-z0-9_]{5,32}$/.test(botUsername)) {
-        const url = new URL('/inline-menu.html', this.interactiveGamesUrl);
-        url.searchParams.set('bot', botUsername);
-        await this.answerInlineQuery(iq.id, [], { text: '🤫 الهمسة والأقسام', web_app: { url: url.toString() } });
-      } else {
-        // Preserve a usable path when getMe is temporarily unavailable.
-        await this.answerInlineQuery(iq.id, [], { text: '🤫 الهمسة والأقسام', start_parameter: 'inline_menu' });
-      }
+      // Telegram permits only one action button above inline results. A normal
+      // result sends a message, so use the private menu instead of fake cards.
+      await this.answerInlineQuery(iq.id, [], { text: '🤫 الهمسة وأقسام الألعاب', start_parameter: 'inline_menu' });
       return;
     }
 
