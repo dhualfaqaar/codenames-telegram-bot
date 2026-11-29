@@ -83,7 +83,7 @@ for (const [kind, label] of Object.entries(MEASUREMENT_GAMES)) {
     assert(allowed.includes(game.comments[index]), `${kind} comment must match its own percentage`);
   }
   assert.equal(edits.at(-1).parseMode, 'HTML');
-  assert.deepEqual(edits.at(-1).keyboard, []);
+  assert.equal(edits.at(-1).keyboard[0][0].switch_inline_query_chosen_chat.query, `measure ${kind}`);
   const text = edits.at(-1).text as string;
   assert(text.includes('<b>ناشر الأول</b>'));
   assert(text.includes('<b>ضيف ثاني</b>'));
