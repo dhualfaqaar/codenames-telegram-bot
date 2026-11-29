@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>الهمسة والأقسام</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    :root { font-family: system-ui, sans-serif; color: var(--tg-theme-text-color, #20242a); background: var(--tg-theme-bg-color, #f3f5f8); }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: max(24px, env(safe-area-inset-top)) 18px max(24px, env(safe-area-inset-bottom)); }
+    main { max-width: 480px; margin: auto; }
+    h1 { font-size: 24px; margin: 4px 0 8px; }
+    p { color: var(--tg-theme-hint-color, #68707d); line-height: 1.6; margin: 0 0 22px; }
+    .list { display: grid; gap: 10px; }
+    button { appearance: none; width: 100%; border: 0; border-radius: 14px; padding: 16px; text-align: right; cursor: pointer; color: var(--tg-theme-text-color, #20242a); background: var(--tg-theme-secondary-bg-color, #fff); font: inherit; font-weight: 700; }
+    button:focus-visible { outline: 3px solid var(--tg-theme-button-color, #2481cc); outline-offset: 2px; }
+    button small { display: block; margin-top: 4px; font-size: 13px; font-weight: 400; color: var(--tg-theme-hint-color, #68707d); }
+    .whisper { color: var(--tg-theme-button-text-color, #fff); background: var(--tg-theme-button-color, #287fc5); }
+    .whisper small { color: inherit; opacity: .85; }
+    #error { color: #c0392b; margin-top: 14px; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>الهمسة والأقسام</h1>
+  <p>اختار القسم اللي يناسبك.</p>
+  <div class="list">
+    <button class="whisper" type="button" data-action="whisper">🤫 همسة<small>اكتبها بنفس المحادثة</small></button>
+    <button type="button" data-section="group">الألعاب الجماعية</button>
+    <button type="button" data-section="solo">الألعاب الفردية</button>
+    <button type="button" data-section="duo">الألعاب الثنائية</button>
+    <button type="button" data-section="team">ألعاب الفرق 2v2</button>
+    <button type="button" data-section="team3">ألعاب الفرق 3v3</button>
+    <button type="button" data-section="team4">ألعاب الفرق 4v4</button>
+    <button type="button" data-section="interactive">الألعاب التفاعلية</button>
+  </div>
+  <p id="error" role="status" aria-live="polite"></p>
+</main>
+<script>
+(function () {
+  'use strict';
+  var app = window.Telegram && window.Telegram.WebApp;
+  var username = new URLSearchParams(location.search).get('bot') || '';
+  var error = document.getElementById('error');
+  if (app) { app.ready(); app.expand(); }
+  document.querySelector('[data-action="whisper"]').addEventListener('click', function () {
+    if (!app || typeof app.switchInlineQuery !== 'function') {
+      error.textContent = 'افتح القائمة من داخل تيليگرام حتى تكتب الهمسة بنفس المحادثة.';
+      return;
+    }
+    try { app.switchInlineQuery('همسة '); }
+    catch (_) { error.textContent = 'ما گدرنا نرجع لحقل الكتابة. اكتب همسة بعد يوزر البوت مباشرة.'; }
+  });
+  document.querySelectorAll('[data-section]').forEach(function (button) {
+    button.addEventListener('click', function () {
+      var section = button.getAttribute('data-section');
+      if (!/^(group|solo|duo|team|team3|team4|interactive)$/.test(section) || !/^[a-zA-Z0-9_]{5,32}$/.test(username)) {
+        error.textContent = 'ما گدرنا نفتح القسم. ارجع وافتح القائمة من جديد.';
+        return;
+      }
+      if (!app || typeof app.openTelegramLink !== 'function') {
+        error.textContent = 'افتح القائمة من داخل تيليگرام حتى تروح للقسم.';
+        return;
+      }
+      try { app.openTelegramLink('https://t.me/' + username + '?start=inline_' + section); }
+      catch (_) { error.textContent = 'ما گدرنا نفتح القسم. حاول مرة ثانية.'; }
+    });
+  });
+}());
+</script>
+</body>
+</html>

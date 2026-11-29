@@ -2,6 +2,21 @@ import assert from 'node:assert/strict';
 import { TelegramBotManager } from '../server/telegramBot';
 import * as GG from '../src/services/groupGamesEngine';
 import * as MS from '../src/services/mediaServicesEngine';
+import { CodenamesEngine } from '../src/services/codenamesEngine';
+import * as RPS from '../src/services/rpsEngine';
+import * as ARX from '../src/services/arenaGamesEngine';
+import * as AU from '../src/services/amongUsEngine';
+import * as MF from '../src/services/mafiaEngine';
+import * as OOL from '../src/services/outOfLoopEngine';
+import * as WK from '../src/services/whoKnowsEngine';
+import * as STORY from '../src/services/truthLieEngine';
+import * as GE from '../src/services/guessEliminationEngine';
+import * as CH from '../src/services/chessGameEngine';
+import * as TRN from '../src/services/tournamentEngine';
+// jsdom does not ship TypeScript declarations in this project.
+// @ts-expect-error Runtime dependency is installed for DOM tests.
+import { JSDOM } from 'jsdom';
+import { readFileSync } from 'node:fs';
 
 const calls: Array<{ method: string; body: any }> = [];
 globalThis.fetch = (async (input: any, init?: any) => {
@@ -29,38 +44,59 @@ const answer = () => calls.filter(c => c.method === 'answerCallbackQuery').at(-1
 const lastEdit = () => calls.filter(c => c.method === 'editMessageText').at(-1)?.body;
 
 const home = await query('');
-assert.equal(home.button.start_parameter, 'inline_games');
+assert.equal(home.button.text, '🤫 الهمسة والأقسام');
+assert.equal(new URL(home.button.web_app.url).pathname, '/inline-menu.html');
+assert.equal(new URL(home.button.web_app.url).searchParams.get('bot'), 'testbot');
 assert(home.is_personal);
-assert(home.results.length > 20 && home.results.length <= 50);
-assert(home.results.some((x: any) => x.id === 'gq:flags:normal'));
-assert(home.results.some((x: any) => x.id.startsWith('st:duo:')));
-assert(!calls.some(c => c.method === 'sendMessage'), 'the query itself must not send anything');
+assert.deepEqual(home.results, [], 'the empty inline query must not show or send individual games');
+assert(!calls.some(c => c.method === 'sendMessage'));
+const originalUsername = bot.getBotUsername;
+bot.getBotUsername = async () => undefined;
+assert.equal((await query('')).button.start_parameter, 'inline_menu', 'when getMe fails, use a private-menu fallback');
+bot.getBotUsername = originalUsername;
+
 const ownerBot: any = new TelegramBotManager('TEST:TOKEN', '42', true);
 calls.length = 0;
-await ownerBot.handleMessage({ message_id: 1, date: 0, chat: { id: 42, type: 'private' }, from: { id: 42, first_name: 'Owner', is_bot: false }, text: '/start inline_games' });
+await ownerBot.handleMessage({ message_id: 1, date: 0, chat: { id: 42, type: 'private' }, from: { id: 42, first_name: 'Owner', is_bot: false }, text: '/start inline_menu' });
 const menuMessage = calls.find(c => c.method === 'sendMessage');
+assert.equal(menuMessage?.body.reply_markup.inline_keyboard[0][0].switch_inline_query, 'همسة ');
 assert(menuMessage?.body.reply_markup.inline_keyboard.flat().some((x: any) => x.callback_data === 'hub:group'));
-assert(menuMessage?.body.reply_markup.inline_keyboard.flat().some((x: any) => x.callback_data === 'hub:duo'));
+for (const section of ['group', 'duo', 'team', 'team3', 'team4']) {
+  calls.length = 0;
+  await ownerBot.handleMessage({ message_id: 2, date: 0, chat: { id: 42, type: 'private' }, from: { id: 42, first_name: 'Owner', is_bot: false }, text: `/start inline_${section}` });
+  const sent = calls.find(c => c.method === 'sendMessage');
+  assert(sent?.body.reply_markup.inline_keyboard.flat().some((x: any) => String(x.callback_data || '').startsWith('hub:g:')), section);
+}
 
+calls.length = 0;
+await ownerBot.handleMessage({ message_id: 3, date: 0, chat: { id: 42, type: 'private' }, from: { id: 42, first_name: 'Owner', is_bot: false }, text: '/start inline_solo' });
+const soloButtons = calls.find(c => c.method === 'sendMessage')?.body.reply_markup.inline_keyboard.flat();
+assert(soloButtons.some((x: any) => x.callback_data === 'po:new'));
+assert(soloButtons.some((x: any) => x.callback_data === 'sg:new'));
+assert(soloButtons.some((x: any) => x.callback_data === 'ma:new'));
+assert(soloButtons.some((x: any) => new URL(x.web_app?.url || 'https://invalid.test/').pathname === '/sudoku'));
 
-for (const [input, expected] of [
-  ['cn', 'cn'], ['rps 15', 'rps 15'], ['gq speed flags', 'gq speed flags'],
-  ['gq mm', 'gq mm'], ['trn football 16', 'trn football 16'],
-  ['arx bs2', 'arx battleship_2v2'], ['ge animals', 'ge animals'],
-  ['st group', 'st group'], ['chess', 'chess'], ['measure loyalty', 'measure loyalty'],
-] as const) {
+// Exercise the actual Mini App script using a Telegram API mock.
+const html = readFileSync(new URL('../public/inline-menu.html', import.meta.url), 'utf8');
+const transitions: string[] = [];
+const dom = new JSDOM(html, { url: home.button.web_app.url, runScripts: 'dangerously', beforeParse(window: any) {
+  window.Telegram = { WebApp: { ready() {}, expand() {}, switchInlineQuery(q: string) { transitions.push(`query:${q}`); }, openTelegramLink(url: string) { transitions.push(url); } } };
+} });
+const document = dom.window.document;
+assert.equal(document.querySelector('.list button')?.textContent?.trim().startsWith('🤫 همسة'), true);
+(document.querySelector('[data-action="whisper"]') as HTMLButtonElement).click();
+assert.equal(transitions[0], 'query:همسة ', 'whisper returns to the current inline composer');
+(document.querySelector('[data-section="group"]') as HTMLButtonElement).click();
+assert.equal(transitions[1], 'https://t.me/testbot?start=inline_group');
+(document.querySelector('[data-section="solo"]') as HTMLButtonElement).click();
+assert.equal(transitions[2], 'https://t.me/testbot?start=inline_solo');
+assert(!transitions.some(x => x.includes('sendMessage')));
+dom.window.close();
+
+for (const input of ['cn', 'rps 15', 'gq speed flags', 'gq mm', 'trn football 16', 'arx bs2', 'ge animals', 'st group', 'chess', 'measure loyalty']) {
   const data = await query(input);
   const buttons = data.results[0]?.reply_markup?.inline_keyboard?.flat() || [];
-  const replay = buttons.find((b: any) => b.text === 'اللعب مرة أخرى');
-  assert(replay, `missing replay for ${input}`);
-  // Arena's canonical code is returned in the result ID; it must resolve to the same card.
-  if (input.startsWith('arx ')) {
-    const replayed = await query(replay.switch_inline_query_chosen_chat.query);
-    assert.equal(replayed.results[0].id, data.results[0].id);
-  } else assert.equal(replay.switch_inline_query_chosen_chat.query, expected);
-  assert(replay.switch_inline_query_chosen_chat.allow_user_chats);
-  assert(replay.switch_inline_query_chosen_chat.allow_group_chats);
-  assert(replay.switch_inline_query_chosen_chat.allow_channel_chats);
+  assert(!buttons.some((b: any) => b.text === 'اللعب مرة أخرى'), `no replay on the initial card: ${input}`);
 }
 
 const secret = 'كلام سري ومهم';
@@ -114,10 +150,55 @@ assert(bot.whispers.has(old.id));
 assert.equal(bot.inlineWhisperChoices.size, 500);
 
 
-// A painted quiz must keep its variant in the replay destination.
-const game = GG.createQuiz('-100123', 'قناة', 'flags', true, '111');
-game.messageId = 99;
-await bot.paintQuiz(game);
-const replay = lastEdit().reply_markup.inline_keyboard.flat().find((x: any) => x.text === 'اللعب مرة أخرى');
-assert.equal(replay.switch_inline_query_chosen_chat.query, 'gq speed flags');
-console.log('Inline whisper and replay checks passed (Telegram mocked).');
+// Each supported board: replay is absent in the lobby, then appears only after the actual terminal status.
+const boardTests: Array<{ name: string; game: any; render: (g: any) => Promise<void>; terminal: string; replay: string }> = [
+  { name: 'quiz', game: GG.createQuiz('-100123', 'قناة', 'flags', true, '111'), render: g => bot.paintQuiz(g), terminal: 'game_over', replay: 'gq speed flags' },
+  { name: 'mastermind', game: GG.mmCreate('-100123', 'قناة', '111'), render: g => bot.paintMM(g), terminal: 'game_over', replay: 'gq mm' },
+  { name: 'rps', game: RPS.createGame('-100123', 'قناة', 15, '111'), render: g => bot.paintRPSBoard(g), terminal: 'game_over', replay: 'rps 15' },
+  { name: 'arena', game: ARX.createArenaLobby('-100123', 'قناة', 'battleship_2v2'), render: g => bot.paintArena(g), terminal: 'game_over', replay: 'arx battleship_2v2' },
+  { name: 'among us', game: AU.createLobby('-100123', 'قناة'), render: g => bot.paintAmongUs(g), terminal: 'finished', replay: 'au' },
+  { name: 'mafia', game: MF.createMafiaLobby('-100123', 'قناة', '111'), render: g => bot.paintMafia(g), terminal: 'finished', replay: 'mf' },
+  { name: 'out of loop', game: OOL.createOOLLobby('-100123', 'قناة', '111'), render: g => bot.paintOOL(g), terminal: 'finished', replay: 'ool' },
+  { name: 'who knows', game: WK.createWKGame('-100123', 'قناة'), render: g => bot.paintWKBoard(g), terminal: 'game_over', replay: 'wk' },
+  { name: 'story', game: STORY.createStoryGame('-100123', 'قناة', 'group'), render: g => bot.paintStoryBoard(g), terminal: 'finished', replay: 'st group' },
+  { name: 'guess', game: GE.createGuessGame('-100123', 'قناة', 'animals'), render: g => bot.paintGuessEliminationBoard(g), terminal: 'finished', replay: 'ge animals' },
+  { name: 'chess', game: CH.createChessLobby('-100123', 'قناة'), render: g => bot.paintChessBoard(g), terminal: 'finished', replay: 'chess' },
+  { name: 'tournament', game: TRN.createTournamentLobby('test', '-100123', 'قناة', 'football', 16), render: g => bot.paintTournament(g), terminal: 'finished', replay: 'trn football 16' },
+];
+for (const test of boardTests) {
+  test.game.messageId = 99;
+  if (test.name === 'tournament') test.game.champion = { id: '111', name: 'ناشر' };
+  calls.length = 0;
+  await test.render(test.game);
+  let buttons = lastEdit()?.reply_markup?.inline_keyboard?.flat() || [];
+  assert(!buttons.some((b: any) => b.text === 'اللعب مرة أخرى'), `${test.name} lobby has no replay`);
+  test.game.status = test.terminal;
+  await test.render(test.game);
+  buttons = lastEdit()?.reply_markup?.inline_keyboard?.flat() || [];
+  const replay = buttons.find((b: any) => b.text === 'اللعب مرة أخرى');
+  assert(replay, `${test.name} final board has replay`);
+  assert.equal(replay.switch_inline_query_chosen_chat.query, test.replay);
+  assert(replay.switch_inline_query_chosen_chat.allow_user_chats && replay.switch_inline_query_chosen_chat.allow_group_chats && replay.switch_inline_query_chosen_chat.allow_channel_chats);
+  const result = await query(test.replay);
+  assert(result.results.length, `${test.name} replay must resolve`);
+}
+const cn = CodenamesEngine.createLobby('-100123', 'قناة', 'arabic_standard', [], '111');
+assert(!(await bot.buildKeyboard(cn)).flat().some((b: any) => b.text === 'اللعب مرة أخرى'));
+cn.status = 'game_over';
+assert.equal((await bot.buildKeyboard(cn)).flat().find((b: any) => b.text === 'اللعب مرة أخرى').switch_inline_query_chosen_chat.query, 'cn');
+// An active round, the result between rounds and an idle paused quiz are not finished.
+const quiz = GG.createQuiz('-100123', 'قناة', 'flags', false, '111');
+quiz.messageId = 99;
+GG.quizJoin(quiz, '111', 'الناشر');
+GG.quizJoin(quiz, '222', 'لاعب');
+assert(GG.quizStart(quiz).ok);
+for (const status of ['playing', 'result', 'paused'] as const) {
+  quiz.status = status;
+  await bot.paintQuiz(quiz);
+  assert(!lastEdit().reply_markup.inline_keyboard.flat().some((b: any) => b.text === 'اللعب مرة أخرى'), status);
+}
+// A rejected measurement invitation is not a finished game.
+calls.length = 0;
+await bot.handleMeasurementCallback(cb(222, 'guest', 'measure:reject:love:111', 'rejected-measure'), 'measure:reject:love:111');
+assert(!lastEdit().reply_markup.inline_keyboard.flat().some((b: any) => b.text === 'اللعب مرة أخرى'));
+console.log('Inline sections, whisper and post-game replay checks passed (Telegram mocked).');

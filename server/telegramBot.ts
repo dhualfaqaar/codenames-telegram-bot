@@ -944,31 +944,9 @@ function inlineDestinationButton(text: string, query: string, allowPrivateChat: 
 }
 
 /** Keep existing game controls and add a destination picker for the same variant. */
-function withReplay(keyboard: any[][], query: string): any[][] {
-  if (!query) return keyboard;
+function withReplay(keyboard: any[][], query: string, finished: boolean): any[][] {
+  if (!query || !finished) return keyboard;
   return [...keyboard, [inlineDestinationButton('اللعب مرة أخرى', query, true)]];
-}
-
-function inlineResultReplayQuery(id: string): string | undefined {
-  if (id === 'cn') return 'cn';
-  if (id === 'among-us') return 'au';
-  if (['mf', 'ool', 'wk'].includes(id)) return id;
-  if (id === 'ch' || id.startsWith('ch:')) return 'chess';
-  const rps = /^rps:(5|10|15)$/.exec(id);
-  if (rps) return `rps ${rps[1]}`;
-  const quiz = /^gq:([a-z_]+)(?::(speed|normal))?$/.exec(id);
-  if (quiz) return quiz[1] === 'mm' ? 'gq mm' : `gq ${quiz[2] === 'speed' ? 'speed ' : ''}${quiz[1]}`;
-  const arena = /^arx:([a-z0-9_]+)$/.exec(id);
-  if (arena && ARX.ARENA_MODES[arena[1] as ARX.ArenaMode]) return `arx ${arena[1]}`;
-  const tournament = /^trn:([a-z_]+):(8|16|32)$/.exec(id);
-  if (tournament) return `trn ${tournament[1]} ${tournament[2]}`;
-  const measure = /^measure:([a-z]+)$/.exec(id);
-  if (measure) return `measure ${measure[1]}`;
-  const story = /^st:(duo|group):/.exec(id);
-  if (story) return `st ${story[1]}`;
-  const guess = /^ge:([a-z]+):/.exec(id);
-  if (guess) return `ge ${guess[1]}`;
-  return undefined;
 }
 
 function canPlayInPrivateChat(game: BotGameCard): boolean {
@@ -3113,8 +3091,22 @@ export class TelegramBotManager {
           }
         }
 
-        if (payload === 'inline_games') {
+        const inlineCategory = /^inline_(solo|group|duo|team|team3|team4)$/.exec(payload);
+        if (inlineCategory) {
+          const view = await this.buildGamesMenu(inlineCategory[1], sender ? this.users.get(String(sender.id)) : undefined);
+          await this.sendMessage(chatId, GG.toV2(await this.withBotFooter(view.text, true)), view.keyboard, 'MarkdownV2');
+          return;
+        }
+        if (payload === 'inline_interactive') {
+          await this.sendMessage(chatId, '🎮 الألعاب التفاعلية', [[{ text: 'افتح الألعاب', web_app: { url: this.interactiveGamesUrl } }]]);
+          return;
+        }
+        if (payload === 'inline_games' || payload === 'inline_menu') {
           const view = await this.buildGamesMenu('main', sender ? this.users.get(String(sender.id)) : undefined);
+          // When opened from an inline switch-to-private button, Telegram can
+          // return this switch_inline_query to the original chat without posting.
+          view.keyboard.unshift([{ text: '🤫 همسة', switch_inline_query: 'همسة ' }]);
+          view.keyboard.splice(2, 0, [{ text: 'الألعاب الفردية', callback_data: 'hub:solo' }]);
           await this.sendMessage(chatId, GG.toV2(await this.withBotFooter(view.text, true)), view.keyboard, 'MarkdownV2');
           return;
         }
@@ -3909,7 +3901,7 @@ export class TelegramBotManager {
       const game = RPS.createGame(chatId, chatTitle, rounds ?? 5, String(createdBy ?? ''));
       this.rpsGames.set(chatId, game);
       const text = await this.withBotFooter(RPS.renderGame(game), true);
-      const keyboard = withReplay(RPS.boardKeyboard(game), `rps ${game.totalRounds}`);
+      const keyboard = withReplay(RPS.boardKeyboard(game), `rps ${game.totalRounds}`, game.status === 'game_over');
 
       const sent = await this.sendMessage(chatId, text, keyboard, 'MarkdownV2');
       const msgId = sent?.result?.message_id;
@@ -4010,7 +4002,7 @@ export class TelegramBotManager {
         url: `https://t.me/${botUser}?start=spy`
       }]);
     }
-    return withReplay(keyboard, 'cn');
+    return withReplay(keyboard, 'cn', game.status === 'game_over');
   }
 
   /**
@@ -4250,7 +4242,7 @@ export class TelegramBotManager {
       const text = action === 'accept'
         ? Measure.renderMeasurementBoard(game)
         : `*${Measure.MEASUREMENT_GAMES[kind]}*\nانرفضت الدعوة.`;
-      const result = await edit(text, action === 'accept' ? Measure.measurementKeyboard(game) : withReplay([], `measure ${kind}`), action === 'accept' ? 'HTML' : 'Markdown');
+      const result = await edit(text, action === 'accept' ? Measure.measurementKeyboard(game) : [], action === 'accept' ? 'HTML' : 'Markdown');
       if (!result?.ok) {
         if (this.measurementGames.get(key) === game) this.measurementGames.delete(key);
         await this.answerCallbackQuery(cb.id, 'ما گدرت أفتح اللعبة، حاول مرة ثانية.', true);
@@ -4283,7 +4275,7 @@ export class TelegramBotManager {
       game.comments = game.result.map(value => randomMeasurementComment(game!.kind, value));
       game.status = 'finished';
       game.updatedAt = Date.now();
-      const result = await edit(Measure.renderMeasurementResult(game), withReplay([], `measure ${game.kind}`), 'HTML');
+      const result = await edit(Measure.renderMeasurementResult(game), withReplay([], `measure ${game.kind}`, game.status === 'finished'), 'HTML');
       if (!result?.ok) {
         game.status = 'playing';
         delete game.result;
@@ -4737,6 +4729,21 @@ export class TelegramBotManager {
     const deployerId = iq.from?.id ? String(iq.from.id) : '';
     const uid = deployerId ? `|${deployerId}` : '';
 
+    if (!q) {
+      // An inline-mode Mini App works in channels and groups without sending a
+      // message; it can return to the current input with switchInlineQuery.
+      const botUsername = await this.getBotUsername();
+      if (botUsername && /^[A-Za-z0-9_]{5,32}$/.test(botUsername)) {
+        const url = new URL('/inline-menu.html', this.interactiveGamesUrl);
+        url.searchParams.set('bot', botUsername);
+        await this.answerInlineQuery(iq.id, [], { text: '🤫 الهمسة والأقسام', web_app: { url: url.toString() } });
+      } else {
+        // Preserve a usable path when getMe is temporarily unavailable.
+        await this.answerInlineQuery(iq.id, [], { text: '🤫 الهمسة والأقسام', start_parameter: 'inline_menu' });
+      }
+      return;
+    }
+
     const whisperInput = rawQ.match(/^همسة(?:\s+([\s\S]*))?$/);
     if (whisperInput) {
       await this.answerInlineWhisperChoices(iq, whisperInput[1] || '');
@@ -5012,8 +5019,8 @@ export class TelegramBotManager {
       return;
     }
 
-    const wantsCn = q === 'cn' || q === '' || q.includes('كود') || q.includes('codenames');
-    const wantsRps = q.startsWith('rps') || q === '' || q.includes('حجرة');
+    const wantsCn = q === 'cn' || q.includes('كود') || q.includes('codenames');
+    const wantsRps = q.startsWith('rps') || q.includes('حجرة');
 
     const results: any[] = [];
     if (wantsCn) {
@@ -5040,32 +5047,6 @@ export class TelegramBotManager {
         reply_markup: { inline_keyboard: card.keyboard }
       });
     }
-    if (q === '') {
-      const mfHidden = encodeHiddenTag(`mf${uid}`);
-      results.push({
-        type: 'article',
-        id: 'mf',
-        title: '🕵️ لعبة المافيا',
-        description: 'اضغط لإرسال لعبة المافيا مباشرة للقناة',
-        input_message_content: {
-          message_text: `🕵️ *لعبة المافيا*${mfHidden}\n${SEP}\n👥 *المنضمون:* بانتظار اللاعبين`,
-          parse_mode: 'Markdown'
-        },
-        reply_markup: { inline_keyboard: [[{ text: 'انضم', callback_data: 'mf:j:auto' }]] }
-      });
-      const oolHidden = encodeHiddenTag(`ool${uid}`);
-      results.push({
-        type: 'article',
-        id: 'ool',
-        title: '🎭 منو برا السالفة؟',
-        description: 'اضغط لإرسال اللعبة مباشرة للقناة',
-        input_message_content: {
-          message_text: `🎭 *منو برا السالفة؟*${oolHidden}\n${SEP}\n👥 *المنضمون:* بانتظار اللاعبين`,
-          parse_mode: 'Markdown'
-        },
-        reply_markup: { inline_keyboard: [[{ text: 'انضم', callback_data: 'ool:j:auto' }]] }
-      });
-    }
     if (!results.length && q) {
       // Unknown search text is not a secret by default: do not persist every
       // incremental game search or silently reinterpret it as a whisper.
@@ -5073,22 +5054,6 @@ export class TelegramBotManager {
       return;
     }
 
-    if (!q) {
-      // Telegram exposes one switch-to-private button, not clickable nested categories.
-      const existingKinds = new Set<string>();
-      for (const game of BOT_GAMES.filter(g => g.ready && g.category === 'group')) {
-        const kind = game.inline?.startsWith('gq ') ? game.inline.slice(3) : '';
-        if (!kind || existingKinds.has(kind) || !Object.hasOwn(GG.QUIZ_KINDS, kind)) continue;
-        existingKinds.add(kind);
-        results.push(this.gqCard(kind, deployerId));
-      }
-      results.push(this.inlineLobbyCard('ch', '♟️ شطرنج 1 ضد 1', 'العبوا في القناة أو محادثة خاصة بين لاعبين.', 'ch:join:auto'));
-      results.push(this.inlineLobbyCard('st:duo', '🤥 حقيقة وكذبة', 'للاعبين اثنين.', 'st:join:auto:duo'));
-      results.push(this.inlineLobbyCard('st:group', '🕵️ كذبة وحقائق', 'للعب الجماعي.', 'st:join:auto:group'));
-      results.push(this.inlineLobbyCard('ge:mixed', '🔎 خمن واستبعد', 'للاعبين اثنين.', 'ge:join:mixed:auto'));
-      await this.answerInlineQuery(iq.id, results.slice(0, 50), { text: '🎮 الألعاب والتصنيفات', start_parameter: 'inline_games' });
-      return;
-    }
     await this.answerInlineQuery(iq.id, results);
   }
 
@@ -5237,7 +5202,7 @@ export class TelegramBotManager {
         chatId,
         message.message_id,
         await this.withBotFooter(MF.renderMafiaBoard(mfGame), true),
-        withReplay(MF.mafiaBoardKeyboard(mfGame, botUser), 'mf'),
+        withReplay(MF.mafiaBoardKeyboard(mfGame, botUser), 'mf', mfGame.status === 'finished'),
         'MarkdownV2'
       );
       if (!res?.ok) this.mafiaGames.delete(chatId);
@@ -5256,7 +5221,7 @@ export class TelegramBotManager {
         chatId,
         message.message_id,
         await this.withBotFooter(OOL.renderOOLBoard(oolGame), true),
-        withReplay(OOL.oolBoardKeyboard(oolGame), 'ool'),
+        withReplay(OOL.oolBoardKeyboard(oolGame), 'ool', oolGame.status === 'finished'),
         'MarkdownV2'
       );
       if (!res?.ok) this.oolGames.delete(chatId);
@@ -5276,7 +5241,7 @@ export class TelegramBotManager {
         chatId,
         message.message_id,
         await this.withBotFooter(ARX.renderArenaText(ag), true),
-        withReplay(ARX.renderArenaKeyboard(ag, botUser), `arx ${ag.mode}`),
+        withReplay(ARX.renderArenaKeyboard(ag, botUser), `arx ${ag.mode}`, ag.status === 'game_over'),
         'MarkdownV2'
       );
       if (!res?.ok) this.arenaGames.delete(chatId);
@@ -5296,7 +5261,7 @@ export class TelegramBotManager {
         chatId,
         message.message_id,
         await this.withBotFooter(WK.renderWKBoard(wkGame), true),
-        withReplay(WK.wkBoardKeyboard(wkGame, botUser), 'wk'),
+        withReplay(WK.wkBoardKeyboard(wkGame, botUser), 'wk', wkGame.status === 'game_over'),
         'MarkdownV2'
       );
       if (!res?.ok) this.wkGames.delete(chatId);
@@ -5324,7 +5289,7 @@ export class TelegramBotManager {
           chatId,
           message.message_id,
           await this.withBotFooter(GG.renderMM(game), true),
-          withReplay(GG.mmKeyboard(game), 'gq mm'),
+          withReplay(GG.mmKeyboard(game), 'gq mm', game.status === 'game_over'),
           'MarkdownV2'
         );
         if (!res?.ok) this.mmGames.delete(chatId);
@@ -5351,7 +5316,7 @@ export class TelegramBotManager {
         chatId,
         message.message_id,
         await this.withBotFooter(GG.renderQuiz(game), true),
-        withReplay(GG.quizKeyboard(game), `gq ${game.speedMode ? 'speed ' : ''}${game.kind}`),
+        withReplay(GG.quizKeyboard(game), `gq ${game.speedMode ? 'speed ' : ''}${game.kind}`, game.status === 'game_over'),
         'MarkdownV2'
       );
       if (!res?.ok) this.gqGames.delete(chatId);
@@ -5376,7 +5341,7 @@ export class TelegramBotManager {
         chatId,
         message.message_id,
         await this.withBotFooter(RPS.renderGame(game), true),
-        withReplay(RPS.boardKeyboard(game), `rps ${game.totalRounds}`),
+        withReplay(RPS.boardKeyboard(game), `rps ${game.totalRounds}`, game.status === 'game_over'),
         'MarkdownV2'
       );
       if (!res?.ok) {
@@ -5773,7 +5738,7 @@ export class TelegramBotManager {
 
   private async paintTournament(game: TRN.TournamentGame) {
     const rendered = TRN.renderTournamentView(game);
-    rendered.buttons = withReplay(rendered.buttons, `trn ${game.discipline} ${game.capacity}`);
+    rendered.buttons = withReplay(rendered.buttons, `trn ${game.discipline} ${game.capacity}`, game.status === 'finished');
     const fullText = await this.withBotFooter(rendered.text, true);
     if (game.messageId && game.chatId && !game.chatId.startsWith('inline:')) {
       await this.editMessageText(game.chatId, game.messageId, fullText, rendered.buttons, 'MarkdownV2');
@@ -5963,7 +5928,7 @@ export class TelegramBotManager {
   private async paintArena(game: ARX.ArenaGame) {
     const botUser = await this.getBotUsername();
     const text = await this.withBotFooter(ARX.renderArenaText(game), true);
-    const kb = withReplay(ARX.renderArenaKeyboard(game, botUser), `arx ${game.mode}`);
+    const kb = withReplay(ARX.renderArenaKeyboard(game, botUser), `arx ${game.mode}`, game.status === 'game_over');
     if (game.messageId) {
       const res = await this.editMessageText(game.chatId, game.messageId, text, kb, 'MarkdownV2');
       if (res?.ok || String(res?.description || '').includes('not modified')) return;
@@ -6095,7 +6060,7 @@ export class TelegramBotManager {
         const sent = await this.sendMessage(
           cbChatId,
           await this.withBotFooter(ARX.renderArenaText(fresh), true),
-          withReplay(ARX.renderArenaKeyboard(fresh, botUser), `arx ${fresh.mode}`),
+          withReplay(ARX.renderArenaKeyboard(fresh, botUser), `arx ${fresh.mode}`, fresh.status === 'game_over'),
           'MarkdownV2'
         );
         if (sent?.result?.message_id) {
@@ -6132,7 +6097,7 @@ export class TelegramBotManager {
   private async paintQuiz(game: GG.QuizGame) {
     const text = await this.withBotFooter(GG.renderQuiz(game), true);
     const isCarPhotoRound = game.kind === 'cars' && game.status !== 'lobby' && !game.inlineMessageId && !game.privateMatch;
-    const kb = isCarPhotoRound ? [] : withReplay(GG.quizKeyboard(game), `gq ${game.speedMode ? 'speed ' : ''}${game.kind}`);
+    const kb = isCarPhotoRound ? [] : withReplay(GG.quizKeyboard(game), `gq ${game.speedMode ? 'speed ' : ''}${game.kind}`, game.status === 'game_over');
     if (game.privateMatch) {
       for (const player of game.players) {
         if (player.dmMessageId) {
@@ -6149,7 +6114,7 @@ export class TelegramBotManager {
       const res = await this.editMessageText(game.chatId, game.messageId, text, kb, 'MarkdownV2');
       if (res?.ok || String(res?.description || '').includes('not modified')) {
         if (isCarPhotoRound && !(await this.paintCarQuizPhoto(game))) {
-          await this.editMessageText(game.chatId, game.messageId, text, withReplay(GG.quizKeyboard(game), `gq ${game.speedMode ? 'speed ' : ''}${game.kind}`), 'MarkdownV2');
+          await this.editMessageText(game.chatId, game.messageId, text, withReplay(GG.quizKeyboard(game), `gq ${game.speedMode ? 'speed ' : ''}${game.kind}`, game.status === 'game_over'), 'MarkdownV2');
         }
         return;
       }
@@ -6158,7 +6123,7 @@ export class TelegramBotManager {
       const res = await this.editInlineMessageText(game.inlineMessageId, text, kb, 'MarkdownV2');
       if (res?.ok || String(res?.description || '').includes('not modified')) {
         if (isCarPhotoRound && !(await this.paintCarQuizPhoto(game))) {
-          await this.editInlineMessageText(game.inlineMessageId, text, withReplay(GG.quizKeyboard(game), `gq ${game.speedMode ? 'speed ' : ''}${game.kind}`), 'MarkdownV2');
+          await this.editInlineMessageText(game.inlineMessageId, text, withReplay(GG.quizKeyboard(game), `gq ${game.speedMode ? 'speed ' : ''}${game.kind}`, game.status === 'game_over'), 'MarkdownV2');
         }
         return;
       }
@@ -6183,7 +6148,7 @@ export class TelegramBotManager {
     } else if (game.status === 'game_over') {
       caption += '\n\n🏁 انتهت اللعبة — شوفوا الترتيب باللوحة أعلاه.';
     }
-    const keyboard = withReplay(GG.quizKeyboard(game), `gq ${game.speedMode ? 'speed ' : ''}${game.kind}`);
+    const keyboard = withReplay(GG.quizKeyboard(game), `gq ${game.speedMode ? 'speed ' : ''}${game.kind}`, game.status === 'game_over');
     const replyMarkup = { inline_keyboard: keyboard };
 
     try {
@@ -6233,7 +6198,7 @@ export class TelegramBotManager {
 
   private async paintMM(game: GG.MMGame) {
     const text = await this.withBotFooter(GG.renderMM(game), true);
-    const kb = withReplay(GG.mmKeyboard(game), 'gq mm');
+    const kb = withReplay(GG.mmKeyboard(game), 'gq mm', game.status === 'game_over');
     if (game.messageId) {
       const res = await this.editMessageText(game.chatId, game.messageId, text, kb, 'MarkdownV2');
       if (res?.ok || String(res?.description || '').includes('not modified')) return;
@@ -6368,7 +6333,7 @@ export class TelegramBotManager {
         const sent = await this.sendMessage(
           game.chatId,
           await this.withBotFooter(GG.renderQuiz(fresh), true),
-          withReplay(GG.quizKeyboard(fresh), `gq ${fresh.speedMode ? 'speed ' : ''}${fresh.kind}`),
+          withReplay(GG.quizKeyboard(fresh), `gq ${fresh.speedMode ? 'speed ' : ''}${fresh.kind}`, fresh.status === 'game_over'),
           'MarkdownV2'
         );
         if (sent?.ok && sent.result?.message_id) {
@@ -6501,7 +6466,7 @@ export class TelegramBotManager {
         ? await this.sendMessage(
             game.chatId,
             await this.withBotFooter(GG.renderMM(fresh), true),
-            withReplay(GG.mmKeyboard(fresh), 'gq mm'),
+            withReplay(GG.mmKeyboard(fresh), 'gq mm', fresh.status === 'game_over'),
             'MarkdownV2'
           )
         : null;
@@ -7500,6 +7465,19 @@ export class TelegramBotManager {
   private async buildGamesMenu(section: string, viewer?: BotUserRecord): Promise<{ text: string; keyboard: any[][] }> {
     const botUser = await this.getBotUsername();
     const back = [{ text: '🔙 رجوع', callback_data: 'hub:main' }];
+
+    if (section === 'solo') {
+      return {
+        text: '*الألعاب الفردية*\nاختار اللعبة:',
+        keyboard: [
+          [{ text: '🎭 احزر الشاعر', callback_data: 'po:new' }],
+          [{ text: '🎵 احزر الأغنية', callback_data: 'sg:new' }],
+          [{ text: '🔢 تحدي الحساب', callback_data: 'ma:new' }],
+          [{ text: 'سودوكو', web_app: { url: new URL('/sudoku', this.interactiveGamesUrl).toString() } }],
+          back
+        ]
+      };
+    }
 
     if (section === 'measure') {
       const entries = Object.entries(Measure.MEASUREMENT_GAMES);
@@ -11146,7 +11124,7 @@ export class TelegramBotManager {
 
   private async paintAmongUs(game: AU.AmongUsGame) {
     const text = await this.withBotFooter(AU.renderBoard(game), true);
-    const keyboard = withReplay(AU.boardKeyboard(game), 'au');
+    const keyboard = withReplay(AU.boardKeyboard(game), 'au', game.status === 'finished');
     if (game.messageId) {
       const res = await this.editMessageText(game.chatId, game.messageId, text, keyboard, 'MarkdownV2');
       if (res?.ok || String(res?.description || '').includes('not modified')) return;
@@ -11238,7 +11216,7 @@ export class TelegramBotManager {
       const oldMessageId = game?.messageId;
       const fresh = AU.createLobby(chatId, cb.message?.chat.title || 'المحادثة');
       AU.join(fresh, userId, userName);
-      const sent = await this.sendMessage(chatId, await this.withBotFooter(AU.renderBoard(fresh), true), withReplay(AU.boardKeyboard(fresh), 'au'), 'MarkdownV2');
+      const sent = await this.sendMessage(chatId, await this.withBotFooter(AU.renderBoard(fresh), true), withReplay(AU.boardKeyboard(fresh), 'au', fresh.status === 'finished'), 'MarkdownV2');
       if (sent?.ok && sent.result?.message_id) {
         fresh.messageId = Number(sent.result.message_id);
         this.amongUsGames.set(chatId, fresh);
@@ -11354,7 +11332,7 @@ export class TelegramBotManager {
   private async paintMafia(game: MF.MafiaGame) {
     const botUser = await this.getBotUsername();
     const text = await this.withBotFooter(MF.renderMafiaBoard(game), true);
-    const kb = withReplay(MF.mafiaBoardKeyboard(game, botUser), 'mf');
+    const kb = withReplay(MF.mafiaBoardKeyboard(game, botUser), 'mf', game.status === 'finished');
     if (game.messageId) {
       const res = await this.editMessageText(game.chatId, game.messageId, text, kb, 'MarkdownV2');
       if (res?.ok || String(res?.description || '').includes('not modified')) return;
@@ -11519,7 +11497,7 @@ export class TelegramBotManager {
       const sent = await this.sendMessage(
         chatId,
         await this.withBotFooter(MF.renderMafiaBoard(fresh), true),
-        withReplay(MF.mafiaBoardKeyboard(fresh, botUser), 'mf'),
+        withReplay(MF.mafiaBoardKeyboard(fresh, botUser), 'mf', fresh.status === 'finished'),
         'MarkdownV2'
       );
       if (sent?.result?.message_id) {
@@ -11598,7 +11576,7 @@ export class TelegramBotManager {
 
   private async paintOOL(game: OOL.OOLGame) {
     const text = await this.withBotFooter(OOL.renderOOLBoard(game), true);
-    const kb = withReplay(OOL.oolBoardKeyboard(game), 'ool');
+    const kb = withReplay(OOL.oolBoardKeyboard(game), 'ool', game.status === 'finished');
     if (game.messageId) {
       const res = await this.editMessageText(game.chatId, game.messageId, text, kb, 'MarkdownV2');
       if (res?.ok || String(res?.description || '').includes('not modified')) return;
@@ -11686,7 +11664,7 @@ export class TelegramBotManager {
         const sent = await this.sendMessage(
           chatId,
           await this.withBotFooter(OOL.renderOOLBoard(fresh), true),
-          withReplay(OOL.oolBoardKeyboard(fresh), 'ool'),
+          withReplay(OOL.oolBoardKeyboard(fresh), 'ool', fresh.status === 'finished'),
           'MarkdownV2'
         );
         if (sent?.result?.message_id) {
@@ -11778,7 +11756,7 @@ export class TelegramBotManager {
     } else if (game.status === 'finished') {
       kb.push([{ text: '🔄 جولة جديدة', callback_data: `st:new:${game.chatId}:${game.mode}` }]);
     }
-    kb.push([inlineDestinationButton('اللعب مرة أخرى', `st ${game.mode}`, true)]);
+    if (game.status === 'finished') kb.push([inlineDestinationButton('اللعب مرة أخرى', `st ${game.mode}`, true)]);
     let text = STORY.storyRender(game);
     if (notice) text = `${notice}\n\n${text}`;
     const rendered = await this.withBotFooter(text, true);
@@ -11937,7 +11915,7 @@ export class TelegramBotManager {
       const botUser = await this.getBotUsername();
       if (botUser) kb.push([{ text: '💬 افتح الخاص مع البوت', url: `https://t.me/${botUser}?start=ge_${encodeURIComponent(game.chatId)}` }]);
     }
-    kb.push([inlineDestinationButton('اللعب مرة أخرى', `ge ${game.category}`, true)]);
+    if (game.status === 'finished') kb.push([inlineDestinationButton('اللعب مرة أخرى', `ge ${game.category}`, true)]);
     const players = game.players.map(p => `• ${escapeMarkdownV2Text(p.name)}${p.dmReady ? ' ✅' : ' ⏳'}`).join('\n') || 'بانتظار اللاعبين';
     let text = `🔎 *خمن واستبعد — ${meta.emoji} ${meta.label}*\n━━━━━━━━━━━━━━━━━━━\n👥 اللاعبون: ${game.players.length} من 2\n${players}`;
     if (game.status === 'lobby') text += '\n\nينضم لاعبان، يفتحان الخاص ويختاران اسمين سريين مختلفين. بعدها تتناوبون بأسئلة نعم/لا واستبعادات.';
@@ -12076,7 +12054,7 @@ export class TelegramBotManager {
       [{ text: '🚀 ابدأ المباراة', callback_data: `ch:start:${game.chatId}` }]
     ];
     else kb = CH.chessBoardKeyboard(game);
-    if (!game.privateMatch) kb = withReplay(kb, 'chess');
+    if (!game.privateMatch) kb = withReplay(kb, 'chess', game.status === 'finished');
     const text = await this.withBotFooter(`${notice ? `${escapeMarkdownV2Text(notice)}\n\n` : ''}${CH.renderChess(game)}`, true);
     if (game.privateMatch) {
       for (const player of game.players.filter(entry => !entry.isBot)) {
@@ -12192,7 +12170,7 @@ export class TelegramBotManager {
     if (game.privateMatch) return;
     const botUser = await this.getBotUsername();
     const text = await this.withBotFooter(WK.renderWKBoard(game, notice), true);
-    const kb = withReplay(WK.wkBoardKeyboard(game, botUser), 'wk');
+    const kb = withReplay(WK.wkBoardKeyboard(game, botUser), 'wk', game.status === 'game_over');
 
     if (game.inlineMessageId && !game.messageId) {
       await this.editInlineMessageText(game.inlineMessageId, text, kb, 'MarkdownV2');
@@ -12556,7 +12534,7 @@ export class TelegramBotManager {
           ? await this.sendMessage(
               game.chatId,
               await this.withBotFooter(WK.renderWKBoard(fresh), true),
-              withReplay(WK.wkBoardKeyboard(fresh, botUser), 'wk'),
+              withReplay(WK.wkBoardKeyboard(fresh, botUser), 'wk', fresh.status === 'game_over'),
               'MarkdownV2'
             )
           : null;
@@ -12581,7 +12559,7 @@ export class TelegramBotManager {
   /** تحديث رسالة لوحة RPS بالقناة */
   private async paintRPSBoard(game: RPS.RPSGame) {
     const text = await this.withBotFooter(RPS.renderGame(game), true);
-    const keyboard = withReplay(RPS.boardKeyboard(game), `rps ${game.totalRounds}`);
+    const keyboard = withReplay(RPS.boardKeyboard(game), `rps ${game.totalRounds}`, game.status === 'game_over');
     if (game.privateMatch) {
       for (const player of game.players.filter(entry => !entry.isBot)) {
         const dmChatId = player.dmChatId || player.id;
@@ -12722,7 +12700,7 @@ export class TelegramBotManager {
       const sent = await this.sendMessage(
         chatId,
         await this.withBotFooter(RPS.renderGame(fresh), true),
-        withReplay(RPS.boardKeyboard(fresh), `rps ${fresh.totalRounds}`),
+        withReplay(RPS.boardKeyboard(fresh), `rps ${fresh.totalRounds}`, fresh.status === 'game_over'),
         'MarkdownV2'
       );
       if (sent?.ok && sent.result?.message_id) {
@@ -14334,7 +14312,7 @@ export class TelegramBotManager {
   /**
    * Telegram API: answerInlineQuery (بطاقات «العب بالقناة» بالإنلاين)
    */
-  public async answerInlineQuery(queryId: string, results: any[], button?: { text: string; start_parameter: string }): Promise<any> {
+  public async answerInlineQuery(queryId: string, results: any[], button?: { text: string; start_parameter: string } | { text: string; web_app: { url: string } }): Promise<any> {
     if (!this.token) return null;
 
     try {
@@ -14343,11 +14321,7 @@ export class TelegramBotManager {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           inline_query_id: queryId,
-          results: results.map(result => {
-            const query = inlineResultReplayQuery(String(result.id || ''));
-            const keyboard = result.reply_markup?.inline_keyboard;
-            return query && keyboard ? { ...result, reply_markup: { ...result.reply_markup, inline_keyboard: withReplay(keyboard, query) } } : result;
-          }),
+          results,
           cache_time: 0, is_personal: true, ...(button ? { button } : {})
         })
       });
