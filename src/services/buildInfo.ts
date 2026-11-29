@@ -7,13 +7,14 @@
  * القاعدة: كل PR يغيّر `BUILD_TAG`. و`/version` بالبوت و`GET /version`
  * بالـWorker يعرضونه مع وقت أول تشغيل لهذي النسخة.
  */
-export const BUILD_TAG = '2026-10-20-inline-whispers-replay-v86';
+export const BUILD_TAG = '2026-10-20-inline-sections-replay-v87';
 
 /** بصمة واجهة الألعاب، وليست نقطة دخول Worker مستقلة. */
 export const INTERACTIVE_APP_BUILD = '2026-10-20-amongus-lobby-solo-v73';
 
 /** ملخّص اللي بهذي النسخة — يظهر بـ /version حتى نتأكد إن الميزة موجودة. */
 export const BUILD_FEATURES: string[] = [
+  'قائمة الإنلاين وزر إعادة اللعب بعد النهاية',
   'خيارات الهمسة بالإنلاين وزر إعادة نشر الألعاب',
   'إصلاح التعرّف على ناشر ألعاب القنوات',
   'لوحة أسماء وتعليقات عراقية جديدة لألعاب القياس',
