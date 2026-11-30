@@ -34,7 +34,7 @@ assert.equal(Object.keys(MEASUREMENT_GAMES).length, 18);
 assert.equal(MEASUREMENT_GRID_SIZE, 36);
 // Exercise every kind, band, boundary, and random choice without relying on chance.
 for (const kind of Object.keys(MEASUREMENT_GAMES) as Array<keyof typeof MEASUREMENT_GAMES>) {
-  for (const [low, high] of [[0, 19], [20, 39], [40, 59], [60, 79], [80, 100]]) {
+  for (const [low, high] of [[0, 49], [50, 79], [80, 100]]) {
     const choices = Array.from({ length: 6 }, (_, i) => randomMeasurementComment(kind, low, () => (i + 0.5) / 6));
     assert.equal(new Set(choices).size, 6, `${kind} band ${low} needs varied comments`);
     assert.deepEqual(choices, Array.from({ length: 6 }, (_, i) => randomMeasurementComment(kind, high, () => (i + 0.5) / 6)));
@@ -45,6 +45,14 @@ for (const kind of Object.keys(MEASUREMENT_GAMES) as Array<keyof typeof MEASUREM
 }
 assert.throws(() => randomMeasurementComment('luck', -1), RangeError);
 assert.throws(() => randomMeasurementComment('luck', 101), RangeError);
+// School games must not fall back to one shared set of generic comments.
+const schoolKinds = ['average', 'arabic', 'english', 'biology', 'chemistry', 'physics', 'islamic', 'maths'] as const;
+for (const value of [0, 50, 80]) {
+  const pools = schoolKinds.map(kind => Array.from({ length: 6 }, (_, i) => randomMeasurementComment(kind, value, () => (i + 0.5) / 6)));
+  assert.equal(new Set(pools.flat()).size, schoolKinds.length * 6, `school pools must be distinct at ${value}%`);
+}
+assert.equal(randomMeasurementComment('physics', 80, () => 0), 'شنو إنت آينشتاين؟');
+assert.equal(randomMeasurementComment('maths', 80, () => 0), 'شنو إنت الخوارزمي؟');
 for (const [kind, label] of Object.entries(MEASUREMENT_GAMES)) {
   assert(menu.keyboard.flat().some((item: any) => item.callback_data === `hub:measure:${kind}` && item.text === label));
   const page = await bot.buildGamesMenu(`measure:${kind}`);
@@ -53,7 +61,23 @@ for (const [kind, label] of Object.entries(MEASUREMENT_GAMES)) {
   await bot.handleInlineQuery({ id: 'iq', query: `!game measure ${kind}`, from: { id: 111, first_name: 'ناشر', last_name: 'الأول' } });
   assert.equal(result[0].title, label);
   assert.equal(result[0].description, undefined);
-  assert.equal(result[0].input_message_content.message_text, `*${label}*`);
+  const cardText = result[0].input_message_content.message_text as string;
+  assert(cardText.startsWith(`*${label}*`));
+  assert(cardText.length > label.length + 2, 'new invitations carry an identifying tag');
+  // Simulate the published channel/group update, not just the inline preview.
+  // A legacy untagged card must also remain an invitation rather than a quiz.
+  for (const chatType of ['channel', 'supergroup']) {
+    for (const text of [cardText.replace(/\*/g, ''), label]) {
+      const before = edits.length;
+      const quizBefore = bot.gqGames.size;
+      await bot.handleInlineLanding({
+        message_id: 77, chat: { id: -100123, type: chatType },
+        via_bot: { id: 1, username: 'testbot', is_bot: true, first_name: 'Bot' }, text
+      });
+      assert.equal(edits.length, before, `${kind} ${chatType}: landing must not overwrite an invitation`);
+      assert.equal(bot.gqGames.size, quizBefore, `${kind} ${chatType}: must not create a quiz`);
+    }
+  }
   assert.equal(result[0].reply_markup.inline_keyboard[0][0].callback_data, `measure:accept:${kind}:111`);
   assert.equal(result[0].reply_markup.inline_keyboard[0][1].callback_data, `measure:reject:${kind}:111`);
   const message = `case-${kind}`;
@@ -92,6 +116,22 @@ for (const [kind, label] of Object.entries(MEASUREMENT_GAMES)) {
   if (mode === 'shared') assert(text.includes('</b> و <b>'));
   else assert(text.includes('\n\n'), 'personal results must be separated by a blank line');
 }
+// A real quiz card still lands as a quiz, even with a similar title.
+const quizBot: any = new TelegramBotManager('TEST:TOKEN');
+quizBot.botInfo = { id: 1, username: 'testbot' };
+quizBot.ensureBotInfo = async () => {};
+quizBot.withBotFooter = async (text: string) => text;
+let quizEdits = 0;
+quizBot.editMessageText = async () => { quizEdits++; return { ok: true }; };
+const quizCard = quizBot.gqCard('number', '111');
+await quizBot.handleInlineLanding({
+  message_id: 88, chat: { id: -100123, type: 'channel' },
+  via_bot: { id: 1, username: 'testbot', is_bot: true, first_name: 'Bot' },
+  text: quizCard.input_message_content.message_text.replace(/\*/g, '')
+});
+assert.equal(quizBot.gqGames.get('-100123')?.kind, 'number');
+assert.equal(quizEdits, 1, 'the actual mathematics quiz should still be initialized');
+
 // Any one of the 36 cells is selectable by the player who accepted.
 for (let i = 0; i < MEASUREMENT_GRID_SIZE; i++) {
   const id = `cell-${i}`;
