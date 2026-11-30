@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { TelegramBotManager } from '../server/telegramBot';
 import { MEASUREMENT_GAMES, MEASUREMENT_META, MEASUREMENT_GRID_SIZE, renderMeasurementBoard, renderMeasurementInvitation, renderMeasurementRejection, renderMeasurementResult } from '../src/services/measurementGames';
-import { randomMeasurementComment } from '../src/services/measurementComments';
+import { randomMeasurementComment, randomMeasurementComments } from '../src/services/measurementComments';
 
 const bot: any = new TelegramBotManager('TEST:TOKEN');
 bot.getBotUsername = async () => 'testbot';
@@ -45,6 +45,22 @@ for (const kind of Object.keys(MEASUREMENT_GAMES) as Array<keyof typeof MEASUREM
 }
 assert.throws(() => randomMeasurementComment('luck', -1), RangeError);
 assert.throws(() => randomMeasurementComment('luck', 101), RangeError);
+// Equal and nearby scores must never duplicate a comment, even when random
+// repeatedly returns the same index; both must come from their own score band.
+for (const kind of Object.keys(MEASUREMENT_GAMES) as Array<keyof typeof MEASUREMENT_GAMES>) {
+  if (MEASUREMENT_META[kind].mode !== 'individual') continue;
+  for (const [a, b] of [[0, 0], [49, 49], [49, 50], [50, 51], [79, 80], [80, 80], [100, 100], [0, 100]]) {
+    for (const draw of [0, 0.17, 0.5, 0.999999]) {
+      const comments = randomMeasurementComments(kind, [a, b], () => draw);
+      assert.notEqual(comments[0], comments[1], `${kind}: ${a}% and ${b}%`);
+      for (const [index, value] of [a, b].entries()) {
+        const band = Array.from({ length: 6 }, (_, i) => randomMeasurementComment(kind, value, () => (i + 0.5) / 6));
+        assert(band.includes(comments[index]), `${kind} comment must match ${value}%`);
+      }
+    }
+  }
+}
+assert.equal(randomMeasurementComments('love', [55], () => 0).length, 1, 'shared results keep one comment');
 // School games must not fall back to one shared set of generic comments.
 const schoolKinds = ['average', 'arabic', 'english', 'biology', 'chemistry', 'physics', 'islamic', 'maths'] as const;
 for (const value of [0, 50, 80]) {
@@ -118,7 +134,14 @@ for (const [kind, label] of Object.entries(MEASUREMENT_GAMES)) {
   assert.equal((text.match(/%/g) || []).length, mode === 'shared' ? 1 : 2);
   for (const [index, value] of game.result.entries()) assert(text.includes(`<b>${value}%</b>\n${game.comments[index]}`));
   if (mode === 'shared') assert(text.includes('</a> و <a href='));
-  else assert(text.includes('\n\n'), 'personal results must be separated by a blank line');
+  else {
+    const label = MEASUREMENT_META[kind as keyof typeof MEASUREMENT_META].label.replace(/^ال/u, '');
+    assert(text.includes(`نسبة ${label} <a href="tg://user?id=111">ناشر الأول</a>`));
+    assert(text.includes(`نسبة ${label} <a href="tg://user?id=222">ضيف ثاني</a>`));
+    assert(!text.includes(' لـ '));
+    assert.notEqual(game.comments[0], game.comments[1], 'players in one result get distinct comments');
+    assert(text.includes('\n\n'), 'personal results must be separated by a blank line');
+  }
 }
 // A real quiz card still lands as a quiz, even with a similar title.
 const quizBot: any = new TelegramBotManager('TEST:TOKEN');
@@ -143,6 +166,25 @@ for (let i = 0; i < MEASUREMENT_GRID_SIZE; i++) {
   await press(222, `measure:pick:${i}`, id);
   assert.equal(bot.measurementGames.get(`inline:${id}`).status, 'finished');
 }
+// Force equal values and identical random draws through the full callback path.
+await press(222, 'measure:accept:loyalty:111', 'same-score');
+const savedRandom = Math.random;
+const sameDraws = [0.5, 0.5, 0, 0];
+try {
+  Math.random = () => sameDraws.shift() ?? 0;
+  await press(222, 'measure:pick:0', 'same-score');
+} finally {
+  Math.random = savedRandom;
+}
+const sameScore = bot.measurementGames.get('inline:same-score');
+assert.deepEqual(sameScore.result, [50, 50]);
+assert.notEqual(sameScore.comments[0], sameScore.comments[1]);
+assert(edits.at(-1).text.includes(`نسبة وفاء <a href="tg://user?id=111">ناشر الأول</a>`));
+assert(edits.at(-1).text.includes(`نسبة وفاء <a href="tg://user?id=222">ضيف ثاني</a>`));
+assert.equal((edits.at(-1).text.match(/50%/g) || []).length, 2);
+assert(edits.at(-1).text.includes(sameScore.comments[0]));
+assert(edits.at(-1).text.includes(sameScore.comments[1]));
+
 // Individual results select their comment using each player's own result.
 await press(222, 'measure:accept:loyalty:111', 'independent');
 const originalRandom = Math.random;
