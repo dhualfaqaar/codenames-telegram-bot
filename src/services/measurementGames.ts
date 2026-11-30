@@ -111,5 +111,7 @@ export function renderMeasurementResult(game: MeasurementGame): string {
   if (meta.mode === 'shared') {
     return `${meta.emoji} نسبة ${meta.label} بين ${host} و ${guest}\n<b>${values[0]}%</b>${comment(0)}`;
   }
-  return `${meta.emoji} نسبة ${meta.label} لـ ${host}\n<b>${values[0]}%</b>${comment(0)}\n\n${meta.emoji} نسبة ${meta.label} لـ ${guest}\n<b>${values[1]}%</b>${comment(1)}`;
+  // In an Arabic idafa the measured quality is indefinite: «نسبة وفاء علي».
+  const individualLabel = meta.label.replace(/^ال/u, '');
+  return `${meta.emoji} نسبة ${individualLabel} ${host}\n<b>${values[0]}%</b>${comment(0)}\n\n${meta.emoji} نسبة ${individualLabel} ${guest}\n<b>${values[1]}%</b>${comment(1)}`;
 }

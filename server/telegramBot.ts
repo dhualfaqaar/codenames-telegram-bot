@@ -15,7 +15,7 @@ import { classifyTelegramMedia } from '../src/services/mediaKind';
 import * as ARX from '../src/services/arenaGamesEngine';
 import * as Measure from '../src/services/measurementGames';
 import { telegramUserLink, telegramUsername } from '../src/services/telegramUserHtml';
-import { randomMeasurementComment } from '../src/services/measurementComments';
+import { randomMeasurementComments } from '../src/services/measurementComments';
 import * as TRN from '../src/services/tournamentEngine';
 import * as STORY from '../src/services/truthLieEngine';
 import * as GE from '../src/services/guessEliminationEngine';
@@ -4360,7 +4360,7 @@ export class TelegramBotManager {
         ? [cb.from.first_name, cb.from.last_name].filter(Boolean).join(' ')
         : '') || 'اللاعب الثاني';
       game.result = Array.from({ length: Measure.MEASUREMENT_META[game.kind].mode === 'shared' ? 1 : 2 }, () => Measure.randomMeasurement());
-      game.comments = game.result.map(value => randomMeasurementComment(game!.kind, value));
+      game.comments = randomMeasurementComments(game.kind, game.result);
       game.status = 'finished';
       game.updatedAt = Date.now();
       const result = await edit(Measure.renderMeasurementResult(game), withReplay([], `measure ${game.kind}`, game.status === 'finished'), 'HTML');

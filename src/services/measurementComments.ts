@@ -97,9 +97,25 @@ const COMMENTS: Record<MeasurementKind, CommentBands> = {
   ]
 };
 
-export function randomMeasurementComment(kind: MeasurementKind, value: number, random: () => number = Math.random): string {
+export function randomMeasurementComment(
+  kind: MeasurementKind,
+  value: number,
+  random: () => number = Math.random,
+  exclude: ReadonlySet<string> = new Set()
+): string {
   if (!Number.isInteger(value) || value < 0 || value > 100) throw new RangeError('Invalid measurement result');
   const band = value < 50 ? 0 : value < 80 ? 1 : 2;
-  const choices = COMMENTS[kind][band];
+  const choices = COMMENTS[kind][band].filter(comment => !exclude.has(comment));
+  if (!choices.length) throw new Error('No distinct measurement comment available for this result');
   return choices[Math.floor(random() * choices.length)];
+}
+
+/** Choose once per result, excluding earlier comments without crossing bands. */
+export function randomMeasurementComments(kind: MeasurementKind, values: readonly number[], random: () => number = Math.random): string[] {
+  const used = new Set<string>();
+  return values.map(value => {
+    const comment = randomMeasurementComment(kind, value, random, used);
+    used.add(comment);
+    return comment;
+  });
 }
