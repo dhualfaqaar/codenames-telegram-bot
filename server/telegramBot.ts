@@ -1156,6 +1156,9 @@ export class TelegramBotManager {
   private pendingClosestNum: Map<string, string> = new Map();
   private whispers: Map<string, MS.WhisperRecord> = new Map();
   private inlineWhisperChoices: Map<string, MS.WhisperRecord> = new Map();
+  // Serialize card edits per message so simultaneous readers cannot paint an
+  // older count or reader list over a newer one.
+  private whisperCardEdits = new Map<string, Promise<void>>();
   private pendingWhisperLaunches: Map<string, Array<{ triggerMessageId: number; launcherMessageId: number; creatorId?: string; createdAt: number }>> = new Map();
   private pendingWhispers: Map<string, MS.PendingWhisperDraft> = new Map();
   private pendingSocialDl: Map<string, MS.SocialPlatform> = new Map();
@@ -8394,6 +8397,12 @@ export class TelegramBotManager {
       return;
     }
 
+    // Reader/status buttons do not expose the secret or identify the tapper.
+    if (data === 'wh:reader') {
+      await this.answerCallbackQuery(cb.id, '');
+      return;
+    }
+
     // ── 1) فتح همسة منشورة بالكروب أو القناة (تعمل للرسائل العادية ورسائل الإنلاين!) ──
     if (data.startsWith('wh:open:')) {
       const [baseId, variant, extra] = data.slice(8).trim().split(':');
@@ -8423,34 +8432,43 @@ export class TelegramBotManager {
         this.whispers.set(wh.id, wh);
       }
 
-      // تحديث بطاقة الهمسة فوراً لإظهار اسم القارئ داخل البطاقة وعلى الزر (وكذلك عند القفل)
-      if (res.shouldUpdateCard) {
+      // Queue the snapshot before yielding: edits on the same card must stay
+      // ordered even when Telegram is slow or readers press simultaneously.
+      let cardEdit: Promise<void> | undefined;
+      const cardKey = cb.inline_message_id ? `inline:${cb.inline_message_id}` :
+        cb.message?.chat?.id && cb.message?.message_id ? `chat:${cb.message.chat.id}:${cb.message.message_id}` : '';
+      if (res.shouldUpdateCard && cardKey) {
         const updatedText = MS.renderWhisperCardText(wh);
         const updatedKb = MS.whisperCardKeyboard(wh);
-        if (cb.inline_message_id) {
-          await this.editInlineMessageText(cb.inline_message_id, updatedText, updatedKb, 'MarkdownV2');
-        } else if (cb.message?.chat?.id && cb.message?.message_id) {
-          await this.editMessageText(
-            String(cb.message.chat.id),
-            cb.message.message_id,
-            updatedText,
-            updatedKb,
-            'MarkdownV2'
-          );
+        const previous = this.whisperCardEdits.get(cardKey) || Promise.resolve();
+        cardEdit = previous.catch(() => {}).then(async () => {
+          if (cb.inline_message_id) {
+            await this.editInlineMessageText(cb.inline_message_id, updatedText, updatedKb, 'MarkdownV2');
+          } else if (cb.message?.chat?.id && cb.message?.message_id) {
+            await this.editMessageText(String(cb.message.chat.id), cb.message.message_id, updatedText, updatedKb, 'MarkdownV2');
+          }
+        });
+        this.whisperCardEdits.set(cardKey, cardEdit);
+        void cardEdit.finally(() => {
+          if (this.whisperCardEdits.get(cardKey) === cardEdit) this.whisperCardEdits.delete(cardKey);
+        }).catch(() => {});
+      }
+
+      // Deliver the popup independently of a slow/blocked private DM.
+      await this.answerCallbackQuery(cb.id, res.popupText, true);
+      if (cardEdit) await cardEdit.catch(() => {});
+      if (res.shouldNotifyCreator) {
+        if (wh.mode === 'all' && !wh.allowedTargets.length) {
+          const name = String(userName || 'مستخدم').replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, ' ').replace(/\s+/g, ' ').trim() || 'مستخدم';
+          const safeName = Array.from(name).slice(0, 100).join('').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+          await this.sendMessage(wh.creatorId, `👀 فتح همستك العامة: ${safeName}`, undefined, 'HTML');
+        } else {
+          const notifText = MS.buildWhisperOwnerNotificationV2(wh, {
+            id: userId, name: userName, username: cb.from.username
+          });
+          await this.sendMessage(wh.creatorId, notifText, undefined, 'MarkdownV2');
         }
       }
-
-      // إرسال إشعار فوري بالخاص لصاحب الهمسة يوضّح منو فتحها ومحتواها وحالتها
-      if (res.shouldNotifyCreator) {
-        const notifText = MS.buildWhisperOwnerNotificationV2(wh, {
-          id: userId,
-          name: userName,
-          username: cb.from.username
-        });
-        await this.sendMessage(wh.creatorId, notifText, undefined, 'MarkdownV2');
-      }
-
-      await this.answerCallbackQuery(cb.id, res.popupText, true);
       return;
     }
 

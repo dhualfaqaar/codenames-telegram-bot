@@ -132,46 +132,41 @@ function mdV2Escape(s: string): string {
   return String(s || '').replace(/([_*[\]()~`>#+\-=|{}.!\\])/g, '\\$1');
 }
 
-/**
- * بطاقة همسة عامة بلا أسماء؛ بيانات القارئ تُرسل لصاحب الهمسة بالخاص فقط.
- */
+/** Public cards never include the secret or the creator's private notification. */
 export function renderWhisperCardText(wh: WhisperRecord): string {
-  const SEP = '━━━━━━━━━━━━━━━━━━━';
-  const readersBlock = wh.openedBy.length > 0 ? `\n👀 *عدد القارئين:* ${wh.openedBy.length}` : '';
-
-  if (wh.locked) {
-    return (
-      `🔒 *همسة مغلقة*\n` +
-      `${SEP}\n` +
-      `${readersBlock}\n` +
-      `🔐 *النوع:* ${mdV2Escape(whisperModeLabel(wh.mode))}\n` +
-      `⛔ اكتملت قراءة الهمسة وانقفلت\\.`
-    );
+  if (wh.allowedTargets.length) {
+    const targets = wh.allowedTargets.map(t => /^\d+$/.test(t) ? mdV2Escape(t) : `@${mdV2Escape(t)}`).join('، ');
+    return `🔒 هذه همسة سرية مخصصة لـ ${targets}`;
   }
-
-  const targetLine =
-    wh.allowedTargets.length > 0
-      ? `\n🎯 *موجّهة إلى:* ${wh.allowedTargets.map(t => (/^\d+$/.test(t) ? mdV2Escape(t) : `@${mdV2Escape(t)}`)).join(' ، ')}`
-      : '';
-
-  return (
-    `🤫 *همسة سرية*\n` +
-    `${SEP}\n` +
-    `${readersBlock}\n` +
-    `🔐 *النوع:* ${mdV2Escape(whisperModeLabel(wh.mode))}${targetLine}\n` +
-    `👇 اضغط الزر بالأسفل لقراءة الهمسة سرّاً`
-  );
+  if (wh.mode === 'all') return '🔒 هذه همسة سرية للجميع';
+  const count = whisperMaxCount(wh.mode) || 1;
+  return count === 1
+    ? '🔒 هذه همسة سرية لأول شخص يقوم بقرائتها'
+    : `🔒 هذه همسة سرية لأول ${count} أشخاص يقومون بقرائتها`;
 }
 
-/** زر الهمسة لا يكشف أسماء المرسل أو القارئ داخل المجموعة/القناة. */
+// Button text is plain Telegram text; remove line breaks, control and bidi
+// characters supplied by readers so a name cannot impersonate another button.
+function whisperReaderButtonName(reader: WhisperReader): string {
+  return Array.from(String(reader.name || 'مستخدم')
+    .replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, ' ')
+    .replace(/\s+/g, ' ').trim() || 'مستخدم').slice(0, 50).join('');
+}
+
 export function whisperCardKeyboard(wh: WhisperRecord): any[][] {
-  if (wh.locked) {
-    return [[{ text: `🔒 همسة مغلقة • 👀 ${wh.openedBy.length}`, callback_data: `wh:open:${wh.id}` }]];
+  const open = { text: '🔓 فتح الهمسة', callback_data: `wh:open:${wh.id}` };
+  if (wh.allowedTargets.length === 1) {
+    return [[wh.openedBy.length ? { text: '✅ انقرت الهمسة', callback_data: 'wh:reader' } : open]];
   }
-  if (wh.openedBy.length > 0) {
-    return [[{ text: `🤫 فتح الهمسة • 👀 ${wh.openedBy.length}`, callback_data: `wh:open:${wh.id}` }]];
+  if (!wh.allowedTargets.length && wh.mode === 'all') {
+    return [[{ ...open, text: `🔓 فتح الهمسة • ${wh.openedBy.length}` }]];
   }
-  return [[{ text: '🤫 فتح الهمسة', callback_data: `wh:open:${wh.id}` }]];
+  if (!wh.allowedTargets.length && whisperMaxCount(wh.mode) === 1 && wh.openedBy.length) {
+    return [[{ text: whisperReaderButtonName(wh.openedBy[0]), callback_data: 'wh:reader' }]];
+  }
+  const rows = [[wh.locked ? { text: '🔒 انتهت الهمسة', callback_data: `wh:open:${wh.id}` } : open]];
+  for (const reader of wh.openedBy) rows.push([{ text: whisperReaderButtonName(reader), callback_data: 'wh:reader' }]);
+  return rows;
 }
 
 export interface OpenWhisperResult {
@@ -193,7 +188,8 @@ export function attemptOpenWhisper(
   if (viewerId === wh.creatorId) {
     return {
       allowed: true,
-      popupText: `🤫 معاينة همستك:\n\n${wh.text}`,
+      // Leave the entire 195-character secret within Telegram's alert limit.
+      popupText: wh.text,
       justLocked: false,
       shouldUpdateCard: false,
       shouldNotifyCreator: false
@@ -239,17 +235,17 @@ export function attemptOpenWhisper(
 
   const maxCount = whisperMaxCount(wh.mode);
   let justLocked = false;
-  if (wh.mode === 'first') {
-    wh.locked = true;
-    justLocked = true;
-  } else if (maxCount !== null && wh.openedBy.length >= maxCount && wh.allowedTargets.length === 0) {
+  const limit = wh.allowedTargets.length
+    ? Math.min(wh.allowedTargets.length, maxCount ?? wh.allowedTargets.length)
+    : maxCount;
+  if (limit !== null && wh.openedBy.length >= limit) {
     wh.locked = true;
     justLocked = true;
   }
 
   return {
     allowed: true,
-    popupText: `🤫 محتوى الهمسة:\n\n${wh.text}`,
+    popupText: wh.text,
     justLocked,
     shouldUpdateCard: !alreadyOpened || justLocked,
     shouldNotifyCreator: !alreadyOpened
