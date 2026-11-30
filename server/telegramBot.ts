@@ -14,6 +14,7 @@ import * as MS from '../src/services/mediaServicesEngine';
 import { classifyTelegramMedia } from '../src/services/mediaKind';
 import * as ARX from '../src/services/arenaGamesEngine';
 import * as Measure from '../src/services/measurementGames';
+import { telegramUserLink, telegramUsername } from '../src/services/telegramUserHtml';
 import { randomMeasurementComment } from '../src/services/measurementComments';
 import * as TRN from '../src/services/tournamentEngine';
 import * as STORY from '../src/services/truthLieEngine';
@@ -4328,8 +4329,8 @@ export class TelegramBotManager {
       }
       const text = action === 'accept'
         ? Measure.renderMeasurementBoard(game)
-        : `*${Measure.MEASUREMENT_GAMES[kind]}*\nانرفضت الدعوة.`;
-      const result = await edit(text, action === 'accept' ? Measure.measurementKeyboard(game) : [], action === 'accept' ? 'HTML' : 'Markdown');
+        : Measure.renderMeasurementRejection(game);
+      const result = await edit(text, action === 'accept' ? Measure.measurementKeyboard(game) : [], 'HTML');
       if (!result?.ok) {
         if (this.measurementGames.get(key) === game) this.measurementGames.delete(key);
         await this.answerCallbackQuery(cb.id, 'ما گدرت أفتح اللعبة، حاول مرة ثانية.', true);
@@ -4877,11 +4878,11 @@ export class TelegramBotManager {
         input_message_content: {
           // The tag distinguishes this invitation from quiz titles when a
           // channel/group delivers the published inline message back to us.
-          message_text: `*${title}*${encodeHiddenTag(`measure:${kind}|${deployerId}`)}`,
-          parse_mode: 'Markdown'
+          message_text: `${Measure.renderMeasurementInvitation(kind, deployerId, [iq.from.first_name, iq.from.last_name].filter(Boolean).join(' '))}${encodeHiddenTag(`measure:${kind}|${deployerId}`)}`,
+          parse_mode: 'HTML'
         },
         reply_markup: { inline_keyboard: [[
-          { text: 'قبول', callback_data: `measure:accept:${kind}:${deployerId}` },
+          { text: 'موافق', callback_data: `measure:accept:${kind}:${deployerId}` },
           { text: 'رفض', callback_data: `measure:reject:${kind}:${deployerId}` }
         ]] }
       }]);
@@ -8459,9 +8460,9 @@ export class TelegramBotManager {
       if (cardEdit) await cardEdit.catch(() => {});
       if (res.shouldNotifyCreator) {
         if (wh.mode === 'all' && !wh.allowedTargets.length) {
-          const name = String(userName || 'مستخدم').replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, ' ').replace(/\s+/g, ' ').trim() || 'مستخدم';
-          const safeName = Array.from(name).slice(0, 100).join('').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-          await this.sendMessage(wh.creatorId, `👀 فتح همستك العامة: ${safeName}`, undefined, 'HTML');
+          const reader = telegramUserLink(userId, userName);
+          const username = telegramUsername(cb.from.username);
+          await this.sendMessage(wh.creatorId, `👀 فتح همستك العامة\nالاسم: ${reader}\nاليوزر: ${username}`, undefined, 'HTML');
         } else {
           const notifText = MS.buildWhisperOwnerNotificationV2(wh, {
             id: userId, name: userName, username: cb.from.username
