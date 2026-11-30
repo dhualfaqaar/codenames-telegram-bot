@@ -2815,6 +2815,13 @@ export class TelegramBotManager {
       return;
     }
 
+    // A reply to a specific WK question is intentional even if another private
+    // workflow is pending. Never reroute replies to unrelated bot messages.
+    if (message.chat.type === 'private' && sender && message.reply_to_message &&
+        !text.startsWith('/') && text !== '🎮 الألعاب' && text !== '👑 لوحة التحكم') {
+      if (await this.tryHandleWhoKnowsPromptReply(sender, text, message.reply_to_message)) return;
+    }
+
     // 🎵 أمر البحث عن الأغاني «يوت <اسم الأغنية>» (يشتغل بالخاص والكروبات والقنوات!)
     const youtMatch = text.match(/^(?:\/?(?:يوت|yout))(?:\s+|:)(.+)$/i);
     if (youtMatch && youtMatch[1].trim()) {
@@ -12364,7 +12371,14 @@ export class TelegramBotManager {
       return;
     }
 
-    await this.sendMessage(userId, prompt.text, prompt.keyboard, 'MarkdownV2');
+    const answerIndex = player.answers.length;
+    const sent = await this.sendMessage(userId, prompt.text, prompt.keyboard, 'MarkdownV2');
+    // A fast plain-text answer may advance the game while Telegram is sending;
+    // never let the older response overwrite the ID for the current question.
+    if (sent?.ok && sent?.result?.message_id && game.status === 'answering' && player.answers.length === answerIndex) {
+      player.answerPromptId = sent.result.message_id;
+      this.wkGames.set(game.chatId, game);
+    }
   }
 
   private recordWhoKnowsFinish(game: WK.WKGame) {
@@ -12480,6 +12494,10 @@ export class TelegramBotManager {
     if (game.status === 'answering') {
       const res = WK.wkSubmitSelfAnswer(game, userId, rawInput);
       if (!res.ok) return;
+      // Invalidate before the first await so a second tap/reply cannot use the
+      // previous prompt to submit an answer to the next question.
+      const player = game.players.find(p => p.id === userId);
+      if (player) delete player.answerPromptId;
       this.wkGames.set(game.chatId, game);
       await this.paintWKBoard(game);
 
@@ -12548,6 +12566,64 @@ export class TelegramBotManager {
 
       await this.sendWKCurrentPrompt(game, userId, editMsgId || player?.guessMsgId);
     }
+  }
+
+  /** Route a reply only to the question it actually answers, never another service. */
+  private async tryHandleWhoKnowsPromptReply(sender: TelegramUser, text: string, replied: TelegramMessage): Promise<boolean> {
+    const uid = String(sender.id);
+    const active = Array.from(this.wkGames.values()).filter(game =>
+      (game.status === 'answering' || game.status === 'guessing') &&
+      game.players.some(player => player.id === uid &&
+        (game.status === 'answering' ? player.answers.length : player.guesses.length) < game.questions.length)
+    );
+    if (!active.length) return false;
+
+    // A tracked message ID identifies the game even if another game happens
+    // to have the same question and index.
+    const exactMatches = active.filter(game => {
+      const player = game.players.find(p => p.id === uid)!;
+      return (game.status === 'guessing' ? player.guessMsgId : player.answerPromptId) === replied.message_id;
+    });
+    if (exactMatches.length === 1) {
+      const game = exactMatches[0];
+      await this.advanceWhoKnowsStep(game, uid, text, game.status === 'guessing' ? replied.message_id : undefined);
+      return true;
+    }
+    if (exactMatches.length > 1) {
+      await this.sendMessage(uid, 'ما گدرت أحدد اللعبة. اكتب الجواب برسالة عادية حتى ينحسب باللعبة النشطة.');
+      return true;
+    }
+
+    // Existing games may have been sent before answerPromptId existed, or the
+    // player may have reopened the same question. Verify the bot and the exact
+    // current question plus index before accepting that legacy prompt.
+    const replyText = replied.text || '';
+    const looksLikeQuestion = Boolean(replied.from?.is_bot && replyText.includes('منو يعرف الثاني أكثر؟') && replyText.includes('السؤال '));
+    if (looksLikeQuestion && !this.botInfo?.id) await this.ensureBotInfo();
+    const isOurQuestion = looksLikeQuestion && Boolean(this.botInfo?.id) && String(replied.from?.id) === String(this.botInfo.id);
+    const matches = active.filter(game => {
+      if (game.status !== 'answering') return false;
+      const player = game.players.find(p => p.id === uid)!;
+      const index = player.answers.length;
+      const question = game.questions[index];
+      return isOurQuestion && Boolean(question) &&
+        replyText.includes(`السؤال ${index + 1} من ${game.questions.length}`) && replyText.includes(question.askSelf);
+    });
+    if (matches.length === 1) {
+      await this.advanceWhoKnowsStep(matches[0], uid, text,
+        matches[0].status === 'guessing' ? replied.message_id : undefined);
+      return true;
+    }
+    if (matches.length > 1) {
+      await this.sendMessage(uid, 'عندك أكثر من لعبة بنفس السؤال. اكتب الجواب برسالة عادية حتى تنحسب باللعبة النشطة.');
+      return true;
+    }
+    if (isOurQuestion) {
+      // Do not accidentally forward a private answer to the owner's inbox.
+      await this.sendMessage(uid, 'هذا سؤال سابق، رد على السؤال الحالي أو اكتب جوابك برسالة جديدة.');
+      return true;
+    }
+    return false;
   }
 
   private async tryHandleWhoKnowsText(sender: TelegramUser, text: string): Promise<boolean> {

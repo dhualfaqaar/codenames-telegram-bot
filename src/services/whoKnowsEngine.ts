@@ -159,6 +159,8 @@ export interface WKPlayer {
   score: number;
   /** فتح الخاص مع البوت؟ */
   dmReady?: boolean;
+  /** آخر سؤال شخصي أُرسل بالخاص؛ اختياري حتى تبقى الألعاب القديمة صالحة. */
+  answerPromptId?: number;
   /** معرّف رسالة التخمين بالخاص لتحديثها بمكانها بدل إرسال رسائل متكررة */
   guessMsgId?: number;
 }
