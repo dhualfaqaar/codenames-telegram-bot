@@ -131,7 +131,8 @@ for (const [kind, label] of Object.entries(MEASUREMENT_GAMES)) {
   const text = edits.at(-1).text as string;
   assert(text.includes('<a href="tg://user?id=111">ناشر الأول</a>'));
   assert(text.includes('<a href="tg://user?id=222">ضيف ثاني</a>'));
-  assert.equal((text.match(/%/g) || []).length, mode === 'shared' ? 1 : 2);
+  // A comment may itself mention a percentage (e.g. «التحميل 1%»).
+  assert.equal((text.match(/<b>\d+%<\/b>/g) || []).length, mode === 'shared' ? 1 : 2);
   for (const [index, value] of game.result.entries()) assert(text.includes(`<b>${value}%</b>\n${game.comments[index]}`));
   if (mode === 'shared') assert(text.includes('</a> و <a href='));
   else {
