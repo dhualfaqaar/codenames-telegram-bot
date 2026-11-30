@@ -4872,7 +4872,9 @@ export class TelegramBotManager {
       await answer([{
         type: 'article', id: `measure:${kind}`, title,
         input_message_content: {
-          message_text: `*${title}*`,
+          // The tag distinguishes this invitation from quiz titles when a
+          // channel/group delivers the published inline message back to us.
+          message_text: `*${title}*${encodeHiddenTag(`measure:${kind}|${deployerId}`)}`,
           parse_mode: 'Markdown'
         },
         reply_markup: { inline_keyboard: [[
@@ -5180,6 +5182,12 @@ export class TelegramBotManager {
     const text = message.text || '';
     const hidden = decodeHiddenTag(text);
     const hiddenTag = hidden?.tag || '';
+
+    // Measurement invitations already have their own accept/reject callbacks;
+    // never turn them into a quiz just because their title contains e.g.
+    // «الرياضيات». Also protect invitations published before tags were added.
+    const legacyMeasurementTitle = Object.values(Measure.MEASUREMENT_GAMES).includes(text.trim() as typeof Measure.MEASUREMENT_GAMES[Measure.MeasurementKind]);
+    if (hiddenTag.startsWith('measure:') || (!hiddenTag && legacyMeasurementTitle)) return;
 
     const isTrnCard = hiddenTag.startsWith('trn:');
 
