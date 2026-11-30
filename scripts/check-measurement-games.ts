@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { TelegramBotManager } from '../server/telegramBot';
-import { MEASUREMENT_GAMES, MEASUREMENT_META, MEASUREMENT_GRID_SIZE, renderMeasurementBoard, renderMeasurementResult } from '../src/services/measurementGames';
+import { MEASUREMENT_GAMES, MEASUREMENT_META, MEASUREMENT_GRID_SIZE, renderMeasurementBoard, renderMeasurementInvitation, renderMeasurementRejection, renderMeasurementResult } from '../src/services/measurementGames';
 import { randomMeasurementComment } from '../src/services/measurementComments';
 
 const bot: any = new TelegramBotManager('TEST:TOKEN');
@@ -62,12 +62,15 @@ for (const [kind, label] of Object.entries(MEASUREMENT_GAMES)) {
   assert.equal(result[0].title, label);
   assert.equal(result[0].description, undefined);
   const cardText = result[0].input_message_content.message_text as string;
-  assert(cardText.startsWith(`*${label}*`));
+  assert.equal(result[0].input_message_content.parse_mode, 'HTML');
+  assert(cardText.startsWith('يريد <a href="tg://user?id=111">ناشر الأول</a> قياس نسبة '));
+  assert(cardText.includes(`اضغط زر موافق للبدء ${MEASUREMENT_META[kind as keyof typeof MEASUREMENT_META].emoji}`));
   assert(cardText.length > label.length + 2, 'new invitations carry an identifying tag');
+  assert.equal(result[0].reply_markup.inline_keyboard[0][0].text, 'موافق');
   // Simulate the published channel/group update, not just the inline preview.
   // A legacy untagged card must also remain an invitation rather than a quiz.
   for (const chatType of ['channel', 'supergroup']) {
-    for (const text of [cardText.replace(/\*/g, ''), label]) {
+    for (const text of [cardText.replace(/<[^>]+>/g, ''), label]) {
       const before = edits.length;
       const quizBefore = bot.gqGames.size;
       await bot.handleInlineLanding({
@@ -87,10 +90,11 @@ for (const [kind, label] of Object.entries(MEASUREMENT_GAMES)) {
   assert.equal(game.guestName, 'ضيف ثاني');
   assert.equal(edits.at(-1).text, renderMeasurementBoard(game));
   assert.equal(edits.at(-1).parseMode, 'HTML');
-  assert(edits.at(-1).text.includes(`يتم قياس ${MEASUREMENT_META[kind as keyof typeof MEASUREMENT_META].label}`));
-  assert(edits.at(-1).text.includes('من: <b>ناشر الأول</b>'));
-  assert(edits.at(-1).text.includes('إلى: <b>ضيف ثاني</b>'));
-  assert(edits.at(-1).text.includes('اختار أي مربع'));
+  assert(edits.at(-1).text.includes(`انت الآن تختبر نسبة ${MEASUREMENT_META[kind as keyof typeof MEASUREMENT_META].label}`));
+  assert(edits.at(-1).text.includes('<a href="tg://user?id=111">ناشر الأول</a>'));
+  assert(edits.at(-1).text.includes('<a href="tg://user?id=222">ضيف ثاني</a>'));
+  assert(edits.at(-1).text.includes('اختار اي مربع من اللي جوا لعرض النسبة'));
+  assert(!edits.at(-1).text.includes('مرحبا'));
   assert(!edits.at(-1).text.includes('%'), 'the board must not reveal the result');
   assert.equal(game.result, undefined, 'nothing is measured before the guest picks');
   assert.equal(edits.at(-1).keyboard.length, 6);
@@ -109,11 +113,11 @@ for (const [kind, label] of Object.entries(MEASUREMENT_GAMES)) {
   assert.equal(edits.at(-1).parseMode, 'HTML');
   assert.equal(edits.at(-1).keyboard[0][0].switch_inline_query_chosen_chat.query, `!game measure ${kind}`);
   const text = edits.at(-1).text as string;
-  assert(text.includes('<b>ناشر الأول</b>'));
-  assert(text.includes('<b>ضيف ثاني</b>'));
+  assert(text.includes('<a href="tg://user?id=111">ناشر الأول</a>'));
+  assert(text.includes('<a href="tg://user?id=222">ضيف ثاني</a>'));
   assert.equal((text.match(/%/g) || []).length, mode === 'shared' ? 1 : 2);
   for (const [index, value] of game.result.entries()) assert(text.includes(`<b>${value}%</b>\n${game.comments[index]}`));
-  if (mode === 'shared') assert(text.includes('</b> و <b>'));
+  if (mode === 'shared') assert(text.includes('</a> و <a href='));
   else assert(text.includes('\n\n'), 'personal results must be separated by a blank line');
 }
 // A real quiz card still lands as a quiz, even with a similar title.
@@ -187,6 +191,10 @@ assert.equal(edits.length, count, 'a stale second tap must not replace a result'
 assert.equal(active.result[0], value);
 await press(222, 'measure:reject:love:111', 'inline-B');
 assert.equal(bot.measurementGames.get('inline:inline-B').status, 'rejected');
+assert.equal(edits.at(-1).parseMode, 'HTML');
+assert(edits.at(-1).text.includes('<a href="tg://user?id=111">ناشر الأول</a>'));
+assert(edits.at(-1).text.includes('<a href="tg://user?id=222">ضيف ثاني</a>'));
+assert(edits.at(-1).text.includes('رفض دعوة'));
 await press(333, 'measure:accept:love:111', 'inline-B');
 assert.equal(bot.measurementGames.get('inline:inline-B').status, 'rejected');
 failEdit = true;
@@ -216,6 +224,13 @@ await press(222, 'measure:pick:15', 'old');
 assert.equal(bot.measurementGames.get('inline:old').status, 'finished');
 assert(edits.at(-1).text.includes('ناشر الأول') && edits.at(-1).text.includes('ضيف ثاني'));
 const dangerousGame = { kind: 'loyalty' as const, hostId: '1', guestId: '2', hostName: '<b>&Ali</b>', guestName: 'Name\nGuest', status: 'finished' as const, cells: [], result: [24, 62], updatedAt: 1 };
+const dangerousInvite = renderMeasurementInvitation('maths', '123', '<i>Ali & Bob</i>\n');
+assert(dangerousInvite.includes('<a href="tg://user?id=123">&lt;i&gt;Ali &amp; Bob&lt;/i&gt;</a>'));
+const invalidIdInvite = renderMeasurementInvitation('maths', '123" onclick="bad', 'ناشر');
+assert(!invalidIdInvite.includes('href='));
+assert(!invalidIdInvite.includes('onclick'));
+const dangerousRejection = renderMeasurementRejection(dangerousGame);
+assert(dangerousRejection.includes('<a href="tg://user?id=1">&lt;b&gt;&amp;Ali&lt;/b&gt;</a>'));
 const dangerousBoard = renderMeasurementBoard(dangerousGame);
 assert(dangerousBoard.includes('&lt;b&gt;&amp;Ali&lt;/b&gt;'));
 assert(dangerousBoard.includes('Name Guest'));

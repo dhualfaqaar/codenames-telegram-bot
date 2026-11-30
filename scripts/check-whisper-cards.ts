@@ -63,9 +63,14 @@ for (let n = 1; n <= 4; n++) {
   assert(!JSON.stringify(edits.at(-1)).includes(`شخص ${n}`));
   assert(!JSON.stringify(edits.at(-1)).includes(secret));
   assert.equal(messages.at(-1).chat, '111');
-  assert.equal(messages.at(-1).text, `👀 فتح همستك العامة: شخص ${n}`);
+  assert.equal(messages.at(-1).text, `👀 فتح همستك العامة\nالاسم: <a href="tg://user?id=${500 + n}">شخص ${n}</a>\nاليوزر: @user${n}`);
+  assert.equal(messages.at(-1).parseMode, 'HTML');
   assert(!messages.at(-1).text.includes(secret));
 }
+// Missing usernames are described accurately and arbitrary names are escaped.
+await click(everyone, 505, '<Ali & Co>\n', '', 'public');
+assert.equal(messages.at(-1).text, '👀 فتح همستك العامة\nالاسم: <a href="tg://user?id=505">&lt;Ali &amp; Co&gt;</a>\nاليوزر: ما متوفر');
+assert.equal(buttons()[0][0].text, '🔓 فتح الهمسة • 5');
 const messagesBeforeRepeat = messages.length;
 await click(everyone, 501, 'شخص 1', 'user1', 'public');
 assert.equal(messages.length, messagesBeforeRepeat, 'repeat opening does not notify or count again');
@@ -127,5 +132,5 @@ assert.deepEqual(painted, ['🔓 فتح الهمسة • 1', '🔓 فتح اله
 const restored: any = new TelegramBotManager('TEST:TOKEN');
 restored.importState(bot.exportState());
 const base = everyone.split(':')[2];
-assert.equal(restored.inlineWhisperChoices.get(base).inlineChoices.all.openedBy.length, 4);
+assert.equal(restored.inlineWhisperChoices.get(base).inlineChoices.all.openedBy.length, 5);
 console.log('Whisper cards: first, targeted, 5-person, public privacy, repeat readers, direct cards, persistence and concurrent edits passed (Telegram mocked).');
