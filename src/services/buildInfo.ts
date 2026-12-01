@@ -7,13 +7,14 @@
  * القاعدة: كل PR يغيّر `BUILD_TAG`. و`/version` بالبوت و`GET /version`
  * بالـWorker يعرضونه مع وقت أول تشغيل لهذي النسخة.
  */
-export const BUILD_TAG = '2026-10-20-favorites-measurements-v108';
+export const BUILD_TAG = '2026-10-20-dignity-measurement-v109';
 
 /** بصمة واجهة الألعاب، وليست نقطة دخول Worker مستقلة. */
 export const INTERACTIVE_APP_BUILD = '2026-10-20-study-room-design-v76';
 
 /** ملخّص اللي بهذي النسخة — يظهر بـ /version حتى نتأكد إن الميزة موجودة. */
 export const BUILD_FEATURES: string[] = [
+  'قياس الكرامة بردود عراقية حسب النسبة',
   'مفضلة شخصية للألعاب والقياسات والألعاب التفاعلية',
   'ردود قياس فكاهية ومعدل السادس والفهاوة والحموضة',
   'تعليقات قياس جديدة وإضافة قياس الجمال والتكبر',

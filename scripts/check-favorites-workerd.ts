@@ -21,11 +21,12 @@ try{
  let state=await get('/favorites-snapshot');assert.equal(state.first.name,'قديم');assert.equal(state.first.favoriteGames,undefined);assert.equal(state.reminder.title,'دراسة');
  await webhook(111,'favadd:m_love');
  await webhook(111,'favadd:i_chess');
+ await webhook(111,'favadd:m_dignity');
  await webhook(222,'favadd:g_rps');
  assert(calls.some(x=>x.method==='answerCallbackQuery' && /انضافت/.test(x.body.text)));
  await mf.dispose();mf=new Miniflare(options);
- state=await get('/favorites-snapshot');assert.deepEqual(state.first.favoriteGames,['m_love','i_chess']);assert.deepEqual(state.second.favoriteGames,['g_rps']);assert.equal(state.reminder.title,'دراسة');
+ state=await get('/favorites-snapshot');assert.deepEqual(state.first.favoriteGames,['m_love','i_chess','m_dignity']);assert.deepEqual(state.second.favoriteGames,['g_rps']);assert.equal(state.reminder.title,'دراسة');
  await webhook(111,'favdel:m_love');await mf.dispose();mf=new Miniflare(options);
- state=await get('/favorites-snapshot');assert.deepEqual(state.first.favoriteGames,['i_chess']);assert.deepEqual(state.second.favoriteGames,['g_rps']);assert.equal(state.reminder.title,'دراسة');
+ state=await get('/favorites-snapshot');assert.deepEqual(state.first.favoriteGames,['i_chess','m_dignity']);assert.deepEqual(state.second.favoriteGames,['g_rps']);assert.equal(state.reminder.title,'دراسة');
  console.log('Favorites SQLite DO: old-state migration, persisted add/remove, owner isolation, saved reminders and restart passed (Telegram mocked).');
 }finally{await mf.dispose();await rm(disk,{recursive:true,force:true});}
