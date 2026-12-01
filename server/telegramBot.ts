@@ -9448,8 +9448,7 @@ export class TelegramBotManager {
           { text: '🔄 تحويل الصيغ', callback_data: 'svc:convert' },
           { text: '🎼 عزل الموسيقى', callback_data: 'svc:vocal' }
         ],
-        [{ text: '🎶 قوائم الأغاني المشتركة', callback_data: 'svc:playlists' }],
-        [{ text: 'فيد دائري', callback_data: 'svc:shapevideo' }],
+        [{ text: '🎶 قوائم الأغاني', callback_data: 'svc:playlists' }, { text: '📹 فيد دائري', callback_data: 'svc:shapevideo' }],
         [{ text: '🔔 التذكيرات', callback_data: 'svc:reminders' }, { text: '🏆 سجل المواجهات', callback_data: 'svc:headtohead' }],
         [
           { text: '⚡ قياس سرعة النت', callback_data: 'svc:speedtest' },

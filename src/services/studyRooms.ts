@@ -11,7 +11,7 @@ export interface StudySession {
 interface StudyTask { id: string; text: string; done: boolean; }
 interface StudyUser {
   id: string; zone: string; roomId?: string; session?: StudySession;
-  totalMs: number; days: Record<string, number>; subjects: Record<string, number>; tasks: StudyTask[];
+  totalMs: number; days: Record<string, number>; subjects: Record<string, number>; tasks: StudyTask[]; notes?: string;
 }
 interface StudyPlayer { id: string; name: string; seat: number; mood: string; preview?: StudySession; }
 interface StudyRoom { id: string; hostId: string; name: string; players: StudyPlayer[]; blocked: string[]; chatOpen: boolean; messages: Array<{ name: string; text: string; at: number }>; createdAt: number; }
@@ -95,7 +95,7 @@ export class StudyRooms {
       if (user.roomId && room?.id !== user.roomId) room = await this.store.get<StudyRoom>(ROOM_KEY(user.roomId));
       const todayParts = zonedParts(now, user.zone); const previousDay = new Date(Date.UTC(todayParts.year, todayParts.month - 1, todayParts.day) - 86400000);
       const previous = `${previousDay.getUTCFullYear()}-${String(previousDay.getUTCMonth() + 1).padStart(2,'0')}-${String(previousDay.getUTCDate()).padStart(2,'0')}`;
-      return { status: 200, data: { now, user: { id: uid, name, zone: user.zone, session: user.session || null, tasks: user.tasks, totalMs: user.totalMs, todayMs: user.days[dayKey(now, user.zone)] || 0, yesterdayMs: user.days[previous] || 0, subjects: user.subjects }, room: roomView(room) } };
+      return { status: 200, data: { now, user: { id: uid, name, zone: user.zone, session: user.session || null, tasks: user.tasks, notes: user.notes || '', totalMs: user.totalMs, todayMs: user.days[dayKey(now, user.zone)] || 0, yesterdayMs: user.days[previous] || 0, subjects: user.subjects }, room: roomView(room) } };
     }
     if (method !== 'POST') return fail(405, 'طلب غير صالح.');
     if (action === 'create') {
@@ -141,6 +141,11 @@ export class StudyRooms {
     if (action === 'zone') {
       const zone = clean(body.zone, 100); if (!validTimeZone(zone)) return fail(400, 'المنطقة الزمنية غير صالحة.');
       user.zone = zone; await saveUser(); return {status:200,data:{ok:true}};
+    }
+    if (action === 'notesSave') {
+      if (typeof body.text !== 'string' || body.text.length > 4000) return fail(400, 'الملاحظات لازم تكون نص لحد ٤٠٠٠ حرف.');
+      user.notes = body.text.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, '');
+      await saveUser(); return {status:200,data:{ok:true}};
     }
     if (action === 'taskAdd') {
       const text = clean(body.text, 180); if (!text) return fail(400, 'اكتب المهمة أولاً.'); if (user.tasks.length >= 40) return fail(409, 'الحد ٤٠ مهمة.');
