@@ -31,9 +31,12 @@ const categories = await bot.buildGamesMenu('duo');
 assert(categories.keyboard.flat().some((item: any) => item.callback_data === 'hub:measure'));
 const menu = await bot.buildGamesMenu('measure');
 assert.equal(menu.text, '*ألعاب القياس*');
-assert.equal(Object.keys(MEASUREMENT_GAMES).length, 38);
+assert.equal(Object.keys(MEASUREMENT_GAMES).length, 39);
 assert.equal(MEASUREMENT_GRID_SIZE, 36);
 assert.equal(MEASUREMENT_GAMES.average, 'قياس معدل السادس');
+assert.equal(MEASUREMENT_GAMES.dignity, 'قياس الكرامة');
+assert.equal(MEASUREMENT_META.dignity.mode, 'individual');
+assert.equal(MEASUREMENT_META.dignity.emoji, '🫡');
 assert.equal(MEASUREMENT_META.fahawa.mode, 'individual');
 assert.equal(MEASUREMENT_META.sourness.mode, 'individual');
 assert.equal(MEASUREMENT_META.beauty.mode, 'individual');
@@ -57,8 +60,19 @@ for (const kind of Object.keys(MEASUREMENT_GAMES) as Array<keyof typeof MEASUREM
     assert.deepEqual(choices, Array.from({ length: 6 }, (_, i) => randomMeasurementComment(kind, high, () => (i + 0.5) / 6)));
     assert(choices.every(text => text.length > 0 && text.length <= 100 && !/[<>\n]/.test(text)));
     assert(choices.every(text => !/النسبة (قليلة|عالية)|هالمرة النسبة|فيها/u.test(text)));
-    assert(choices.filter(text => /\p{Extended_Pictographic}/u.test(text)).length <= 1, 'emoji should be used sparingly');
+    // The user explicitly approved two 😌 responses in the dignity middle band.
+    assert(choices.filter(text => /\p{Extended_Pictographic}/u.test(text)).length <= (kind === 'dignity' && low === 50 ? 2 : 1), 'emoji should be used sparingly');
   }
+}
+// Preserve every user-approved dignity line verbatim, at the right boundaries.
+const approvedDignity = [
+ ['والكرامة؟ سجليها غياب','گلت مستحيل أرجع ورجعت','بلك وفك البلوك بنفس الدقيقة','دگ للمرة العاشرة يمكن يرد','الكرامة؟ بعدين نحچي بيها','منو يحتاج كرامة أصلاً'],
+ ['تكتب بالرسائل وتمسح','لا تدز الكرامة دتباوع','خليه هو يبادر اول 😌','كلت ارجع بس افكر','أرد بس أخليه ينتظر شوي 😌','تفتح المحادثة وتطلع'],
+ ['اذا تشتاق روح نام احسلك','لو اخر شخص بالعالم ما ادز','ما ابادر لو شيصير','الكرامة أولاً حتى لو چنت غلطان','على جثتي اهم شي ما ادز','لو يطوني مليون هم ما ابادر']
+];
+for (const [band, values] of [[0,49],[50,79],[80,100]].entries()) {
+  for (const value of values) assert.deepEqual(
+    Array.from({length:6},(_,i)=>randomMeasurementComment('dignity',value,()=>(i+.5)/6)), approvedDignity[band]);
 }
 const approvedKiss = [
  ['يلا العافية بالتداريج','بعدكم بالبدايات','البوسة بعد ما وصلت','كلها خجل بخجل','بوسة من بعيد لبعيد','بعدها سلامات بس'],
@@ -243,6 +257,25 @@ try {
   assert(edits.at(-1).text.includes('<b>90%</b>\nشني ولك حيدر وليد؟'));
   assert(edits.at(-1).text.includes(`<b>0%</b>\n${randomMeasurementComment('maths', 0, () => 0)}`));
 } finally { Math.random = beforeExamplesRandom; }
+// The new game renders independent, approved low/high comments in the real callback flow.
+await press(222, 'measure:accept:dignity:111', 'dignity-example');
+const dignityRandom = Math.random;
+try {
+  const dignityDraws = [0, 0.999999, 0, 0.999999];
+  Math.random = () => dignityDraws.shift() ?? 0;
+  await press(222, 'measure:pick:0', 'dignity-example');
+} finally { Math.random = dignityRandom; }
+const dignityGame = bot.measurementGames.get('inline:dignity-example');
+assert.deepEqual(dignityGame.result, [0, 100]);
+assert.deepEqual(dignityGame.comments, ['والكرامة؟ سجليها غياب', 'لو يطوني مليون هم ما ابادر']);
+assert(edits.at(-1).text.includes('<b>0%</b>\nوالكرامة؟ سجليها غياب'));
+assert(edits.at(-1).text.includes('<b>100%</b>\nلو يطوني مليون هم ما ابادر'));
+assert(edits.at(-1).text.includes('نسبة كرامة <a href="tg://user?id=111">'));
+assert(edits.at(-1).text.includes('نسبة كرامة <a href="tg://user?id=222">'));
+const savedDignity: any = new TelegramBotManager('TEST:TOKEN');
+savedDignity.importState(structuredClone(bot.exportState()));
+assert.deepEqual(savedDignity.measurementGames.get('inline:dignity-example').comments, dignityGame.comments);
+
 // Force equal values and identical random draws through the full callback path.
 await press(222, 'measure:accept:loyalty:111', 'same-score');
 const savedRandom = Math.random;

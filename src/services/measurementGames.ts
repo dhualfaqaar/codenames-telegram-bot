@@ -39,7 +39,8 @@ export const MEASUREMENT_GAMES = {
   beauty: 'قياس الجمال',
   arrogance: 'قياس التكبر',
   fahawa: 'قياس الفهاوة',
-  sourness: 'قياس الحموضة'
+  sourness: 'قياس الحموضة',
+  dignity: 'قياس الكرامة'
 } as const;
 
 export type MeasurementKind = keyof typeof MEASUREMENT_GAMES;
@@ -86,7 +87,8 @@ export const MEASUREMENT_META: Record<MeasurementKind, { emoji: string; label: s
   beauty: { emoji: '✨', label: 'الجمال', mode: 'individual' },
   arrogance: { emoji: '😎', label: 'التكبر', mode: 'individual' },
   fahawa: { emoji: '😶', label: 'الفهاوة', mode: 'individual' },
-  sourness: { emoji: '🍋', label: 'الحموضة', mode: 'individual' }
+  sourness: { emoji: '🍋', label: 'الحموضة', mode: 'individual' },
+  dignity: { emoji: '🫡', label: 'الكرامة', mode: 'individual' }
 };
 
 export interface MeasurementGame {

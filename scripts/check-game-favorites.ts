@@ -42,12 +42,12 @@ for(const section of ['group','duo','team','team3','team4']) {
  const view=await bot.buildGamesMenu(section);
  for(const b of view.keyboard.flat()) if(b.callback_data?.startsWith('hub:g:')) assert(collected.games.includes('g_'+b.callback_data.slice(6)), `${b.callback_data} missing from favorites`);
 }
-for(const key of ['m_friendship','m_fahawa','g_rps','s_math','i_chess','i_amongus','i_sudoku','i_codenames']) {
+for(const key of ['m_friendship','m_fahawa','m_dignity','g_rps','s_math','i_chess','i_amongus','i_sudoku','i_codenames']) {
  await press(111,`favdetail:${key}`); assert(output.keyboard.flat().some((b:any)=>b.callback_data===`hub:favadd:${key}`));
  await press(111,`favadd:${key}`); assert.match(answer.text,/انضافت/);
  assert(output.keyboard.flat().some((b:any)=>b.callback_data===`hub:favdel:${key}`));
 }
-assert.equal(persistenceCalls,8);
+assert.equal(persistenceCalls,9);
 await press(111,'favadd:m_friendship'); // repeated old add button is idempotent
 assert.equal(user(111).favoriteGames.filter((k:string)=>k==='m_friendship').length,1);
 assert.equal(user(222).favoriteGames,undefined);
