@@ -299,6 +299,7 @@ export class BotState {
       }
     }
 
+    bot.setReminderPersistence(() => this.saveBotState(bot));
     this.bot = bot;
     return bot;
   }
@@ -315,6 +316,8 @@ export class BotState {
       const deadlines: number[] = [];
       const nextQuizAt = bot.getNextQuizDeadline();
       if (nextQuizAt !== null) deadlines.push(nextQuizAt);
+      const nextReminderAt = bot.getNextReminderDeadline();
+      if (nextReminderAt !== null) deadlines.push(nextReminderAt);
       // 📚 المكتبة بعدها ناقصة؟ نجدول دفعة بذر قريبة.
       if (bot.bookCatalogNeedsMore()) {
         const nextSeed = await this.state.storage.get<number>(BOOK_SEED_NEXT_AT);
@@ -360,6 +363,11 @@ export class BotState {
       await bot.processQuizTimers();
     } catch (e) {
       console.error('Quiz alarm error:', e);
+    }
+    try {
+      await bot.processReminders();
+    } catch (e) {
+      console.error('Reminder alarm error:', e);
     }
     try {
       await bot.processFootballAlerts();
@@ -488,8 +496,11 @@ export class BotState {
         const nextGame = bot.getNextQuizDeadline();
         const gamesDue = nextGame !== null && nextGame <= Date.now();
         if (gamesDue) await bot.processQuizTimers();
+        const nextReminder = bot.getNextReminderDeadline();
+        const remindersDue = nextReminder !== null && nextReminder <= Date.now();
+        if (remindersDue) await bot.processReminders();
         if (bot.hasActiveFootballAlerts()) await bot.processFootballAlerts();
-        if (gamesDue || bot.hasActiveFootballAlerts() || this.stateSavePending) await this.saveBotState(bot);
+        if (gamesDue || remindersDue || bot.hasActiveFootballAlerts() || this.stateSavePending) await this.saveBotState(bot);
         await this.syncAlarm(bot);
         return Response.json({ ok: true });
       } catch (error) {

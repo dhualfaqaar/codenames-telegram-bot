@@ -30,6 +30,16 @@ export class TestBotState extends BotState {
       await self.saveBotState(bot); await self.syncAlarm(bot);
       return Response.json({ correctIdx: g.correctIdx });
     }
+    if (url.pathname === '/setup-reminder') {
+      const bot = await self.getBot();
+      bot.reminders.set('testreminder', { id: 'testreminder', owner: '111', title: 'دراسة', description: '', zone: 'Asia/Baghdad', dueAt: Date.now() + 2500, days: [], hour: 12, minute: 0, repeatMinutes: 0, important: false, paused: false, done: false });
+      await self.state.storage.put('books:seed:next-at', Date.now() + 3600000);
+      await self.saveBotState(bot); await self.syncAlarm(bot);
+      return Response.json({ ok: true, alarm: await self.state.storage.getAlarm() });
+    }
+    if (url.pathname === '/reminder-snapshot') {
+      const bot = await self.getBot(); return Response.json({ reminder: bot.reminders.get('testreminder'), alarm: await self.state.storage.getAlarm() });
+    }
     if (url.pathname === '/fail-next-alarm-save') {
       self.failNextAlarmSave = true;
       return Response.json({ ok: true });

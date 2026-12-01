@@ -443,7 +443,10 @@ export interface SongSearchHit {
   thumbnail: string;
   directAudioUrl?: string;
   directExt?: 'mp3' | 'm4a';
+  views?: number;
+  official?: boolean;
 }
+
 
 export interface ResolvedAudioPayload {
   url?: string;
@@ -585,7 +588,9 @@ async function searchSoundCloudSongs(query: string, limit = 5): Promise<SongSear
         title,
         artist,
         duration: formatDurationSec(Math.round(durMs / 1000)),
-        thumbnail: thumb
+        thumbnail: thumb,
+        views: Number(t.playback_count) || undefined,
+        official: Boolean(t?.user?.verified)
       });
       if (hits.length >= limit) break;
     }
@@ -1260,6 +1265,47 @@ async function extractViaYouTubeNative(
   return null;
 }
 
+/** Parse the absolute count only; approximate localized abbreviations are not treated as exact. */
+export function parseSongViewCount(text: string): number | undefined {
+  const normalized = String(text).replace(/[٠-٩]/g, c => String(c.charCodeAt(0) - 0x660)).replace(/[۰-۹]/g, c => String(c.charCodeAt(0) - 0x6f0));
+  const match = normalized.match(/([\d.,٬]+)\s*(billion|million|thousand|مليار|مليون|ألف|الف|[KMB])?/i);
+  if (!match) return undefined;
+  const unit = (match[2] || '').toLowerCase();
+  const factor = /^(b|billion|مليار)$/.test(unit) ? 1e9 : /^(m|million|مليون)$/.test(unit) ? 1e6 : /^(k|thousand|ألف|الف)$/.test(unit) ? 1e3 : 1;
+  const n = Number(factor === 1 ? match[1].replace(/[.,٬]/g, '') : match[1].replace(/[٬,]/g, ''));
+  return Number.isFinite(n) ? n * factor : undefined;
+}
+
+function songTokens(text: string): string[] {
+  return text.normalize('NFKD').toLowerCase().replace(/[\u064b-\u065f\u0670]/g, '').replace(/[إأآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(/\s+/).filter(x => x.length > 1 && !/^(اغنيه|اغنية|song|official|video|audio|lyrics|music|فيديو)$/.test(x));
+}
+
+/** Relevance dominates: popularity and official channels break ties, not unrelated titles. */
+export function rankSongHits(query: string, hits: SongSearchHit[], limit = 5): SongSearchHit[] {
+  const tokens = [...new Set(songTokens(query))];
+  const seen = new Set<string>();
+  return hits.map((hit, index) => {
+    const words = songTokens(`${hit.title} ${hit.artist}`);
+    const matched = tokens.filter(t => words.some(w => w === t || (t.length >= 4 && (w.includes(t) || t.includes(w))))).length;
+    const coverage = tokens.length ? matched / tokens.length : 0;
+    const score = coverage * 100 + (hit.official ? 8 : 0) + Math.min(10, Math.log10(Math.max(1, hit.views || 1))) + (hit.videoId.startsWith('yt:') ? 2 : 0);
+    return { hit, index, coverage, score };
+  }).filter(x => !tokens.length || x.coverage >= (tokens.length === 1 ? 1 : 0.5))
+    .sort((a, b) => b.score - a.score || a.index - b.index)
+    .filter(({ hit }) => { if (seen.has(hit.videoId)) return false; seen.add(hit.videoId); return true; })
+    .slice(0, Math.max(0, limit)).map(x => x.hit);
+}
+
+/** Fallbacks must resemble the requested title; never silently send another song. */
+export function songFallbackMatches(requested: SongSearchHit, candidate: SongSearchHit): boolean {
+  const wanted = [...new Set(songTokens(requested.title))];
+  const candidateWords = songTokens(candidate.title);
+  if (!wanted.length) return false;
+  const matched = wanted.filter(t => candidateWords.some(w => w === t || (t.length >= 4 && (w.includes(t) || t.includes(w))))).length;
+  return matched / wanted.length >= 0.8;
+}
+
 /** البحث عن الأغاني من يوتيوب كطبقة ثانية مكمّلة */
 async function searchYouTubeSongs(query: string, limit = 5): Promise<SongSearchHit[]> {
   const extractHitsFromYtJson = (json: any): SongSearchHit[] => {
@@ -1283,7 +1329,9 @@ async function searchYouTubeSongs(query: string, limit = 5): Promise<SongSearchH
           title: cleanSongTitle(titleRaw) || titleRaw,
           artist,
           duration,
-          thumbnail: `https://i.ytimg.com/vi/${v.videoId}/hqdefault.jpg`
+          thumbnail: `https://i.ytimg.com/vi/${v.videoId}/hqdefault.jpg`,
+          views: parseSongViewCount(v?.viewCountText?.simpleText || v?.shortViewCountText?.simpleText || ''),
+          official: /official|vevo|rotana|مزيكا|روتانا|رسمي| - topic/i.test(`${artist} ${titleRaw}`) || Boolean(v?.ownerBadges?.some((b: any) => /verified|official/i.test(JSON.stringify(b))))
         });
         if (hits.length >= limit) return hits;
       }
@@ -1412,17 +1460,13 @@ export async function searchSongs(query: string, limit = 5): Promise<SongSearchH
   if (!q) return [];
 
   const [scHits, ytHits, svHits, htHits] = await Promise.all([
-    searchSoundCloudSongs(q, limit).catch(() => []),
-    searchYouTubeSongs(q, limit).catch(() => []),
+    searchSoundCloudSongs(q, Math.max(15, limit * 3)).catch(() => []),
+    searchYouTubeSongs(q, Math.max(25, limit * 5)).catch(() => []),
     searchSaavnSongs(q, 3).catch(() => []),
     searchHearthisSongs(q, 2).catch(() => [])
   ]);
 
-  const combined: SongSearchHit[] = [];
-  for (const h of [...scHits, ...ytHits, ...svHits, ...htHits]) {
-    if (combined.length < limit) combined.push(h);
-  }
-  return combined;
+  return rankSongHits(q, [...ytHits, ...scHits, ...svHits, ...htHits], limit);
 }
 
 /** استخراج الصوت الكامل لأي نتيجة بحث (يفحص البايتات الثنائية الحقيقية عبر 6 محركات مستقلة 100%) */
@@ -1471,7 +1515,7 @@ export async function resolveSongAudioPayload(hit: SongSearchHit): Promise<Resol
   }
 
   for (const scItem of scFallbackList) {
-    if (scItem.videoId.startsWith('sc:')) {
+    if (scItem.videoId.startsWith('sc:') && songFallbackMatches(hit, scItem)) {
       const scAudio = await resolveSoundCloudAudio(scItem.videoId.slice(3));
       if (scAudio) return scAudio;
     }
@@ -1481,7 +1525,7 @@ export async function resolveSongAudioPayload(hit: SongSearchHit): Promise<Resol
   if (!scFallbackList.length && hit.title) {
     const titleOnlySc = await searchSoundCloudSongs(hit.title, 3).catch(() => []);
     for (const scItem of titleOnlySc) {
-      if (scItem.videoId.startsWith('sc:')) {
+      if (scItem.videoId.startsWith('sc:') && songFallbackMatches(hit, scItem)) {
         const scAudio = await resolveSoundCloudAudio(scItem.videoId.slice(3));
         if (scAudio) return scAudio;
       }
@@ -1489,7 +1533,7 @@ export async function resolveSongAudioPayload(hit: SongSearchHit): Promise<Resol
   }
 
   for (const directItem of [...svFallback, ...htFallback]) {
-    if (directItem.directAudioUrl) {
+    if (directItem.directAudioUrl && songFallbackMatches(hit, directItem)) {
       const verified = await tryFetchMediaBytes(directItem.directAudioUrl, { 'User-Agent': BROWSER_UA }, 20_000);
       if (verified) {
         return {
@@ -1521,7 +1565,7 @@ export async function resolveSongAudioPayload(hit: SongSearchHit): Promise<Resol
 export async function resolveFallbackSongFromSoundCloud(hit: SongSearchHit): Promise<ResolvedAudioPayload | null> {
   const list = await searchSoundCloudSongs(`${hit.title} ${hit.artist}`.trim(), 3);
   for (const item of list) {
-    if (item.videoId.startsWith('sc:')) {
+    if (item.videoId.startsWith('sc:') && songFallbackMatches(hit, item)) {
       const resolved = await resolveSoundCloudAudio(item.videoId.slice(3));
       if (resolved) return resolved;
     }

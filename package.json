@@ -70,7 +70,9 @@
     "test:whisper-cards": "tsx scripts/check-whisper-cards.ts",
     "test:who-knows-replies": "tsx scripts/check-who-knows-replies.ts",
     "test:quiz-timers": "tsx scripts/check-quiz-timers.ts",
-    "test:quiz-workerd": "tsx scripts/check-quiz-workerd.ts"
+    "test:quiz-workerd": "tsx scripts/check-quiz-workerd.ts",
+    "test:new-services": "tsx scripts/check-new-services.ts",
+    "test:reminder-workerd": "tsx scripts/check-reminder-workerd.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

@@ -27,6 +27,7 @@ export interface GuessGame {
   activePlayerId?: string;
   usedQuestions: string[];
   winnerId?: string;
+  h2hRecorded?: boolean;
   createdAt: number;
 }
 

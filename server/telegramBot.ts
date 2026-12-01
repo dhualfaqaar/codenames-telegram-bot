@@ -1,3 +1,4 @@
+import * as RT from '../src/services/reminderTime';
 import { CodenamesEngine, CODENAMES_TURN_MS } from '../src/services/codenamesEngine';
 import * as Wordle from '../src/services/wordleEngine';
 import * as Poet from '../src/services/poetEngine';
@@ -140,6 +141,20 @@ function footballFollowSettingsKeyboard(follow: FootballTeamFollow): any[][] {
 }
 
 import { CodenamesGame, CardType, GameStats, PlayerStat, PlayerRole, Team, Player } from '../src/types/codenames';
+
+interface ReminderRecord {
+  id: string; owner: string; title: string; description: string; zone: string;
+  dueAt?: number; nagAt?: number; days: number[]; hour: number; minute: number;
+  repeatMinutes: number; important: boolean; paused: boolean; done: boolean;
+  retryAt?: number; deliveryToken?: string; deliveredAt?: number;
+}
+interface ReminderDraft { step: string; updatedAt: number; editId?: string; title?: string; description?: string; zone?: string; dueAt?: number; days?: number[]; repeatMinutes?: number; important?: boolean; deliveryToken?: string; }
+interface ReminderSettings { zone: string; summary: boolean; summaryAt?: number; retryAt?: number; }
+
+interface HeadToHeadRecord {
+  players: [string, string]; wins: [number, number]; draws: number;
+  last: { game: string; winner?: string; at: number };
+}
 
 interface TelegramUser {
   id: number;
@@ -1103,6 +1118,14 @@ export class TelegramBotManager {
   // Users / chats / owner dashboard
   // ---------------------------------------------------------------------
   private users: Map<string, BotUserRecord> = new Map();
+  private headToHead = new Map<string, HeadToHeadRecord>();
+  private reminders = new Map<string, ReminderRecord>();
+  private reminderSettings = new Map<string, ReminderSettings>();
+  private reminderDrafts = new Map<string, ReminderDraft>();
+  private remindersProcessing = false;
+  private reminderPersist?: () => Promise<void>;
+  public setReminderPersistence(persist: () => Promise<void>): void { this.reminderPersist = persist; }
+  private pendingHeadToHead = new Map<string, number>();
   private chats: Map<string, BotChatRecord> = new Map();
   /** Cached subscription checks to avoid asking Telegram for every button tap. */
   private channelSubscriptionCache: Map<string, { isMember: boolean; checkedAt: number }> = new Map();
@@ -1416,7 +1439,7 @@ export class TelegramBotManager {
     if (story) return `st:${story[1]}`;
     const guess = /^ge (football|animals|fruits|mixed|mashup)$/.exec(q);
     if (guess) return `ge:${guess[1]}`;
-    const measure = /^measure ([a-z]+)$/.exec(q);
+    const measure = /^measure ([a-z_]+)$/.exec(q);
     if (measure && Measure.isMeasurementKind(measure[1])) return `measure:${measure[1]}`;
     return undefined;
   }
@@ -1948,6 +1971,11 @@ export class TelegramBotManager {
       pendingClueWord: Array.from(this.pendingClueWord.entries()),
       users: Array.from(this.users.entries()),
       chats: Array.from(this.chats.entries()),
+      headToHead: Array.from(this.headToHead.entries()),
+      reminders: Array.from(this.reminders.entries()),
+      reminderSettings: Array.from(this.reminderSettings.entries()),
+      reminderDrafts: Array.from(this.reminderDrafts.entries()).filter(([, d]) => Date.now() - d.updatedAt < 3600_000),
+      pendingHeadToHead: Array.from(this.pendingHeadToHead.entries()),
       ownerId: this.ownerId,
       ownerAlerts: this.ownerAlerts,
       ownerInbox: this.ownerInbox,
@@ -2015,6 +2043,11 @@ export class TelegramBotManager {
     if (Array.isArray(state.pendingClueWord)) this.pendingClueWord = new Map(state.pendingClueWord);
     if (Array.isArray(state.users)) this.users = new Map(state.users);
     if (Array.isArray(state.chats)) this.chats = new Map(state.chats);
+    if (Array.isArray(state.headToHead)) this.headToHead = new Map(state.headToHead);
+    if (Array.isArray(state.reminders)) this.reminders = new Map(state.reminders);
+    if (Array.isArray(state.reminderSettings)) this.reminderSettings = new Map(state.reminderSettings);
+    if (Array.isArray(state.reminderDrafts)) this.reminderDrafts = new Map(state.reminderDrafts);
+    if (Array.isArray(state.pendingHeadToHead)) this.pendingHeadToHead = new Map(state.pendingHeadToHead);
     if (state.ownerId) this.ownerId = String(state.ownerId);
     if (typeof state.ownerAlerts === 'boolean') this.ownerAlerts = state.ownerAlerts;
     if (typeof state.ownerInbox === 'boolean') this.ownerInbox = state.ownerInbox;
@@ -2453,6 +2486,7 @@ export class TelegramBotManager {
       // نتجاهل منشورات القناة العادية، باستثناء كلمات تشغيل الهمسة المباشرة.
       if (update.channel_post && !update.channel_post.via_bot &&
           !this.isWhisperLauncherTrigger(update.channel_post.text || '') &&
+          !/^(?:\/?(?:يوت|yout))(?:\s+|:)(.+)$/i.test((update.channel_post.text || '').trim()) &&
           !this.isPublishedWhisperCard(update.channel_post)) return false; // no persisted state was touched
 
       await this.ensureCommandsSynced();
@@ -2825,6 +2859,10 @@ export class TelegramBotManager {
       if (await this.tryHandleWhoKnowsPromptReply(sender, text, message.reply_to_message)) return;
     }
 
+    if (message.chat.type === 'private' && sender && this.reminderDrafts.has(String(sender.id)) && (!text.startsWith('/') || text === '/cancel')) {
+      if (await this.handleReminderInput(String(sender.id), text)) { this.scheduleLocalQuizTimer(); return; }
+    }
+
     // 🎵 أمر البحث عن الأغاني «يوت <اسم الأغنية>» (يشتغل بالخاص والكروبات والقنوات!)
     const youtMatch = text.match(/^(?:\/?(?:يوت|yout))(?:\s+|:)(.+)$/i);
     if (youtMatch && youtMatch[1].trim()) {
@@ -2850,6 +2888,12 @@ export class TelegramBotManager {
       } else {
         await this.sendMessage(chatId, 'انتهى انتظار البحث. دوس «دوّر كتاب» واكتب الاسم من جديد.');
       }
+      return;
+    }
+
+    if (message.chat.type === 'private' && sender && this.pendingHeadToHead.has(String(sender.id)) && (!text.startsWith('/') || text === '/cancel')) {
+      if (text === '/cancel' || text === 'إلغاء') { this.pendingHeadToHead.delete(String(sender.id)); await this.sendMessage(chatId, 'تم إلغاء البحث.'); return; }
+      await this.handleHeadToHeadInput(String(sender.id), text);
       return;
     }
 
@@ -3309,6 +3353,25 @@ export class TelegramBotManager {
         await this.sendSubscriptionPrompt(String(userId));
         return;
       }
+    }
+
+    if (data === 'svc:reminders' || data.startsWith('rem:')) {
+      if (data === 'svc:reminders') {
+        if (cb.message?.chat.type !== 'private' || chatId !== String(userId)) { await this.answerCallbackQuery(cb.id, 'افتح البوت بالخاص أولاً.', true); return; }
+        await this.answerCallbackQuery(cb.id, ''); await this.reminderHome(String(userId));
+      } else await this.handleReminderCallback(cb, data);
+      this.scheduleLocalQuizTimer(); return;
+    }
+
+    if (data === 'svc:headtohead') {
+      if (cb.message?.chat.type !== 'private' || chatId !== String(userId)) {
+        await this.answerCallbackQuery(cb.id, 'افتح البوت بالخاص أولاً.', true); return;
+      }
+      this.reminderDrafts.delete(String(userId));
+      this.pendingHeadToHead.set(String(userId), Date.now());
+      await this.answerCallbackQuery(cb.id, '');
+      await this.sendMessage(chatId, '🏆 أرسل آيدي صديقك أو يوزره مثل @username. البحث باليوزر متاح إذا البوت يعرف حسابه من قبل.');
+      return;
     }
 
     // ---- owner dashboard buttons (only the owner may use them) ----
@@ -4883,7 +4946,7 @@ export class TelegramBotManager {
       return;
     }
 
-    const measureQuery = q.match(/^measure\s+([a-z]+)$/);
+    const measureQuery = q.match(/^measure\s+([a-z_]+)$/);
     if (measureQuery && Measure.isMeasurementKind(measureQuery[1]) && deployerId) {
       const kind = measureQuery[1];
       const title = Measure.MEASUREMENT_GAMES[kind];
@@ -5617,12 +5680,12 @@ export class TelegramBotManager {
       clearTimeout(this.localQuizTimer);
       this.localQuizTimer = null;
     }
-    const nextAt = this.getNextQuizDeadline();
-    if (nextAt === null) return;
-    const delay = Math.max(50, nextAt - Date.now());
+    const deadlines = [this.getNextQuizDeadline(), this.getNextReminderDeadline()].filter((x): x is number => x !== null);
+    if (!deadlines.length) return;
+    const delay = Math.min(2147483647, Math.max(50, Math.min(...deadlines) - Date.now()));
     this.localQuizTimer = setTimeout(() => {
       this.localQuizTimer = null;
-      this.processQuizTimers().catch(err => console.error('localQuizTimer error:', err));
+      Promise.all([this.processQuizTimers(), this.processReminders()]).catch(err => console.error('localTimer error:', err)).finally(() => this.scheduleLocalQuizTimer());
     }, delay);
   }
 
@@ -5632,6 +5695,10 @@ export class TelegramBotManager {
     game.rewarded = true;
 
     const topScore = Math.max(0, ...game.players.map(p => p.score));
+    if (game.players.length === 2) {
+      const [a, b] = game.players;
+      this.recordHeadToHead(game.players, a.score === b.score ? undefined : a.score > b.score ? a.id : b.id, GG.QUIZ_KINDS[game.kind].title);
+    }
     const avgOpponentLevel =
       game.players.reduce((s, p) => s + Economy.levelFromXp(this.users.get(p.id)?.xp || 0), 0) /
       Math.max(1, game.players.length);
@@ -5683,6 +5750,7 @@ export class TelegramBotManager {
   private recordMastermindFinish(game: GG.MMGame) {
     if (game.rewarded || !game.players.length) return;
     game.rewarded = true;
+    if (game.players.length === 2 && game.winnerId) this.recordHeadToHead(game.players, game.winnerId, 'ماسترمايند');
 
     const avgOpponentLevel =
       game.players.reduce((s, p) => s + Economy.levelFromXp(this.users.get(p.id)?.xp || 0), 0) /
@@ -6183,6 +6251,8 @@ export class TelegramBotManager {
     if (game.rewarded || !game.players.length) return;
     game.rewarded = true;
     const meta = ARX.ARENA_MODES[game.mode];
+    if (meta.category === 'duo' && game.players.length === 2 && game.winnerIds.length <= 1)
+      this.recordHeadToHead(game.players, game.winnerIds[0], meta.title);
     const ecoId =
       meta.category === 'duo'
         ? 'arena_duo'
@@ -8697,15 +8767,7 @@ export class TelegramBotManager {
           sentOk = await this.sendAudioPayload(chatId, scBackup, hit.title, hit.artist);
         }
       }
-      if (!sentOk && list) {
-        for (let altIdx = 0; altIdx < list.length && !sentOk; altIdx++) {
-          if (altIdx === idx) continue;
-          const altPayload = await MS.resolveSongAudioPayload(list[altIdx]);
-          if (altPayload) {
-            sentOk = await this.sendAudioPayload(chatId, altPayload, hit.title, hit.artist);
-          }
-        }
-      }
+
 
       if (sentOk) {
         if (messageId) {
@@ -8715,7 +8777,8 @@ export class TelegramBotManager {
         await this.editMessageText(
           chatId,
           messageId,
-          '⚠️ تعذّر إرسال هذه النسخة حالياً — جرّب اختيار نتيجة ثانية من القائمة.'
+          '⚠️ تعذّر إرسال هذه النسخة حالياً — جرّب اختيار نتيجة ثانية من القائمة.',
+          list.map((h, i) => [{ text: h.title.slice(0, 60), callback_data: `yts:${searchKey}:${i}` }])
         );
       }
       return;
@@ -9346,6 +9409,7 @@ export class TelegramBotManager {
           { text: '🎼 عزل الموسيقى', callback_data: 'svc:vocal' }
         ],
         [{ text: 'فيد دائري', callback_data: 'svc:shapevideo' }],
+        [{ text: '🔔 التذكيرات', callback_data: 'svc:reminders' }, { text: '🏆 سجل المواجهات', callback_data: 'svc:headtohead' }],
         [
           { text: '⚡ قياس سرعة النت', callback_data: 'svc:speedtest' },
           { text: '⚽ مباريات كرة القدم', callback_data: 'svc:football' }
@@ -11298,7 +11362,7 @@ export class TelegramBotManager {
 
     const kb = hits.map((h, i) => [
       {
-        text: `🎵 ${h.title.slice(0, 46)}${h.duration ? ` (${h.duration})` : ''}`,
+        text: h.title.slice(0, 60),
         callback_data: `yts:${searchKey}:${i}`
       }
     ]);
@@ -12240,6 +12304,11 @@ export class TelegramBotManager {
       this.storyGames.set(chatId, fresh);
       response = 'بدأت لوحة جديدة.';
     }
+    if (game.status === 'finished' && game.mode === 'duo' && game.players.length === 2 && !game.h2hRecorded) {
+      const [a, b] = game.players;
+      const winner = (a.guess === 1) === (b.guess === 1) ? undefined : a.guess === 1 ? a.id : b.id;
+      this.recordHeadToHead(game.players, winner, 'حقيقة وكذبة'); game.h2hRecorded = true;
+    }
     await this.answerCallbackQuery(cb.id, response, alert);
     await this.paintStoryBoard(this.storyGames.get(chatId) || game);
     if (game.status === 'finished' && game.mode === 'duo') {
@@ -12391,6 +12460,7 @@ export class TelegramBotManager {
         if (r.ok) for (const pl of game.players) await this.sendGuessTurn(game, pl, pl.id === uid ? r.msg : undefined);
       }
     }
+    if (game.status === 'finished' && !game.h2hRecorded) { this.recordHeadToHead(game.players, game.winnerId, 'خمّن واستبعد'); game.h2hRecorded = true; }
     await this.answerCallbackQuery(cb.id, r.msg, !r.ok);
     await this.paintGuessEliminationBoard(game);
   }
@@ -12499,6 +12569,7 @@ export class TelegramBotManager {
         if (botMove.ok) notice = botMove.msg;
       }
     }
+    if (game.status === 'finished' && !game.h2hRecorded && !game.botOpponent) { this.recordHeadToHead(game.players, game.winnerId, 'الشطرنج'); game.h2hRecorded = true; }
     await this.answerCallbackQuery(cb.id, r.msg, !r.ok);
     // أعد رسم اللوحة بعد كل ضغطة مربع أيضاً: الاختيار الخاطئ قد يزيل تحديداً قديماً أو يوضح القطع القانونية.
     if (r.ok || op === 'start' || op === 'sq') await this.paintChessBoard(game, notice);
@@ -12574,6 +12645,7 @@ export class TelegramBotManager {
   private recordWhoKnowsFinish(game: WK.WKGame) {
     if (game.rewarded || game.players.length < 2) return;
     game.rewarded = true;
+    this.recordHeadToHead(game.players, game.winnerId, 'منو يعرف الثاني أكثر؟');
 
     const avgLevel =
       game.players.reduce((acc, p) => acc + Economy.levelFromXp(this.users.get(p.id)?.xp || 0), 0) / 2;
@@ -13175,6 +13247,7 @@ export class TelegramBotManager {
       reveal = true;
     }
     this.rpsGames.set(chatId, next);
+    if (reveal && next.status === 'game_over' && !next.botOpponent) this.recordHeadToHead(next.players, next.winnerId, 'حجرة ورقة مقص');
 
     // التوست يطلع للضاغط بس — الحركة تبقى سرية لحد ما يختار الثاني
     await this.answerCallbackQuery(cb.id, `✅ اخترت ${RPS.MOVE_LABEL[move]}`);
@@ -14067,6 +14140,339 @@ export class TelegramBotManager {
     return `[${label}](tg://user?id=${user.id})`;
   }
 
+  private reminderZone(uid: string): string { return this.reminderSettings.get(uid)?.zone || 'Asia/Baghdad'; }
+
+  private async reminderHome(uid: string): Promise<void> {
+    const settings = this.reminderSettings.get(uid);
+    await this.sendMessage(uid, `🔔 *التذكيرات*\nالتوقيت: ${this.mdSafe(this.reminderZone(uid))}\nالتنبيه رسالة من البوت، وقد يتأخر عند تعطل الخدمة أو تيليجرام.`, [
+      [{ text: '➕ تذكير جديد', callback_data: 'rem:new' }, { text: '📋 تذكيراتي', callback_data: 'rem:list' }],
+      [{ text: '🌍 تغيير التوقيت', callback_data: 'rem:zone' }, { text: settings?.summary ? '🔕 إيقاف الملخص' : '🌅 تفعيل ملخص الصباح', callback_data: 'rem:summary' }],
+      [{ text: '🔙 الخدمات الأخرى', callback_data: 'svc:main' }]
+    ]);
+  }
+
+  private async reminderList(uid: string): Promise<void> {
+    const list = [...this.reminders.values()].filter(x => x.owner === uid && (!x.done || x.nagAt || x.deliveryToken)).sort((a, b) => (a.dueAt || a.nagAt || Infinity) - (b.dueAt || b.nagAt || Infinity));
+    const keyboard = list.map(r => [{ text: `${r.important ? '🔴 ' : ''}${r.paused ? '⏸ ' : ''}${r.title.slice(0, 40)}`, callback_data: `rem:view:${r.id}` }]);
+    keyboard.push([{ text: '🔙 التذكيرات', callback_data: 'rem:home' }]);
+    await this.sendMessage(uid, list.length ? '📋 *تذكيراتك*\nاختار تذكير حتى تعدله أو تلغيه.' : 'ما عندك تذكيرات قادمة.', keyboard);
+  }
+
+  private async reminderView(uid: string, r: ReminderRecord): Promise<void> {
+    const at = r.dueAt || r.nagAt;
+    const recurrence = r.days.length === 7 ? 'يومي' : r.days.length ? `أيام الأسبوع: ${r.days.join('، ')}` : 'مرة واحدة';
+    await this.sendMessage(uid, `🔔 *${this.mdSafe(r.title)}*${r.description ? `\n${this.mdSafe(r.description)}` : ''}\n🕒 ${at ? this.mdSafe(RT.formatReminderDate(at, r.zone)) : 'بانتظار التأكيد'}\n🔁 ${recurrence}\n${r.paused ? '⏸ متوقف مؤقتاً' : '✅ فعال'} · ${r.important ? '🔴 مهم' : 'أولوية عادية'}\nإعادة التنبيه: ${r.repeatMinutes ? `${r.repeatMinutes} دقيقة` : 'متوقفة'}`, [
+      [{ text: '✏️ العنوان', callback_data: `rem:editTitle:${r.id}` }, { text: '📝 الوصف', callback_data: `rem:editDescription:${r.id}` }],
+      [{ text: '📅 الموعد', callback_data: `rem:editTime:${r.id}` }, { text: '🔁 التكرار', callback_data: `rem:editDays:${r.id}` }],
+      [{ text: r.paused ? '▶️ استئناف' : '⏸ إيقاف مؤقت', callback_data: `rem:pause:${r.id}` }, { text: '🔴 الأولوية', callback_data: `rem:important:${r.id}` }],
+      [{ text: '⏰ إعادة التنبيه', callback_data: `rem:editRepeat:${r.id}` }, { text: '🗑 حذف', callback_data: `rem:delete:${r.id}` }],
+      [{ text: '🔙 القائمة', callback_data: 'rem:list' }]
+    ]);
+  }
+
+  private async reminderAskTime(uid: string): Promise<void> {
+    await this.sendMessage(uid, `اختار الوقت، أو اكتب تاريخ ووقت بتوقيت ${this.mdSafe(this.reminderDrafts.get(uid)?.zone || this.reminderZone(uid))} بهذا الشكل:\n\`2026-12-31 20:30\``, [
+      [{ text: 'بعد ١٠ دقايق', callback_data: 'rem:quick:10' }, { text: 'بعد ساعة', callback_data: 'rem:quick:60' }],
+      [{ text: 'اليوم ٨ مساءً', callback_data: 'rem:quick:evening' }, { text: 'باچر ٩ صباحاً', callback_data: 'rem:quick:tomorrow' }],
+      [{ text: '❌ إلغاء', callback_data: 'rem:cancel' }]
+    ]);
+  }
+
+  private async reminderAskDays(uid: string): Promise<void> {
+    await this.sendMessage(uid, 'اختار تكرار التذكير:', [
+      [{ text: 'مرة واحدة', callback_data: 'rem:days:once' }, { text: 'يومياً', callback_data: 'rem:days:daily' }],
+      [{ text: 'أيام معينة', callback_data: 'rem:days:custom' }],
+      [{ text: '❌ إلغاء', callback_data: 'rem:cancel' }]
+    ]);
+  }
+
+  private async reminderAskRepeat(uid: string): Promise<void> {
+    await this.sendMessage(uid, 'إذا ما ضغطت «تم»، أعيد التنبيه بعد شكد؟', [
+      [{ text: 'بدون إعادة', callback_data: 'rem:repeat:0' }, { text: '١٠ دقايق', callback_data: 'rem:repeat:10' }],
+      [{ text: 'نص ساعة', callback_data: 'rem:repeat:30' }, { text: 'ساعة', callback_data: 'rem:repeat:60' }],
+      [{ text: '⏱ مدة مخصصة', callback_data: 'rem:repeat:custom' }],
+      [{ text: '❌ إلغاء', callback_data: 'rem:cancel' }]
+    ]);
+  }
+
+  private async reminderConfirm(uid: string): Promise<void> {
+    const d = this.reminderDrafts.get(uid);
+    if (!d || !d.title || !d.dueAt) return;
+    const days = d.days?.length === 7 ? 'يومي' : d.days?.length ? `أيام ${d.days.join('، ')}` : 'مرة واحدة';
+    await this.sendMessage(uid, `راجع تذكيرك قبل الحفظ:\n\n🔔 *${this.mdSafe(d.title)}*${d.description ? `\n${this.mdSafe(d.description)}` : ''}\n🕒 ${this.mdSafe(RT.formatReminderDate(d.dueAt, d.zone || this.reminderZone(uid)))}\n🔁 ${days}\n${d.important ? '🔴 مهم' : 'أولوية عادية'} · إعادة التنبيه: ${d.repeatMinutes ? `${d.repeatMinutes} دقيقة` : 'لا'}`, [
+      [{ text: d.important ? '🔴 مهم' : '⚪ عادي', callback_data: 'rem:draftImportant' }, { text: '💾 حفظ', callback_data: 'rem:save' }],
+      [{ text: '❌ إلغاء', callback_data: 'rem:cancel' }]
+    ]);
+  }
+
+  private async handleReminderInput(uid: string, text: string): Promise<boolean> {
+    const d = this.reminderDrafts.get(uid);
+    if (!d) return false;
+    if (Date.now() - d.updatedAt > 3600_000) { this.reminderDrafts.delete(uid); await this.sendMessage(uid, 'انتهت جلسة التذكير. افتحها من جديد.'); return true; }
+    const value = text.trim();
+    if (value === '/cancel' || value === 'إلغاء') { this.reminderDrafts.delete(uid); await this.sendMessage(uid, 'تم الإلغاء.'); return true; }
+    d.updatedAt = Date.now();
+    if (d.step === 'zone') {
+      if (!RT.validTimeZone(value)) { await this.sendMessage(uid, 'التوقيت غير معروف. اكتب مثل Asia/Baghdad أو Europe/London.'); return true; }
+      const old = this.reminderSettings.get(uid) || { zone: 'Asia/Baghdad', summary: false };
+      old.zone = value; old.summaryAt = old.summary ? this.nextSummaryAt(value, Date.now()) : undefined;
+      this.reminderSettings.set(uid, old); this.reminderDrafts.delete(uid);
+      await this.sendMessage(uid, 'تم تغيير التوقيت للتذكيرات الجديدة والملخص. التذكيرات الموجودة تبقى بتوقيتها الأصلي.');
+      await this.reminderHome(uid); return true;
+    }
+    const record = d.editId ? this.reminders.get(d.editId) : undefined;
+    if (d.editId && (!record || record.owner !== uid)) { this.reminderDrafts.delete(uid); await this.sendMessage(uid, 'التذكير غير موجود.'); return true; }
+    if (d.step === 'title') {
+      if (!value || value.length > 120) { await this.sendMessage(uid, 'اكتب عنواناً من ١ إلى ١٢٠ حرفاً.'); return true; }
+      if (record) { record.title = value; this.reminderDrafts.delete(uid); await this.reminderView(uid, record); return true; }
+      d.title = value; d.step = 'description';
+      await this.sendMessage(uid, 'اكتب وصف التذكير، أو اضغط تخطي.', [[{ text: 'تخطي', callback_data: 'rem:skipDescription' }, { text: '❌ إلغاء', callback_data: 'rem:cancel' }]]); return true;
+    }
+    if (d.step === 'description') {
+      if (value.length > 300) { await this.sendMessage(uid, 'الوصف أطول من ٣٠٠ حرف.'); return true; }
+      if (record) { record.description = value === '-' ? '' : value; this.reminderDrafts.delete(uid); await this.reminderView(uid, record); return true; }
+      d.description = value; d.step = 'time'; await this.reminderAskTime(uid); return true;
+    }
+    if (d.step === 'time' || d.step === 'snoozeTime') {
+      const at = RT.parseReminderDate(value, record?.zone || d.zone || this.reminderZone(uid));
+      if (!at || at <= Date.now() + 1000) { await this.sendMessage(uid, 'الوقت غير صالح أو مضى. اكتب مثلاً 2026-12-31 20:30 بتاريخ مستقبلي.'); return true; }
+      if (d.step === 'snoozeTime' && record) { if (!d.deliveryToken || record.deliveryToken !== d.deliveryToken) { this.reminderDrafts.delete(uid); await this.sendMessage(uid, 'هذا التنبيه قديم.'); return true; } record.nagAt = at; record.retryAt = undefined; record.deliveryToken = undefined; this.reminderDrafts.delete(uid); await this.sendMessage(uid, '⏰ تم التأجيل للموعد المختار.'); return true; }
+      await this.reminderSetTime(uid, d, at); return true;
+    }
+    if (d.step === 'customRepeat') {
+      const digits = value.replace(/[٠-٩]/g, c => String(c.charCodeAt(0) - 0x660)).replace(/[۰-۹]/g, c => String(c.charCodeAt(0) - 0x6f0));
+      const minutes = Number(digits);
+      if (!/^\d+$/.test(digits) || minutes < 1 || minutes > 1440) { await this.sendMessage(uid, 'اكتب عدد الدقائق بين ١ و١٤٤٠.'); return true; }
+      if (record) { record.repeatMinutes = minutes; if (record.deliveryToken) record.nagAt = Date.now() + minutes * 60_000; this.reminderDrafts.delete(uid); await this.reminderView(uid, record); return true; }
+      d.repeatMinutes = minutes; d.step = 'confirm'; await this.reminderConfirm(uid); return true;
+    }
+    if (d.step === 'days') {
+      const nums = value.replace(/[٠-٩]/g, c => String(c.charCodeAt(0) - 0x660)).split(/[،,\s]+/).filter(Boolean);
+      if (!nums.length || nums.some(n => !/^[0-6]$/.test(n))) { await this.sendMessage(uid, 'اكتب أرقام الأيام من 0 إلى 6، مفصولة بفاصلة.'); return true; }
+      const days = [...new Set(nums.map(Number))].sort();
+      if (!record && d.dueAt) { const p = RT.zonedParts(d.dueAt, d.zone || this.reminderZone(uid)); d.dueAt = RT.nextReminderOccurrence(d.dueAt - 1, d.zone || this.reminderZone(uid), p.hour, p.minute, days) || d.dueAt; }
+      if (record) { this.updateReminderDays(record, days); this.reminderDrafts.delete(uid); await this.reminderView(uid, record); return true; }
+      d.days = days; d.step = 'repeat'; await this.reminderAskRepeat(uid); return true;
+    }
+    return true;
+  }
+
+  private updateReminderDays(record: ReminderRecord, days: number[]): void {
+    record.days = days;
+    if (!days.length) return;
+    const after = record.dueAt && record.dueAt > Date.now() ? record.dueAt - 1 : Date.now();
+    record.dueAt = RT.nextReminderOccurrence(after, record.zone, record.hour, record.minute, days) || undefined;
+    record.done = false;
+  }
+
+  private async reminderSetTime(uid: string, d: ReminderDraft, at: number): Promise<void> {
+    const record = d.editId ? this.reminders.get(d.editId) : undefined;
+    if (record && record.owner === uid) {
+      record.dueAt = at; record.done = false; record.nagAt = undefined; record.retryAt = undefined; record.deliveryToken = undefined;
+      const p = RT.zonedParts(at, record.zone); record.hour = p.hour; record.minute = p.minute;
+      this.reminderDrafts.delete(uid); await this.reminderView(uid, record); return;
+    }
+    d.dueAt = at; d.step = 'chooseDays'; await this.reminderAskDays(uid);
+  }
+
+  private async handleReminderCallback(cb: TelegramCallbackQuery, data: string): Promise<void> {
+    const uid = String(cb.from.id);
+    if (cb.message?.chat.type !== 'private' || String(cb.message.chat.id) !== uid) { await this.answerCallbackQuery(cb.id, 'التذكيرات متاحة بالخاص فقط.', true); return; }
+    const [, op, arg, token] = data.split(':');
+    let draft = this.reminderDrafts.get(uid);
+    if (draft && Date.now() - draft.updatedAt > 3600_000) { this.reminderDrafts.delete(uid); draft = undefined; }
+    const r = arg ? this.reminders.get(arg) : undefined;
+    await this.answerCallbackQuery(cb.id, '');
+    if (op === 'home') { await this.reminderHome(uid); return; }
+    if (op === 'list') { await this.reminderList(uid); return; }
+    if (op === 'cancel') { this.reminderDrafts.delete(uid); await this.sendMessage(uid, 'تم إلغاء العملية.'); return; }
+    if (op === 'new') {
+      if ([...this.reminders.values()].filter(x => x.owner === uid && !x.done).length >= 30) { await this.sendMessage(uid, 'وصلت الحد: ٣٠ تذكيراً فعالاً. احذف واحداً أولاً.'); return; }
+      this.pendingHeadToHead.delete(uid);
+      this.reminderDrafts.set(uid, { step: 'title', zone: this.reminderZone(uid), updatedAt: Date.now() });
+      await this.sendMessage(uid, 'اكتب عنوان التذكير (حتى ١٢٠ حرف). اكتب إلغاء للتراجع.'); return;
+    }
+    if (op === 'zone') { this.reminderDrafts.set(uid, { step: 'zone', updatedAt: Date.now() }); await this.sendMessage(uid, 'أرسل اسم المنطقة الزمنية مثل Asia/Baghdad أو Europe/London. التذكيرات الحالية تحتفظ بمنطقتها.'); return; }
+    if (op === 'summary') {
+      const settings = this.reminderSettings.get(uid) || { zone: 'Asia/Baghdad', summary: false };
+      settings.summary = !settings.summary; settings.summaryAt = settings.summary ? this.nextSummaryAt(settings.zone, Date.now()) : undefined;
+      this.reminderSettings.set(uid, settings); await this.sendMessage(uid, settings.summary ? 'تم تفعيل الملخص يومياً الساعة ٨ صباحاً بتوقيتك.' : 'تم إيقاف الملخص.'); return;
+    }
+    if (op === 'skipDescription' && draft?.step === 'description' && !draft.editId) { draft.description = ''; draft.step = 'time'; await this.reminderAskTime(uid); return; }
+    if (op === 'quick' && draft?.step === 'time') {
+      let at: number | null = null; const now = Date.now(); const zone = draft.zone || this.reminderZone(uid);
+      if (arg === '10' || arg === '60') at = now + Number(arg) * 60_000;
+      else { const p = RT.zonedParts(now, zone); const day = new Date(Date.UTC(p.year, p.month - 1, p.day) + (arg === 'tomorrow' ? 86400000 : 0));
+        if (arg === 'evening' || arg === 'tomorrow') at = RT.localToUtc({ year: day.getUTCFullYear(), month: day.getUTCMonth() + 1, day: day.getUTCDate(), hour: arg === 'evening' ? 20 : 9, minute: 0 }, zone); }
+      if (!at || at <= now) { await this.sendMessage(uid, 'هذا الوقت مضى أو غير متاح. اختار وقتاً مستقبلياً.'); return; }
+      await this.reminderSetTime(uid, draft, at); return;
+    }
+    if (op === 'days' && draft && (draft.step === 'chooseDays' || draft.step === 'editDays')) {
+      if (arg === 'custom') { draft.step = 'days'; await this.sendMessage(uid, 'اكتب أرقام الأيام مفصولة بفاصلة:\n0 الأحد، 1 الاثنين، 2 الثلاثاء، 3 الأربعاء، 4 الخميس، 5 الجمعة، 6 السبت.'); return; }
+      if (arg !== 'once' && arg !== 'daily') return;
+      const days = arg === 'daily' ? [0,1,2,3,4,5,6] : [];
+      const edit = draft.editId ? this.reminders.get(draft.editId) : undefined;
+      if (edit?.owner === uid) { this.updateReminderDays(edit, days); this.reminderDrafts.delete(uid); await this.reminderView(uid, edit); return; }
+      draft.days = days; draft.step = 'repeat'; await this.reminderAskRepeat(uid); return;
+    }
+    if (op === 'repeat' && draft?.step === 'repeat' && arg === 'custom') {
+      draft.step = 'customRepeat'; await this.sendMessage(uid, 'اكتب بعد كم دقيقة أعيد التنبيه، من ١ إلى ١٤٤٠.'); return;
+    }
+    if (op === 'repeat' && draft?.step === 'repeat' && ['0','10','30','60'].includes(arg)) {
+      const edit = draft.editId ? this.reminders.get(draft.editId) : undefined;
+      if (edit?.owner === uid) { edit.repeatMinutes = Number(arg); if (!edit.repeatMinutes) edit.nagAt = undefined; else if (edit.deliveryToken) edit.nagAt = Date.now() + edit.repeatMinutes * 60_000; this.reminderDrafts.delete(uid); await this.reminderView(uid, edit); return; }
+      draft.repeatMinutes = Number(arg); draft.step = 'confirm'; await this.reminderConfirm(uid); return;
+    }
+    if (op === 'draftImportant' && draft?.step === 'confirm') { draft.important = !draft.important; await this.reminderConfirm(uid); return; }
+    if (op === 'save' && draft?.step === 'confirm' && draft.title && draft.dueAt) {
+      if (draft.dueAt <= Date.now()) { draft.step = 'time'; await this.sendMessage(uid, 'الوقت مضى، اختار وقتاً جديداً.'); await this.reminderAskTime(uid); return; }
+      if ([...this.reminders.values()].filter(x => x.owner === uid && !x.done).length >= 30) { await this.sendMessage(uid, 'وصلت الحد: ٣٠ تذكيراً فعالاً.'); return; }
+      const id = crypto.randomUUID().replace(/-/g, '').slice(0, 16); const zone = draft.zone || this.reminderZone(uid); const p = RT.zonedParts(draft.dueAt, zone);
+      const record: ReminderRecord = { id, owner: uid, title: draft.title, description: draft.description || '', zone, dueAt: draft.dueAt, days: draft.days || [], hour: p.hour, minute: p.minute, repeatMinutes: draft.repeatMinutes || 0, important: !!draft.important, paused: false, done: false };
+      this.reminders.set(id, record); this.reminderDrafts.delete(uid);
+      try { if (this.reminderPersist) await this.reminderPersist(); }
+      catch {
+        // Do not claim a reminder was saved when durable storage rejected it.
+        this.reminders.delete(id); this.reminderDrafts.set(uid, draft);
+        await this.sendMessage(uid, 'تعذّر حفظ التذكير. بياناتك باقية بهالجلسة؛ جرّب زر الحفظ مرة ثانية.'); return;
+      }
+      await this.sendMessage(uid, '✅ انحفظ التذكير.'); await this.reminderView(uid, record); return;
+    }
+    if (!r || r.owner !== uid) { await this.sendMessage(uid, 'التذكير غير موجود أو الزر انتهت صلاحيته.'); return; }
+    if (op === 'view') { await this.reminderView(uid, r); return; }
+    if (op === 'delete') { this.reminders.delete(r.id); await this.sendMessage(uid, '🗑 انحذف التذكير.'); return; }
+    if (op === 'pause') {
+      r.paused = !r.paused;
+      if (!r.paused && r.dueAt && r.dueAt < Date.now()) {
+        r.dueAt = r.days.length ? RT.nextReminderOccurrence(Date.now(), r.zone, r.hour, r.minute, r.days) || undefined : Date.now() + 1000;
+      }
+      await this.reminderView(uid, r); return;
+    }
+    if (op === 'important') { r.important = !r.important; await this.reminderView(uid, r); return; }
+    if (['done','snooze'].includes(op)) {
+      if (!r.deliveryToken || r.deliveryToken !== token) { await this.sendMessage(uid, 'هذا التنبيه قديم أو تم التعامل وياه.'); return; }
+      if (op === 'done') { r.nagAt = undefined; r.deliveryToken = undefined; if (!r.days.length && !r.dueAt) { this.reminders.delete(r.id); } await this.sendMessage(uid, '✅ تم.'); return; }
+      await this.sendMessage(uid, 'أجّل التنبيه:', [[{ text: '١٠ دقايق', callback_data: `rem:snooze10:${r.id}:${token}` }, { text: 'نص ساعة', callback_data: `rem:snooze30:${r.id}:${token}` }, { text: 'ساعة', callback_data: `rem:snooze60:${r.id}:${token}` }], [{ text: '📅 وقت آخر', callback_data: `rem:snoozeCustom:${r.id}:${token}` }]]); return;
+    }
+    if (op === 'snoozeCustom') {
+      if (!r.deliveryToken || r.deliveryToken !== token) { await this.sendMessage(uid, 'هذا التنبيه قديم.'); return; }
+      this.reminderDrafts.set(uid, { step: 'snoozeTime', editId: r.id, zone: r.zone, deliveryToken: token, updatedAt: Date.now() });
+      await this.sendMessage(uid, `اكتب وقت التأجيل بتوقيت ${this.mdSafe(r.zone)} مثل 2026-12-31 20:30.`); return;
+    }
+    if (op.startsWith('snooze') && ['snooze10','snooze30','snooze60'].includes(op)) {
+      if (!r.deliveryToken || r.deliveryToken !== token) { await this.sendMessage(uid, 'هذا التنبيه قديم.'); return; }
+      r.nagAt = Date.now() + Number(op.slice(6)) * 60_000; r.deliveryToken = undefined; await this.sendMessage(uid, '⏰ تم التأجيل.'); return;
+    }
+    const editStep: Record<string, string> = { editTitle: 'title', editDescription: 'description', editTime: 'time', editDays: 'editDays', editRepeat: 'repeat' };
+    if (editStep[op]) {
+      const d: ReminderDraft = { step: editStep[op], editId: r.id, zone: r.zone, updatedAt: Date.now() }; this.reminderDrafts.set(uid, d);
+      if (d.step === 'title') await this.sendMessage(uid, 'اكتب العنوان الجديد.');
+      if (d.step === 'description') await this.sendMessage(uid, 'اكتب الوصف الجديد، أو أرسل - لمسحه.');
+      if (d.step === 'time') await this.reminderAskTime(uid);
+      if (d.step === 'editDays') await this.reminderAskDays(uid);
+      if (d.step === 'repeat') await this.reminderAskRepeat(uid);
+    }
+  }
+
+  private nextSummaryAt(zone: string, now: number): number | undefined { return RT.nextReminderOccurrence(now, zone, 8, 0, [0,1,2,3,4,5,6]) || undefined; }
+
+  public getNextReminderDeadline(): number | null {
+    let min = Infinity;
+    for (const r of this.reminders.values()) {
+      if (r.paused) continue;
+      for (const at of [r.dueAt, r.nagAt]) if (at) min = Math.min(min, Math.max(at, r.retryAt || 0));
+    }
+    for (const s of this.reminderSettings.values()) if (s.summary && s.summaryAt) min = Math.min(min, Math.max(s.summaryAt, s.retryAt || 0));
+    return Number.isFinite(min) ? min : null;
+  }
+
+  /** At-least-once delivery: state is persisted after Telegram responds, so a restart can duplicate a notice. */
+  public async processReminders(): Promise<void> {
+    if (this.remindersProcessing) return;
+    this.remindersProcessing = true;
+    try {
+      const now = Date.now();
+      for (const [id, r] of this.reminders) {
+        if (r.done && !r.nagAt && r.deliveredAt && now - r.deliveredAt > 30 * 86400000) this.reminders.delete(id);
+      }
+      let processed = 0;
+      for (const r of this.reminders.values()) {
+        if (processed >= 15) break;
+        if (r.paused || (r.retryAt && r.retryAt > now) || !((r.dueAt && r.dueAt <= now) || (r.nagAt && r.nagAt <= now))) continue;
+        processed++;
+        const scheduled = r.dueAt && r.dueAt <= now; const oldDue = r.dueAt; const oldNag = r.nagAt;
+        const token = crypto.randomUUID().replace(/-/g, '').slice(0, 10);
+        const sent = await this.sendMessage(r.owner, `🔔 ${r.important ? '🔴 ' : ''}*تذكير: ${this.mdSafe(r.title)}*${r.description ? `\n${this.mdSafe(r.description)}` : ''}`, [[{ text: '✅ تم', callback_data: `rem:done:${r.id}:${token}` }, { text: '⏰ تأجيل', callback_data: `rem:snooze:${r.id}:${token}` }]], 'Markdown', 10_000);
+        if (this.reminders.get(r.id) !== r || r.paused || r.dueAt !== oldDue || r.nagAt !== oldNag) continue;
+        if (!sent?.ok) { r.retryAt = Date.now() + (sent?.error_code === 403 ? 6 * 3600_000 : 60_000); continue; }
+        r.retryAt = undefined; r.deliveryToken = token; r.deliveredAt = now;
+        if (scheduled) { r.dueAt = r.days.length ? RT.nextReminderOccurrence(now, r.zone, r.hour, r.minute, r.days) || undefined : undefined; r.done = !r.days.length; }
+        r.nagAt = r.repeatMinutes ? now + r.repeatMinutes * 60_000 : undefined;
+      }
+      for (const [uid, s] of this.reminderSettings) {
+        if (processed >= 30) break;
+        if (!s.summary || !s.summaryAt || s.summaryAt > now || (s.retryAt && s.retryAt > now)) continue;
+        processed++;
+        const oldAt = s.summaryAt;
+        const list = [...this.reminders.values()].filter(r => r.owner === uid && !r.paused && r.dueAt && r.dueAt >= now && r.dueAt < now + 24 * 3600_000).sort((a,b) => a.dueAt! - b.dueAt!);
+        const lines = list.map(r => `• ${this.mdSafe(r.title.slice(0, 60))} — ${this.mdSafe(RT.formatReminderDate(r.dueAt!, r.zone))}`);
+        let body = list.length ? '' : 'ما عندك تذكيرات قادمة خلال ٢٤ ساعة.';
+        for (const [index, line] of lines.entries()) {
+          if (body.length + line.length > 3500) { body += `\n… والباقي بقائمة تذكيراتك (${lines.length - index}).`; break; }
+          body += (body ? '\n' : '') + line;
+        }
+        const sent = await this.sendMessage(uid, `🌅 *ملخص تذكيراتك*\n${body}`, undefined, 'Markdown', 10_000);
+        if (this.reminderSettings.get(uid) !== s || !s.summary || s.summaryAt !== oldAt) continue;
+        if (!sent?.ok) { s.retryAt = Date.now() + (sent?.error_code === 403 ? 6 * 3600_000 : 60_000); continue; }
+        s.retryAt = undefined; s.summaryAt = this.nextSummaryAt(s.zone, now);
+      }
+    } finally { this.remindersProcessing = false; }
+  }
+
+  /** Accumulate only completed human 1v1 matches; historical matches cannot be inferred. */
+  private recordHeadToHead(players: Array<{ id: string; isBot?: boolean }>, winner: string | undefined, game: string): void {
+    if (players.length !== 2 || players.some(p => p.isBot || !/^\d+$/.test(p.id)) || players[0].id === players[1].id) return;
+    if (winner && !players.some(p => p.id === winner)) return;
+    const ids = players.map(p => p.id).sort() as [string, string];
+    const key = ids.join(':');
+    const record = this.headToHead.get(key) || { players: ids, wins: [0, 0] as [number, number], draws: 0, last: { game, at: 0 } };
+    if (winner) record.wins[ids.indexOf(winner)]++;
+    else record.draws++;
+    record.last = { game, winner, at: Date.now() };
+    this.headToHead.set(key, record);
+  }
+
+  private async handleHeadToHeadInput(uid: string, input: string): Promise<void> {
+    const at = this.pendingHeadToHead.get(uid) || 0;
+    if (Date.now() - at > 10 * 60_000) {
+      this.pendingHeadToHead.delete(uid);
+      await this.sendMessage(uid, 'انتهى وقت البحث. افتح سجل المواجهات مرة ثانية.'); return;
+    }
+    const value = input.trim();
+    let target = '';
+    if (/^\d{1,16}$/.test(value)) target = value;
+    else if (/^@?[A-Za-z][A-Za-z0-9_]{3,31}$/.test(value)) {
+      const name = value.replace(/^@/, '').toLowerCase();
+      const matches = Array.from(this.users.values()).filter(u => u.username?.toLowerCase() === name);
+      if (matches.length === 1) target = matches[0].id;
+    }
+    if (!target || target === uid) {
+      await this.sendMessage(uid, target === uid ? 'هذا آيديك، أرسل آيدي صديقك.' : 'ما لكيت حساب مؤكد بهذا اليوزر. جرّب آيدي صديقك أو يوزره الصحيح.'); return;
+    }
+    this.pendingHeadToHead.delete(uid);
+    const ids = [uid, target].sort();
+    const record = this.headToHead.get(ids.join(':'));
+    if (!record) {
+      await this.sendMessage(uid, 'ماكو مواجهات مسجلة بيناتكم لحد الآن. السجل يبدأ من تفعيل الميزة ويشمل الألعاب المدعومة فقط.'); return;
+    }
+    const friend = this.users.get(target)?.name || `المستخدم ${target}`;
+    const myWins = record.wins[ids.indexOf(uid)];
+    const friendWins = record.wins[ids.indexOf(target)];
+    const lastWinner = record.last.winner === uid ? 'إنت' : record.last.winner === target ? friend : 'تعادل';
+    const total = myWins + friendWins + record.draws;
+    await this.sendMessage(uid, `🏆 *سجل مواجهاتك ويا ${this.mdSafe(friend)}*\n🎮 المباريات: ${total}\n🥇 انتصاراتك: ${myWins}\n🥈 انتصاراته: ${friendWins}\n🤝 تعادل: ${record.draws}\n\nآخر مواجهة: ${this.mdSafe(record.last.game)} — ${this.mdSafe(lastWinner)}\n\nيشمل المباريات الثنائية المدعومة المسجلة من تفعيل الميزة.`);
+  }
+
   /** Remember/refresh a user we saw in an update. */
   private trackUser(user: TelegramUser, privateStart = false): BotUserRecord {
     const id = String(user.id);
@@ -14091,7 +14497,7 @@ export class TelegramBotManager {
     }
 
     existing.name = name;
-    if (user.username) existing.username = user.username;
+    existing.username = user.username;
     existing.lastSeen = Date.now();
     existing.actions += 1;
     if (privateStart) existing.started = true;
@@ -14585,7 +14991,7 @@ export class TelegramBotManager {
   /**
    * Telegram API: sendMessage
    */
-  public async sendMessage(chatId: string, text: string, inlineKeyboard?: any[][], parseMode: string = 'Markdown'): Promise<any> {
+  public async sendMessage(chatId: string, text: string, inlineKeyboard?: any[][], parseMode: string = 'Markdown', timeoutMs?: number): Promise<any> {
     if (!this.token) return null;
 
     try {
@@ -14602,7 +15008,8 @@ export class TelegramBotManager {
       const res = await fetch(`https://api.telegram.org/bot${this.token}/sendMessage`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body)
+        body: JSON.stringify(body),
+        ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {})
       });
 
       const data: any = await res.json();
