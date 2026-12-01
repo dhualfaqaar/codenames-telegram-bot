@@ -1,0 +1,50 @@
+// Isolated integration harness: never included in the production Worker entrypoint.
+import { BotState } from '../../worker/index';
+import * as GG from '../../src/services/groupGamesEngine';
+
+export class TestBotState extends BotState {
+  async alarm(info) {
+    this.alarmAttempts = (this.alarmAttempts || 0) + 1;
+    if (this.failNextAlarmSave) {
+      this.failNextAlarmSave = false;
+      const store = this.stateStore;
+      const save = store.save.bind(store);
+      store.save = async () => { store.save = save; throw new Error('simulated alarm save failure'); };
+    }
+    return super.alarm(info);
+  }
+  async fetch(request) {
+    const url = new URL(request.url);
+    const self = this;
+    if (url.pathname === '/setup' || url.pathname === '/setup-inline') {
+      const bot = await self.getBot();
+      bot.avatarDeliveredV2 = true; bot.commandsSyncVer = 3;
+      const isInline = url.pathname === '/setup-inline';
+      const g = GG.createQuiz(isInline ? 'gq_i_test123' : '-1001234', 'قناة', 'dialects', false, '111');
+      if (isInline) g.inlineMessageId = 'inline-message-test'; else g.messageId = 77;
+      GG.quizJoin(g, '111', 'واحد'); GG.quizJoin(g, '222', 'اثنين');
+      GG.quizStart(g); bot.gqGames.set(g.chatId, g);
+      await self.state.storage.put('books:seed:next-at', Date.now() + 3600000);
+      await self.saveBotState(bot); await self.syncAlarm(bot);
+      return Response.json({ correctIdx: g.correctIdx });
+    }
+    if (url.pathname === '/fail-next-alarm-save') {
+      self.failNextAlarmSave = true;
+      return Response.json({ ok: true });
+    }
+    if (url.pathname === '/forget-alarm') {
+      await self.state.storage.deleteAlarm();
+      return Response.json({ ok: true });
+    }
+    if (url.pathname === '/snapshot') {
+      const bot = await self.getBot(); const game = bot.gqGames.get(url.searchParams.get('chat') || '-1001234');
+      return Response.json({ game, alarm: await self.state.storage.getAlarm(), alarmAttempts: self.alarmAttempts || 0 });
+    }
+    return super.fetch(request);
+  }
+}
+export default {
+  async fetch(request, env) {
+    return env.TEST_BOT.get(env.TEST_BOT.idFromName('main')).fetch(request);
+  }
+};

@@ -96,6 +96,19 @@ try {
   await wake.handleGroupQuizCb(callback, 'gqv:dialects:normal:-1001234');
   assert.equal(wg.round, 2);
 
+  // A result button from a stale board must repaint the current state, not silently do nothing.
+  let repaints = 0;
+  wake.editMessageText = async () => { repaints++; return ok; };
+  now = wg.roundDeadline! + 1000;
+  await wake.handleGroupQuizCb(callback, 'gqv:dialects:normal:-1001234');
+  assert.equal(wg.round, 2); assert.equal(repaints, 1);
+  assert.equal(wg.roundDeadline, now + GG.ROUND_MS);
+  // Legacy result games without a recorded deadline can also recover on a tap.
+  const old = game('dialects', '-1009876'); old.messageId = 88; finish(old);
+  delete old.resultDeadline; wake.gqGames.set(old.chatId, old);
+  await wake.handleGroupQuizCb(callback, 'gqv:dialects:normal:-1009876');
+  assert.equal(old.round, 2);
+
   // A slow successful delivery must not consume the next question's 15 seconds.
   const slow = bot(), sg = game('dialects'); slow.gqGames.set(sg.chatId, sg);
   slow.editMessageText = async () => { now += 20_000; return ok; };
@@ -120,6 +133,46 @@ try {
   now = tour.roundDeadline!; await other.processQuizTimers();
   assert(tour.status === 'between' || tour.status === 'playing' || tour.status === 'finished');
   assert(tour.roundDeadline !== now);
+
+  // Arena and tournament also pause on a rejected edit; their pending update
+  // survives export/import and stale buttons cannot act on a hidden round.
+  for (const family of ['arena', 'tournament'] as const) {
+    const tb = bot(); tb.getBotUsername = async () => 'testbot';
+    let rejectEdit = true;
+    tb.editMessageText = async () => rejectEdit ? { ok: false, description: 'Too Many Requests' } : ok;
+    tb.answerCallbackQuery = async () => {};
+    let current: any;
+    if (family === 'arena') {
+      current = ARX.createArenaLobby('-1007777', 'قناة', 'memory_colors'); current.messageId = 77;
+      ARX.arenaJoin(current, '111', 'واحد'); ARX.arenaJoin(current, '222', 'اثنين');
+      assert(ARX.arenaStart(current).ok); tb.arenaGames.set(current.chatId, current);
+      now = current.deadline;
+    } else {
+      current = TRN.createTournamentLobby('retrytest', '-1007777', 'قناة', 'rps', 8); current.messageId = 77;
+      TRN.joinTournament(current, '111', 'واحد'); TRN.joinTournament(current, '222', 'اثنين');
+      assert(TRN.startTournament(current).ok); tb.tournamentGames.set(current.id, current);
+      now = current.roundDeadline;
+    }
+    await tb.processQuizTimers();
+    assert(current.boardRetryAt, family);
+    const status = current.status, round = current.round;
+    const cb = { id: 'busy', from: { id: 111, first_name: 'واحد' }, message: { chat: { id: -1007777 }, message_id: 77 } };
+    if (family === 'arena') await tb.handleArenaCb(cb, 'arx:act:opt:0:-1007777');
+    else await tb.handleTournamentCallback(cb, 'trn:r:retrytest:r');
+    assert.equal(current.status, status); assert.equal(current.round, round);
+    now = current.boardRetryAt - 1; await tb.processQuizTimers();
+    assert.equal(current.status, status);
+    const restoredBot = bot(); restoredBot.importState(structuredClone(tb.exportState()));
+    restoredBot.getBotUsername = async () => 'testbot';
+    restoredBot.editMessageText = async () => ok;
+    current = family === 'arena' ? restoredBot.arenaGames.get('-1007777') : restoredBot.tournamentGames.get('retrytest');
+    now = current.boardRetryAt; await restoredBot.processQuizTimers();
+    assert.equal(current.status, status, family);
+    assert.equal(current.boardRetryAt, undefined, family);
+    const deadline = family === 'arena' ? current.deadline : current.status === 'between' ? current.resultDeadline : current.roundDeadline;
+    assert(deadline > now, family);
+    rejectEdit = false;
+  }
 
   // Overlapping syncs cannot overwrite a newer earlier deadline with a stale one.
   let current: number | null = null, release!: () => void, entered!: () => void;

@@ -69,7 +69,8 @@
     "test:inline": "tsx scripts/check-inline-whisper-replay.ts",
     "test:whisper-cards": "tsx scripts/check-whisper-cards.ts",
     "test:who-knows-replies": "tsx scripts/check-who-knows-replies.ts",
-    "test:quiz-timers": "tsx scripts/check-quiz-timers.ts"
+    "test:quiz-timers": "tsx scripts/check-quiz-timers.ts",
+    "test:quiz-workerd": "tsx scripts/check-quiz-workerd.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
@@ -94,6 +95,7 @@
     "autoprefixer": "^10.4.21",
     "esbuild": "^0.28.0",
     "jsdom": "^27.4.0",
+    "miniflare": "^4.20260730.0",
     "tailwindcss": "^4.3.3",
     "typescript": "^7.0.2"
   }
