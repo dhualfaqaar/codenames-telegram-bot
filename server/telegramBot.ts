@@ -1,3 +1,5 @@
+import * as PL from '../src/services/playlistEngine';
+import * as MusicID from '../src/services/musicRecognition';
 import * as RT from '../src/services/reminderTime';
 import { CodenamesEngine, CODENAMES_TURN_MS } from '../src/services/codenamesEngine';
 import * as Wordle from '../src/services/wordleEngine';
@@ -1126,6 +1128,15 @@ export class TelegramBotManager {
   private reminderPersist?: () => Promise<void>;
   public setReminderPersistence(persist: () => Promise<void>): void { this.reminderPersist = persist; }
   private pendingHeadToHead = new Map<string, number>();
+  private playlists = new Map<string, PL.Playlist>();
+  private playlistRuns = new Map<string, PL.PlaylistPlayback>();
+  private playlistDrafts = new Map<string, { step: 'name'|'audio'|'target'; listId?:string; at:number }>();
+  private playlistProcessing = new Set<string>();
+  private musicRecognitionDrafts = new Map<string, number>();
+  private musicRecognitionActive = new Set<string>();
+  private musicRecognitionQuota = new Map<string, {day:string; count:number}>();
+  private musicQuotaQueue: Promise<void> = Promise.resolve();
+  private readonly auddApiToken: string;
   private chats: Map<string, BotChatRecord> = new Map();
   /** Cached subscription checks to avoid asking Telegram for every button tap. */
   private channelSubscriptionCache: Map<string, { isMember: boolean; checkedAt: number }> = new Map();
@@ -1236,6 +1247,7 @@ export class TelegramBotManager {
     externalScheduler: boolean = false,
     serviceConfig: {
       geminiApiKey?: string;
+      auddApiToken?: string;
       openSubtitlesApiKey?: string;
       openSubtitlesUserAgent?: string;
       interactiveGamesUrl?: string;
@@ -1249,6 +1261,7 @@ export class TelegramBotManager {
     }
     if (ownerId) this.ownerId = String(ownerId);
     this.externalScheduler = externalScheduler;
+    this.auddApiToken = String(serviceConfig.auddApiToken || process.env.AUDD_API_TOKEN || '').trim();
     this.geminiApiKey = String(serviceConfig.geminiApiKey || process.env.GEMINI_API_KEY || '').trim();
     this.openSubtitlesApiKey = String(serviceConfig.openSubtitlesApiKey || process.env.OPEN_SUBTITLES_API_KEY || '').trim();
     this.openSubtitlesUserAgent = String(serviceConfig.openSubtitlesUserAgent || process.env.OPEN_SUBTITLES_USER_AGENT || 'CodenamesTelegramBot v1.0').trim();
@@ -1973,6 +1986,11 @@ export class TelegramBotManager {
       chats: Array.from(this.chats.entries()),
       headToHead: Array.from(this.headToHead.entries()),
       reminders: Array.from(this.reminders.entries()),
+      musicRecognitionQuota: Array.from(this.musicRecognitionQuota.entries()).filter(([,q]) => q.day === new Date().toISOString().slice(0,10)),
+      musicRecognitionDrafts: Array.from(this.musicRecognitionDrafts.entries()).filter(([,at]) => Date.now()-at<3600_000),
+      playlists: Array.from(this.playlists.entries()),
+      playlistRuns: Array.from(this.playlistRuns.entries()).filter(([,r]) => r.status === 'waiting' || r.status === 'sending'),
+      playlistDrafts: Array.from(this.playlistDrafts.entries()).filter(([,d]) => Date.now()-d.at < 3600_000),
       reminderSettings: Array.from(this.reminderSettings.entries()),
       reminderDrafts: Array.from(this.reminderDrafts.entries()).filter(([, d]) => Date.now() - d.updatedAt < 3600_000),
       pendingHeadToHead: Array.from(this.pendingHeadToHead.entries()),
@@ -2037,6 +2055,11 @@ export class TelegramBotManager {
   public importState(state: any) {
     if (!state) return;
     if (Array.isArray(state.games)) this.games = new Map(state.games);
+    if (Array.isArray(state.musicRecognitionQuota)) this.musicRecognitionQuota = new Map(state.musicRecognitionQuota);
+    if (Array.isArray(state.musicRecognitionDrafts)) this.musicRecognitionDrafts = new Map(state.musicRecognitionDrafts);
+    if (Array.isArray(state.playlists)) this.playlists = new Map(state.playlists);
+    if (Array.isArray(state.playlistRuns)) this.playlistRuns = new Map(state.playlistRuns);
+    if (Array.isArray(state.playlistDrafts)) this.playlistDrafts = new Map(state.playlistDrafts);
     if (Array.isArray(state.completedGames)) this.completedGames = state.completedGames;
     if (Array.isArray(state.customWords)) this.customWords = state.customWords;
     if (Array.isArray(state.awaitingClueWord)) this.awaitingClueWord = new Map(state.awaitingClueWord);
@@ -2764,6 +2787,7 @@ export class TelegramBotManager {
     }
     // Result of "share the game to a channel" (chat_shared service message)
     if (message.chat_shared) {
+      if ([5101,5102].includes(message.chat_shared.request_id)) { await this.playlistChatShared(message); return; }
       await this.handleChatShared(message);
       return;
     }
@@ -2778,6 +2802,20 @@ export class TelegramBotManager {
     if (message.via_bot && message.chat.type !== 'private') {
       await this.handleInlineLanding(message);
       return;
+    }
+
+    if (message.chat.type === 'private' && sender && !isStartCommand && this.musicRecognitionDrafts.has(String(sender.id))) {
+      if (await this.musicRecognitionInput(String(sender.id),message)) return;
+    }
+    if (message.chat.type === 'private' && sender) {
+      const draft = this.playlistDrafts.get(String(sender.id));
+      if (draft && Date.now()-draft.at > 3600_000) this.playlistDrafts.delete(String(sender.id));
+      else if (draft && !isStartCommand) {
+        if (await this.playlistInput(String(sender.id), message, draft)) return;
+      }
+    }
+    if (message.chat.type !== 'private' && /^\/stopplaylist(?:@\w+)?(?:\s|$)/i.test(text)) {
+      await this.stopPlaylistsInChat(message); return;
     }
 
     // 🔄 استقبال الوسائط والملفات المرسلة بالخاص لخدمة «تحويل الصيغ» أو «عزل الموسيقى»
@@ -3164,6 +3202,8 @@ export class TelegramBotManager {
         if (sender) {
           this.pendingWhispers.delete(String(sender.id));
           this.pendingSocialDl.delete(String(sender.id));
+          this.playlistDrafts.delete(String(sender.id));
+          this.musicRecognitionDrafts.delete(String(sender.id));
         }
         const rawPayload = (text.split(/\s+/)[1] || '').trim();
         const payload = rawPayload.toLowerCase();
@@ -3185,6 +3225,15 @@ export class TelegramBotManager {
         }
         if (rawPayload.startsWith('mf_')) {
           await this.handleMafiaPrivateReady(chatId, sender, rawPayload.slice(3));
+          return;
+        }
+        const playlistInvite = rawPayload.match(/^playlist_([A-Z0-9]{12})$/i);
+        if (playlistInvite && sender) { await this.playlistJoin(String(sender.id), sender.first_name, playlistInvite[1].toUpperCase()); return; }
+        const studyInvite = rawPayload.match(/^study_([A-Z0-9]{12})$/i);
+        if (studyInvite) {
+          const appUrl = new URL('/study', this.interactiveGamesUrl);
+          appUrl.searchParams.set('room', studyInvite[1].toUpperCase());
+          await this.sendMessage(chatId, '🌿 وصلت دعوة لصف الدراسة — افتحها حتى تنضم لصديقك.', [[{ text: 'افتح صف الدراسة', web_app: { url: appUrl.toString() } }]], 'HTML');
           return;
         }
         const roomInvite = rawPayload.match(/^room_([A-Z0-9]{12})_(chess|uno|gartic|poker|sudoku|codenames)$/i);
@@ -3354,6 +3403,15 @@ export class TelegramBotManager {
         return;
       }
     }
+
+    if (data === 'svc:musicid') {
+      if (cb.message?.chat.type !== 'private' || chatId !== String(userId)) {await this.answerCallbackQuery(cb.id,'افتح البوت بالخاص أولاً.',true);return;}
+      await this.answerCallbackQuery(cb.id,'');
+      if (!this.auddApiToken) {await this.sendMessage(chatId,'التعرّف على الأغاني مو مفعّل حالياً؛ يحتاج إعداد خدمة AudD ومفتاحها.');return;}
+      this.playlistDrafts.delete(chatId); this.musicRecognitionDrafts.set(chatId,Date.now());
+      await this.sendMessage(chatId,'🎵 أرسل فويس، ملف صوتي، فيديو قصير، أو رابط ريلز إنستغرام / تيك توك عام.\n\nعند الإرسال، الملف أو الرابط ينرسل لخدمة AudD الخارجية للتعرّف عليه؛ ممكن ما تگدر تفتح الروابط الخاصة. الحد ١٠ MB و٣٠ ثانية للملفات، والفحص لأول مقطع فقط. الحد ١٠ محاولات باليوم للشخص. اكتب إلغاء للتراجع.');return;
+    }
+    if (data === 'svc:playlists' || data.startsWith('pl:')) { await this.playlistCallback(cb, data); this.scheduleLocalQuizTimer(); return; }
 
     if (data === 'svc:reminders' || data.startsWith('rem:')) {
       if (data === 'svc:reminders') {
@@ -4949,7 +5007,7 @@ export class TelegramBotManager {
     const measureQuery = q.match(/^measure\s+([a-z_]+)$/);
     if (measureQuery && Measure.isMeasurementKind(measureQuery[1]) && deployerId) {
       const kind = measureQuery[1];
-      const title = Measure.MEASUREMENT_GAMES[kind];
+      const title = `${Measure.MEASUREMENT_META[kind].emoji} ${Measure.MEASUREMENT_GAMES[kind]}`;
       await answer([{
         type: 'article', id: `measure:${kind}`, title,
         input_message_content: {
@@ -5267,7 +5325,7 @@ export class TelegramBotManager {
     // Measurement invitations already have their own accept/reject callbacks;
     // never turn them into a quiz just because their title contains e.g.
     // «الرياضيات». Also protect invitations published before tags were added.
-    const legacyMeasurementTitle = Object.values(Measure.MEASUREMENT_GAMES).includes(text.trim() as typeof Measure.MEASUREMENT_GAMES[Measure.MeasurementKind]);
+    const legacyMeasurementTitle = text.trim() === 'قياس الجذب' || Object.values(Measure.MEASUREMENT_GAMES).includes(text.trim() as typeof Measure.MEASUREMENT_GAMES[Measure.MeasurementKind]);
     if (hiddenTag.startsWith('measure:') || (!hiddenTag && legacyMeasurementTitle)) return;
 
     const isTrnCard = hiddenTag.startsWith('trn:');
@@ -5680,12 +5738,12 @@ export class TelegramBotManager {
       clearTimeout(this.localQuizTimer);
       this.localQuizTimer = null;
     }
-    const deadlines = [this.getNextQuizDeadline(), this.getNextReminderDeadline()].filter((x): x is number => x !== null);
+    const deadlines = [this.getNextQuizDeadline(), this.getNextReminderDeadline(), this.getNextPlaylistDeadline()].filter((x): x is number => x !== null);
     if (!deadlines.length) return;
     const delay = Math.min(2147483647, Math.max(50, Math.min(...deadlines) - Date.now()));
     this.localQuizTimer = setTimeout(() => {
       this.localQuizTimer = null;
-      Promise.all([this.processQuizTimers(), this.processReminders()]).catch(err => console.error('localTimer error:', err)).finally(() => this.scheduleLocalQuizTimer());
+      Promise.all([this.processQuizTimers(), this.processReminders(), this.processPlaylists()]).catch(err => console.error('localTimer error:', err)).finally(() => this.scheduleLocalQuizTimer());
     }, delay);
   }
 
@@ -7882,7 +7940,7 @@ export class TelegramBotManager {
       const keyboard: any[][] = [];
       for (let i = 0; i < entries.length; i += 2) {
         keyboard.push(entries.slice(i, i + 2).map(([kind, title]) => ({
-          text: title, callback_data: `hub:measure:${kind}`
+          text: `${Measure.MEASUREMENT_META[kind as Measure.MeasurementKind].emoji} ${title}`, callback_data: `hub:measure:${kind}`
         })));
       }
       keyboard.push([{ text: 'رجوع', callback_data: 'hub:duo' }]);
@@ -7892,7 +7950,7 @@ export class TelegramBotManager {
       const kind = section.slice('measure:'.length);
       if (!Measure.isMeasurementKind(kind)) return { text: 'ما لكيت هاي اللعبة.', keyboard: [[{ text: 'رجوع', callback_data: 'hub:measure' }]] };
       return {
-        text: `*${Measure.MEASUREMENT_GAMES[kind]}*`,
+        text: `*${Measure.MEASUREMENT_META[kind].emoji} ${Measure.MEASUREMENT_GAMES[kind]}*`,
         keyboard: [
           [inlineDestinationButton('انشر اللعبة', `measure ${kind}`, true)],
           [{ text: 'رجوع', callback_data: 'hub:measure' }]
@@ -9408,6 +9466,7 @@ export class TelegramBotManager {
           { text: '🔄 تحويل الصيغ', callback_data: 'svc:convert' },
           { text: '🎼 عزل الموسيقى', callback_data: 'svc:vocal' }
         ],
+        [{ text: '🎶 قوائم الأغاني المشتركة', callback_data: 'svc:playlists' }, { text: '🔎 تعرّف على أغنية', callback_data: 'svc:musicid' }],
         [{ text: 'فيد دائري', callback_data: 'svc:shapevideo' }],
         [{ text: '🔔 التذكيرات', callback_data: 'svc:reminders' }, { text: '🏆 سجل المواجهات', callback_data: 'svc:headtohead' }],
         [
@@ -14375,6 +14434,214 @@ export class TelegramBotManager {
   }
 
   private nextSummaryAt(zone: string, now: number): number | undefined { return RT.nextReminderOccurrence(now, zone, 8, 0, [0,1,2,3,4,5,6]) || undefined; }
+
+  private async downloadRecognitionFile(fileId:string):Promise<Uint8Array|null> {
+    try {
+      const response=await fetch(`https://api.telegram.org/bot${this.token}/getFile`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({file_id:fileId}),signal:AbortSignal.timeout(15000)});
+      const j:any=await response.json();const path=j?.result?.file_path;
+      if(!response.ok||!j?.ok||typeof path!=='string'||!/^[a-zA-Z0-9_./-]+$/.test(path)||path.split('/').includes('..')||Number(j.result.file_size||0)>MusicID.MUSIC_MAX_BYTES)return null;
+      const r=await fetch(`https://api.telegram.org/file/bot${this.token}/${path}`,{signal:AbortSignal.timeout(30000)});
+      if(!r.ok||!r.body||Number(r.headers.get('content-length')||0)>MusicID.MUSIC_MAX_BYTES)return null;
+      const reader=r.body.getReader(),chunks:Uint8Array[]=[];let size=0;
+      while(true){const part=await reader.read();if(part.done)break;size+=part.value.length;if(size>MusicID.MUSIC_MAX_BYTES){await reader.cancel();return null;}chunks.push(part.value);}
+      const bytes=new Uint8Array(size);let at=0;for(const chunk of chunks){bytes.set(chunk,at);at+=chunk.length;}return bytes.length?bytes:null;
+    } catch{return null;}
+  }
+  private reserveMusicQuota(uid:string):Promise<'ok'|'limit'|'error'> {
+    const work=this.musicQuotaQueue.then(async ():Promise<'ok'|'limit'|'error'> => {
+      const day=new Date().toISOString().slice(0,10), key=`user:${uid}`;
+      const own=this.musicRecognitionQuota.get(key), all=this.musicRecognitionQuota.get('global');
+      const ownCount=own?.day===day?own.count:0, allCount=all?.day===day?all.count:0;
+      if(ownCount>=10||allCount>=300)return 'limit';
+      this.musicRecognitionQuota.set(key,{day,count:ownCount+1});this.musicRecognitionQuota.set('global',{day,count:allCount+1});
+      try {if(this.reminderPersist)await this.reminderPersist();return 'ok';}catch{
+        if(own)this.musicRecognitionQuota.set(key,own);else this.musicRecognitionQuota.delete(key);
+        if(all)this.musicRecognitionQuota.set('global',all);else this.musicRecognitionQuota.delete('global');return 'error';
+      }
+    });
+    this.musicQuotaQueue=work.then(()=>{},()=>{});return work;
+  }
+  private async musicRecognitionInput(uid:string,message:TelegramMessage):Promise<boolean> {
+    const at=this.musicRecognitionDrafts.get(uid);if(!at)return false;
+    if(Date.now()-at>3600_000){this.musicRecognitionDrafts.delete(uid);return false;}
+    const text=String(message.text||'').trim();if(text==='إلغاء'||text==='/cancel'){this.musicRecognitionDrafts.delete(uid);await this.sendMessage(uid,'تم الإلغاء.');return true;}
+    const url=text?MusicID.musicSocialUrl(text):null;const file=message.voice||message.audio||message.video||message.video_note;
+    if(!url&&!file){await this.sendMessage(uid,'أرسل فويس أو فيديو قصير، أو رابط تيك توك / ريلز عام، أو اكتب إلغاء.');return true;}
+    if(file&&(!Number.isFinite(Number(file.duration))||Number(file.duration)<1||Number(file.duration)>30||Number(file.file_size||0)>MusicID.MUSIC_MAX_BYTES)){await this.sendMessage(uid,'أرسل ملف مدته ١–٣٠ ثانية وحجمه لحد ١٠ MB.');return true;}
+    if(!this.auddApiToken){this.musicRecognitionDrafts.delete(uid);await this.sendMessage(uid,'التعرّف مو مفعّل حالياً.');return true;}
+    if(this.musicRecognitionActive.has(uid))return true;
+    this.musicRecognitionActive.add(uid);this.musicRecognitionDrafts.delete(uid);
+    try {
+      let input:{url:string}|{bytes:Uint8Array;filename:string};
+      if(url)input={url};else{const bytes=await this.downloadRecognitionFile(String(file.file_id||''));if(!bytes){await this.sendMessage(uid,'ما گدرت أحمل الملف أو حجمه أكبر من المسموح.');return true;}input={bytes,filename:message.voice?'voice.ogg':message.video||message.video_note?'video.mp4':'audio.mp3'};}
+      const quota=await this.reserveMusicQuota(uid);
+      if(quota==='limit'){await this.sendMessage(uid,'وصل حد التعرف اليومي. جرّب باچر.');return true;}
+      if(quota==='error'){await this.sendMessage(uid,'تعذّر حفظ طلب التعرف، ما انرسل للخدمة.');return true;}
+      const result=await MusicID.recognizeMusic(this.auddApiToken,input);
+      if(!result){await this.sendMessage(uid,'ما لكيت تطابق واضح. جرّب مقطع أوضح أو رابط عام ثاني.');return true;}
+      const search='https://www.youtube.com/results?search_query='+encodeURIComponent(`${result.title} ${result.artist}`);
+      await this.sendMessage(uid,`🎵 *الأغنية:* ${this.mdSafe(result.title)}\n🎤 *الفنان:* ${this.mdSafe(result.artist)}`,[[{text:'🔎 ابحث عن الأغنية',url:search}],[{text:'جرّب مقطع ثاني',callback_data:'svc:musicid'}]]);
+    } catch {await this.sendMessage(uid,'تعذّر التعرّف حالياً. الخدمة الخارجية قد تكون غير متاحة أو الرابط خاص؛ جرّب مرة ثانية أو أرسل مقطع أوضح.');}
+    finally {this.musicRecognitionActive.delete(uid);}
+    return true;
+  }
+
+  private async playlistHome(uid:string):Promise<void> {
+    const lists=[...this.playlists.values()].filter(x=>PL.playlistAllowed(x,uid)).slice(0,40);
+    const rows:any[][]=lists.map(x=>[{text:`🎶 ${x.name} · ${x.tracks.length}`,callback_data:`pl:view:${x.id}`}]);
+    rows.push([{text:'➕ إنشاء قائمة',callback_data:'pl:new'},{text:'⏹ إيقاف التشغيل',callback_data:'pl:running'}]);
+    rows.push([{text:'🔙 خدمات أخرى',callback_data:'svc:main'}]);
+    await this.sendMessage(uid,'🎶 *قوائم الأغاني المشتركة*\nأضف ملفات صوتية بمدة معروفة من تيليجرام، وشغّلها بالترتيب. الإرسال مجدول حسب المدة، مو حسب استماعك.',rows);
+  }
+  private async playlistView(uid:string, list:PL.Playlist):Promise<void> {
+    const owner=list.owner===uid; const kb:any[][]=[];
+    if(PL.playlistAllowed(list,uid,'add')) kb.push([{text:'➕ إضافة ملفات صوتية',callback_data:`pl:add:${list.id}`}]);
+    if(list.tracks.length) kb.push([{text:'🎼 إدارة وترتيب الأغاني',callback_data:`pl:tracks:${list.id}`}]);
+    if(owner) kb.push([{text:'👥 الأعضاء والصلاحيات',callback_data:`pl:members:${list.id}`},{text:'🔗 دعوة صديق',callback_data:`pl:invite:${list.id}`}]);
+    if(list.tracks.length) kb.push([{text:'▶️ تشغيل بالخاص',callback_data:`pl:play:${list.id}`}],[{text:'📢 تشغيل بقناة أو مجموعة',callback_data:`pl:target:${list.id}`}]);
+    if(owner) kb.push([{text:'🗑 حذف القائمة',callback_data:`pl:deleteConfirm:${list.id}`}]);
+    else kb.push([{text:'🚪 مغادرة القائمة',callback_data:`pl:leave:${list.id}`}]);
+    kb.push([{text:'🔙 قوائمي',callback_data:'pl:home'}]);
+    await this.sendMessage(uid,`🎶 *${this.mdSafe(list.name)}*\n${list.tracks.length} أغنية · ${list.members.length+1} أعضاء\nالمالك: ${this.mdSafe(this.users.get(list.owner)?.name || list.owner)}`,kb);
+  }
+  private async playlistJoin(uid:string,name:string,id:string):Promise<void> {
+    const list=this.playlists.get(id);
+    if(!list||list.blocked.includes(uid)) {await this.sendMessage(uid,'الدعوة غير صالحة أو ما عندك صلاحية تدخل هاي القائمة.');return;}
+    if(uid!==list.owner&&!list.members.some(x=>x.id===uid)) {
+      if(list.members.length>=30){await this.sendMessage(uid,'القائمة ممتلئة.');return;}
+      list.members.push({id:uid,name:name.slice(0,40),add:false,remove:false,reorder:false});
+    }
+    await this.sendMessage(uid,'✅ انضميت للقائمة. صاحبها يحدد صلاحيات الإضافة والحذف والترتيب.'); await this.playlistView(uid,list);
+  }
+  private async playlistInput(uid:string,msg:TelegramMessage,draft:{step:'name'|'audio'|'target';listId?:string;at:number}):Promise<boolean> {
+    const text=(msg.text||'').trim();
+    if(text==='/cancel'||text==='إلغاء'){this.playlistDrafts.delete(uid);await this.sendMessage(uid,'تم الإلغاء.');return true;}
+    if(draft.step==='name') {
+      if(!text||text.length>60){await this.sendMessage(uid,'أرسل اسم القائمة من ١ إلى ٦٠ حرف.');return true;}
+      if([...this.playlists.values()].filter(x=>x.owner===uid).length>=20){this.playlistDrafts.delete(uid);await this.sendMessage(uid,'وصلت حد ٢٠ قائمة.');return true;}
+      let id=PL.playlistCode(); if(this.playlists.has(id)) id=PL.playlistCode();
+      const list:PL.Playlist={id,name:text,owner:uid,members:[],tracks:[],blocked:[]};this.playlists.set(id,list);this.playlistDrafts.delete(uid);await this.playlistView(uid,list);return true;
+    }
+    if(draft.step==='audio') {
+      const list=this.playlists.get(draft.listId||'');
+      if(!list||!PL.playlistAllowed(list,uid,'add')){this.playlistDrafts.delete(uid);await this.sendMessage(uid,'ما عندك صلاحية الإضافة.');return true;}
+      const audio=msg.audio;
+      if(!audio||!PL.validTrack(audio.file_id,audio.duration)){await this.sendMessage(uid,'أرسل أغنية كملف صوتي من تيليجرام بمدة معروفة، أو اكتب إلغاء. الفويس والفيديو ما تنضاف للقائمة.');return true;}
+      if(list.tracks.length>=30){await this.sendMessage(uid,'القائمة وصلت حد ٣٠ أغنية.');return true;}
+      const title=String(audio.title||audio.file_name||'أغنية').replace(/[\r\n]/g,' ').slice(0,80);
+      list.tracks.push({id:PL.playlistCode(),fileId:String(audio.file_id),duration:Number(audio.duration),title});draft.at=Date.now();
+      await this.sendMessage(uid,`✅ انضافت ${this.mdSafe(title)} · ${audio.duration} ثانية. أرسل أغنية ثانية أو اضغط تم.`,[[{text:'✅ تم',callback_data:`pl:done:${list.id}`}]]);return true;
+    }
+    return false;
+  }
+  private async playlistMemberStatus(chatId:string, userId:string):Promise<any|null> {
+    try {const r=await fetch(`https://api.telegram.org/bot${this.token}/getChatMember`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:chatId,user_id:userId}),signal:AbortSignal.timeout(10000)});const j:any=await r.json();return r.ok&&j.ok?j.result:null;}catch{return null;}
+  }
+  private async playlistDestinationAllowed(chatId:string,uid:string):Promise<boolean> {
+    await this.ensureBotInfo(); const botId=this.botInfo?.id;if(!botId)return false;
+    const [user,bot]=await Promise.all([this.playlistMemberStatus(chatId,uid),this.playlistMemberStatus(chatId,String(botId))]);
+    const admin=(x:any)=>x && (x.status==='creator'||x.status==='administrator');
+    // Require both to be administrators. For a channel, Telegram explicitly reports posting rights.
+    return Boolean(admin(user)&&admin(bot)&&user.can_post_messages!==false&&bot.can_post_messages!==false);
+  }
+  private async playlistChatShared(message:TelegramMessage):Promise<void> {
+    const uid=String(message.from?.id||'');const shared=message.chat_shared!;const d=this.playlistDrafts.get(uid);
+    this.playlistDrafts.delete(uid);await this.clearReplyKeyboard(uid);
+    const list=d?.step==='target'&&Date.now()-d.at<15*60000?this.playlists.get(d.listId||''):undefined;
+    if(message.chat.type!=='private'||!list||!PL.playlistAllowed(list,uid)){await this.sendMessage(uid,'اختيار المكان منتهي أو ما عندك صلاحية.');return;}
+    const dest=String(shared.chat_id);
+    if(!/^-\d+$/.test(dest)||!(await this.playlistDestinationAllowed(dest,uid))){await this.sendMessage(uid,'ما گدرت أتحقق من صلاحيتك وصلاحية البوت للنشر. لازم أنتو الاثنين مشرفين وبصلاحية النشر.');return;}
+    await this.startPlaylist(uid,list,dest);
+  }
+  private async startPlaylist(uid:string,list:PL.Playlist,chatId:string):Promise<void> {
+    if(!PL.playlistAllowed(list,uid)||!list.tracks.length){await this.sendMessage(uid,'القائمة فارغة أو ما عندك صلاحية.');return;}
+    if([...this.playlistRuns.values()].some(r=>r.chatId===chatId&&(r.status==='waiting'||r.status==='sending'))){await this.sendMessage(uid,'أكو قائمة شغالة بهذا المكان. أوقفها أولاً.');return;}
+    const run:PL.PlaylistPlayback={id:PL.playlistCode(),listId:list.id,owner:list.owner,starter:uid,chatId,tracks:structuredClone(list.tracks),index:0,nextAt:Date.now(),status:'waiting',attempts:0};
+    this.playlistRuns.set(run.id,run);
+    try {if(this.reminderPersist)await this.reminderPersist();}catch{this.playlistRuns.delete(run.id);await this.sendMessage(uid,'ما گدرت أحفظ التشغيل، ما انرسلت أغنية. حاول مرة ثانية.');return;}
+    await this.processPlaylist(run);
+    this.scheduleLocalQuizTimer();
+  }
+  public getNextPlaylistDeadline():number|null {return PL.nextPlaylistDeadline(this.playlistRuns.values());}
+  public async processPlaylists():Promise<void> {
+    for(const r of this.playlistRuns.values()) if((r.status==='waiting'||r.status==='sending')&&r.nextAt<=Date.now()) await this.processPlaylist(r);
+  }
+  private async processPlaylist(run:PL.PlaylistPlayback):Promise<void> {
+    if(this.playlistProcessing.has(run.id)||run.status==='stopped'||run.status==='done')return;
+    this.playlistProcessing.add(run.id);
+    try {
+      if(run.status==='sending') {
+        // Telegram has no idempotency key. After an interrupted send, do not duplicate it.
+        run.status='stopped'; if(this.reminderPersist)await this.reminderPersist();
+        await this.sendMessage(run.starter,'⚠️ توقف نشر القائمة لأن نتيجة إرسال أغنية قبل إعادة التشغيل غير مؤكدة. افحص المحادثة قبل إعادة التشغيل.'); return;
+      }
+      const track=run.tracks[run.index]; if(!track||!PL.validTrack(track.fileId,track.duration)){run.status='stopped';if(this.reminderPersist)await this.reminderPersist();await this.sendMessage(run.starter,'توقف النشر: ملف أو مدة الأغنية غير صالحة.');return;}
+      run.status='sending';run.nextAt=Date.now()+60_000;
+      try {if(this.reminderPersist)await this.reminderPersist();}catch(e){run.status='waiting';run.nextAt=Date.now()+10000;throw e;}
+      if(run.status!=='sending')return;
+      let response:any; let unknown=false;
+      try {const r=await fetch(`https://api.telegram.org/bot${this.token}/sendAudio`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:run.chatId,audio:track.fileId,reply_markup:{inline_keyboard:[[{text:'⏹ إيقاف نشر القائمة',callback_data:`pl:stop:${run.id}`}]]}}),signal:AbortSignal.timeout(25000)});response=await r.json();if((response?.ok!==true&&response?.ok!==false)||(!r.ok&&response?.ok!==false))unknown=true;}catch{unknown=true;}
+      if(run.status!=='sending')return; // A stop during an in-flight network call prevents subsequent songs.
+      if(unknown) {run.status='stopped';if(this.reminderPersist)await this.reminderPersist();await this.sendMessage(run.starter,'⚠️ نتيجة إرسال الأغنية غير مؤكدة؛ أوقفت البقية حتى ما تتكرر. افحص المحادثة.');return;}
+      if(!response?.ok){
+        run.attempts++; if(run.attempts>=3){run.status='stopped';if(this.reminderPersist)await this.reminderPersist();await this.sendMessage(run.starter,'⚠️ تعذر إرسال أغنية بعد عدة محاولات، فتوقف نشر القائمة. تأكد من صلاحيات البوت والملف.');return;}
+        run.status='waiting';run.nextAt=Date.now()+Math.max(30,Math.min(86400,Number(response?.parameters?.retry_after)||30))*1000;
+        if(this.reminderPersist)await this.reminderPersist();return;
+      }
+      run.index++;run.attempts=0;
+      if(run.index>=run.tracks.length){run.status='done';}else{run.status='waiting';run.nextAt=Date.now()+track.duration*1000;}
+      if(this.reminderPersist)await this.reminderPersist();
+    } finally {this.playlistProcessing.delete(run.id); if(run.status==='done'||run.status==='stopped') this.playlistRuns.delete(run.id);}
+  }
+  private async playlistCanStop(run:PL.PlaylistPlayback,uid:string):Promise<boolean> {
+    if(uid===run.starter||uid===run.owner)return true;
+    if(Number(run.chatId)>0)return false;
+    const member=await this.playlistMemberStatus(run.chatId,uid);return Boolean(member&&(member.status==='creator'||member.status==='administrator'));
+  }
+  private async stopPlaylist(run:PL.PlaylistPlayback,uid:string):Promise<boolean> {
+    if(run.status==='done'||run.status==='stopped'||!(await this.playlistCanStop(run,uid)))return false;
+    const previous=run.status;run.status='stopped';
+    try {if(this.reminderPersist)await this.reminderPersist();}catch{run.status=previous;this.playlistRuns.set(run.id,run);throw new Error('stop persistence failed');}
+    this.playlistRuns.delete(run.id);return true;
+  }
+  private async stopPlaylistsInChat(message:TelegramMessage):Promise<void> {
+    const uid=String(message.from?.id||'');if(!uid)return;
+    const runs=[...this.playlistRuns.values()].filter(r=>r.chatId===String(message.chat.id)&&(r.status==='waiting'||r.status==='sending'));
+    let stopped=0;for(const run of runs)if(await this.stopPlaylist(run,uid))stopped++;
+    await this.sendMessage(String(message.chat.id),stopped?'⏹ توقف نشر باقي الأغاني.':'ماكو تشغيل تملك صلاحية إيقافه.');this.scheduleLocalQuizTimer();
+  }
+  private async playlistCallback(cb:TelegramCallbackQuery,data:string):Promise<void> {
+    const uid=String(cb.from.id);const [,op,id,arg]=data.split(':');
+    if(op==='stop'){
+      const run=this.playlistRuns.get(id);try {if(!run||!(await this.stopPlaylist(run,uid))){await this.answerCallbackQuery(cb.id,'التشغيل انتهى أو ما عندك صلاحية.',true);return;}} catch {await this.answerCallbackQuery(cb.id,'تعذر حفظ الإيقاف، حاول مرة ثانية.',true);return;}
+      await this.answerCallbackQuery(cb.id,'توقف نشر باقي الأغاني.');return;
+    }
+    if(cb.message?.chat.type!=='private'||String(cb.message.chat.id)!==uid){await this.answerCallbackQuery(cb.id,'افتح البوت بالخاص أولاً.',true);return;}
+    await this.answerCallbackQuery(cb.id,'');
+    this.musicRecognitionDrafts.delete(uid);
+    if(data==='svc:playlists'||op==='home'){this.playlistDrafts.delete(uid);await this.playlistHome(uid);return;}
+    if(op==='new'){this.playlistDrafts.set(uid,{step:'name',at:Date.now()});await this.sendMessage(uid,'اكتب اسم القائمة، أو اكتب إلغاء.');return;}
+    if(op==='running'){
+      const runs=[...this.playlistRuns.values()].filter(r=>(r.owner===uid||r.starter===uid)&&(r.status==='waiting'||r.status==='sending'));
+      const kb=runs.map(r=>[{text:`⏹ إيقاف ${this.playlists.get(r.listId)?.name||'قائمة'} (${r.chatId})`,callback_data:`pl:stop:${r.id}`}]);kb.push([{text:'🔙 قوائمي',callback_data:'pl:home'}]);await this.sendMessage(uid,runs.length?'اختار التشغيل اللي تريد توقفه:':'ما عندك قائمة شغالة حالياً.',kb);return;
+    }
+    const list=this.playlists.get(id);if(!list||!PL.playlistAllowed(list,uid)){await this.sendMessage(uid,'القائمة غير موجودة أو ما عندك صلاحية.');return;}
+    const owner=list.owner===uid;
+    if(op==='view'||op==='done'){this.playlistDrafts.delete(uid);await this.playlistView(uid,list);return;}
+    if(op==='add'&&PL.playlistAllowed(list,uid,'add')){this.playlistDrafts.set(uid,{step:'audio',listId:id,at:Date.now()});await this.sendMessage(uid,'أرسل الأغاني كملفات صوتية من تيليجرام، وحدة وحدة. مدة الملف لازم تكون معروفة.',[[{text:'✅ تم',callback_data:`pl:done:${id}`}]]);return;}
+    if(op==='invite'&&owner){const bot=await this.getBotUsername();if(!bot){await this.sendMessage(uid,'تعذر إنشاء الرابط.');return;}await this.sendMessage(uid,`🔗 رابط الدعوة:\nhttps://t.me/${bot}?start=playlist_${id}\nأي شخص عنده الرابط يگدر ينضم. تگدر تطرده وتحدد صلاحياته.`);return;}
+    if(op==='members'&&owner){const kb=list.members.map((m,i)=>[{text:`${m.name} · ${m.add?'➕✅':'➕❌'} ${m.remove?'🗑✅':'🗑❌'} ${m.reorder?'↕️✅':'↕️❌'}`,callback_data:`pl:member:${id}:${m.id}`}]);kb.push([{text:'🔙 القائمة',callback_data:`pl:view:${id}`}]);await this.sendMessage(uid,'اختار العضو حتى تعدل صلاحياته أو تطرده.',kb);return;}
+    if(op==='member'&&owner){const m=list.members.find(member=>member.id===arg);if(!m){await this.sendMessage(uid,'العضو غير موجود.');return;}const key=`${id}:${m.id}`;await this.sendMessage(uid,`👤 ${this.mdSafe(m.name)}`,[ [{text:`إضافة ${m.add?'✅':'❌'}`,callback_data:`pl:permadd:${key}`},{text:`حذف ${m.remove?'✅':'❌'}`,callback_data:`pl:permremove:${key}`}], [{text:`ترتيب ${m.reorder?'✅':'❌'}`,callback_data:`pl:permreorder:${key}`},{text:'🚫 طرد',callback_data:`pl:kick:${key}`}],[{text:'🔙 الأعضاء',callback_data:`pl:members:${id}`}]]);return;}
+    if(owner&&['permadd','permremove','permreorder','kick'].includes(op)) {const member=list.members.find(m=>m.id===arg);if(!member){await this.sendMessage(uid,'العضو غير موجود.');return;}if(op==='kick'){list.members=list.members.filter(m=>m.id!==arg);if(!list.blocked.includes(arg))list.blocked.push(arg);await this.sendMessage(uid,'تم طرد العضو.');}else{const perm=op.slice(4) as PL.PlaylistPermission;member[perm]=!member[perm];await this.sendMessage(uid,`تم تعديل صلاحية ${this.mdSafe(member.name)}.`);}await this.playlistView(uid,list);return;}
+    if(op==='tracks') {const kb:any[][]=[];list.tracks.forEach((track,i)=>{const buttons:any[]=[{text:`${i+1}. ${track.title.slice(0,35)}`,callback_data:'pl:noop'}];if(PL.playlistAllowed(list,uid,'reorder')){if(i>0)buttons.push({text:'⬆️',callback_data:`pl:up:${id}:${track.id}`});if(i<list.tracks.length-1)buttons.push({text:'⬇️',callback_data:`pl:down:${id}:${track.id}`});}if(PL.playlistAllowed(list,uid,'remove'))buttons.push({text:'🗑',callback_data:`pl:remove:${id}:${track.id}`});kb.push(buttons);});kb.push([{text:'🔙 القائمة',callback_data:`pl:view:${id}`}]);await this.sendMessage(uid,'🎼 ترتيب القائمة:',kb);return;}
+    if(['up','down','remove'].includes(op)) {const i=list.tracks.findIndex(track=>track.id===arg);if(i<0){await this.sendMessage(uid,'الأغنية غير موجودة.');return;}if(op==='remove'&&PL.playlistAllowed(list,uid,'remove'))list.tracks.splice(i,1);else if(op!=='remove'&&PL.playlistAllowed(list,uid,'reorder')){const j=i+(op==='up'?-1:1);if(j>=0&&j<list.tracks.length)[list.tracks[i],list.tracks[j]]=[list.tracks[j],list.tracks[i]];}else{await this.sendMessage(uid,'ما عندك هاي الصلاحية.');return;}await this.sendMessage(uid,'✅ تم التعديل. افتح ترتيب الأغاني من جديد.',[[{text:'🎼 الترتيب',callback_data:`pl:tracks:${id}`}]]);return;}
+    if(op==='play'){await this.startPlaylist(uid,list,uid);return;}
+    if(op==='target'){this.playlistDrafts.set(uid,{step:'target',listId:id,at:Date.now()});await this.sendMessageRaw(uid,'اختار قناة أو مجموعة أنت والبوت مشرفين بيها:',{keyboard:[[{text:'📢 اختيار قناة',request_chat:{request_id:5101,chat_is_channel:true,bot_is_member:true}}],[{text:'👥 اختيار مجموعة',request_chat:{request_id:5102,chat_is_channel:false,bot_is_member:true}}]],resize_keyboard:true,one_time_keyboard:true});return;}
+    if(op==='leave'&&!owner){list.members=list.members.filter(x=>x.id!==uid);await this.sendMessage(uid,'غادرت القائمة.');return;}
+    if(op==='deleteConfirm'&&owner){await this.sendMessage(uid,'تأكيد حذف القائمة؟ التشغيل الحالي يبقى إلى أن توقفه.',[[{text:'🗑 تأكيد الحذف',callback_data:`pl:delete:${id}`}],[{text:'تراجع',callback_data:`pl:view:${id}`}]]);return;}
+    if(op==='delete'&&owner){this.playlists.delete(id);await this.sendMessage(uid,'انحذفت القائمة.');return;}
+    await this.sendMessage(uid,'ما عندك صلاحية لهذا الإجراء.');
+  }
 
   public getNextReminderDeadline(): number | null {
     let min = Infinity;

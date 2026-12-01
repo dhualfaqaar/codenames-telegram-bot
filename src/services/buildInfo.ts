@@ -7,13 +7,16 @@
  * القاعدة: كل PR يغيّر `BUILD_TAG`. و`/version` بالبوت و`GET /version`
  * بالـWorker يعرضونه مع وقت أول تشغيل لهذي النسخة.
  */
-export const BUILD_TAG = '2026-10-20-reminders-matches-songs-v100';
+export const BUILD_TAG = '2026-10-20-study-playlists-music-v101';
 
 /** بصمة واجهة الألعاب، وليست نقطة دخول Worker مستقلة. */
-export const INTERACTIVE_APP_BUILD = '2026-10-20-amongus-lobby-solo-v73';
+export const INTERACTIVE_APP_BUILD = '2026-10-20-study-playlists-v74';
 
 /** ملخّص اللي بهذي النسخة — يظهر بـ /version حتى نتأكد إن الميزة موجودة. */
 export const BUILD_FEATURES: string[] = [
+  'Study With Me ومؤقتات شخصية وغرف دراسة',
+  'قوائم أغاني مشتركة مجدولة والتعرف على الأغاني بإعداد AudD',
+  'قياس قوة الجذب والچذب وإيموجيات القياسات',
   'تذكيرات خاصة متكررة وسجل مواجهات ثنائية',
   'قياسات جديدة وبحث أغاني محسّن ودعم يوت بالقنوات',
   'نتائج جولات الأسئلة بلا زر انتظار لمدة 1.8 ثانية',

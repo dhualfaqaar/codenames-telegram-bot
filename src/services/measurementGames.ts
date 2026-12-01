@@ -33,7 +33,8 @@ export const MEASUREMENT_GAMES = {
   drama: 'قياس الدراما',
   romance: 'قياس الرومانسية',
   honesty: 'قياس الصراحة',
-  lying: 'قياس الجذب',
+  lying: 'قياس الچذب',
+  attraction: 'قياس قوة الجذب',
   shyness: 'قياس الخجل'
 } as const;
 
@@ -63,19 +64,20 @@ export const MEASUREMENT_META: Record<MeasurementKind, { emoji: string; label: s
   islamic: { emoji: '🕌', label: 'الإسلامية', mode: 'individual' },
   maths: { emoji: '📐', label: 'الرياضيات', mode: 'individual' },
   generosity: { emoji: '🎁', label: 'الكرم', mode: 'individual' },
-  messiness: { emoji: '🧹', label: 'الوصخ', mode: 'individual' },
-  cunning: { emoji: '🎭', label: 'اللواتة', mode: 'individual' },
+  messiness: { emoji: '🦠', label: 'الوصخ', mode: 'individual' },
+  cunning: { emoji: '😏', label: 'اللواتة', mode: 'individual' },
   cleanliness: { emoji: '🫧', label: 'النظافة', mode: 'individual' },
   helpfulness: { emoji: '🤝', label: 'الفزعة', mode: 'individual' },
   jealousy: { emoji: '💚', label: 'الغيرة', mode: 'individual' },
-  stubbornness: { emoji: '🪨', label: 'العناد', mode: 'individual' },
+  stubbornness: { emoji: '😤', label: 'العناد', mode: 'individual' },
   curiosity: { emoji: '🔍', label: 'الفضول', mode: 'individual' },
-  temper: { emoji: '🌶️', label: 'العصبية', mode: 'individual' },
+  temper: { emoji: '😠', label: 'العصبية', mode: 'individual' },
   study_delay: { emoji: '📚', label: 'التسخيت', mode: 'individual' },
   drama: { emoji: '🎬', label: 'الدراما', mode: 'individual' },
   romance: { emoji: '🌹', label: 'الرومانسية', mode: 'individual' },
   honesty: { emoji: '🗣️', label: 'الصراحة', mode: 'individual' },
-  lying: { emoji: '🤥', label: 'الجذب', mode: 'individual' },
+  lying: { emoji: '🤥', label: 'الچذب', mode: 'individual' },
+  attraction: { emoji: '🧲', label: 'قوة الجذب', mode: 'shared' },
   shyness: { emoji: '😊', label: 'الخجل', mode: 'individual' }
 };
 

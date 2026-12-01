@@ -13,6 +13,7 @@ import { interactiveGamesMiniAppHtml } from '../src/services/interactiveGamesMin
 import { BOT_AVATAR_JPG_BASE64 } from '../src/assets/botAvatarBase64';
 import { CHESS_HERO_JPG_BASE64, DRAWING_HERO_JPG_BASE64, SUDOKU_HERO_JPG_BASE64 } from '../src/assets/gameArtBase64';
 import { InteractiveGameRooms } from '../src/services/interactiveGameRooms';
+import { StudyRooms } from '../src/services/studyRooms';
 import { AmongUsRooms } from '../src/services/amongUsRooms';
 import { amongUsMiniAppHtml } from '../src/services/amongUsMiniApp';
 import { BOOKS_BUILD, BUILD_FEATURES, BUILD_STORAGE_KEY, BUILD_TAG, INTERACTIVE_APP_BUILD } from '../src/services/buildInfo';
@@ -28,6 +29,7 @@ interface Env {
   /** Optional: Telegram id of the bot owner (otherwise it is auto-detected). */
   OWNER_ID?: string;
   GEMINI_API_KEY?: string;
+  AUDD_API_TOKEN?: string;
   OPEN_SUBTITLES_API_KEY?: string;
   OPEN_SUBTITLES_USER_AGENT?: string;
   /** Legacy secret may remain configured; redact it even though it is unused. */
@@ -43,7 +45,7 @@ function safeRuntimeError(error: unknown, env: Partial<Env>): string {
   const message = error && typeof error === 'object' && typeof (error as any).message === 'string'
     ? (error as any).message : String(error ?? 'unknown error');
   let detail = message || '(empty error message)';
-  for (const secret of [env.TELEGRAM_BOT_TOKEN, env.WEBHOOK_SECRET, env.GEMINI_API_KEY, env.OPEN_SUBTITLES_API_KEY, env.UPLOAD_POST_API_KEY]) {
+  for (const secret of [env.TELEGRAM_BOT_TOKEN, env.WEBHOOK_SECRET, env.GEMINI_API_KEY, env.AUDD_API_TOKEN, env.OPEN_SUBTITLES_API_KEY, env.UPLOAD_POST_API_KEY]) {
     if (secret && secret.length >= 4) detail = detail.split(secret).join('[redacted]');
   }
   return detail.replace(/https?:\/\/\S+/gi, '[url]')
@@ -210,6 +212,7 @@ export class BotState {
   private readonly env: Env;
   private readonly interactiveRooms: InteractiveGameRooms;
   private readonly amongUsRooms: AmongUsRooms;
+  private readonly studyRooms: StudyRooms;
   private bot: TelegramBotManager | null = null;
   private botLoading: Promise<TelegramBotManager> | null = null;
   private readonly stateStore: PartitionedBotState;
@@ -235,6 +238,7 @@ export class BotState {
     this.env = env;
     this.stateStore = new PartitionedBotState(state.storage);
     this.interactiveRooms = new InteractiveGameRooms(state.storage);
+    this.studyRooms = new StudyRooms(state.storage);
     // The player name always comes from the signed Telegram payload, never the client text.
     this.amongUsRooms = new AmongUsRooms(state.storage, async initData => {
       const user = await verifyTelegramWebAppInitData(initData, String(this.env.TELEGRAM_BOT_TOKEN || ''));
@@ -275,6 +279,7 @@ export class BotState {
     interactiveGamesUrl.searchParams.set('app_build', INTERACTIVE_APP_BUILD);
     const bot = new TelegramBotManager(this.env.TELEGRAM_BOT_TOKEN, this.env.OWNER_ID, true, {
       geminiApiKey: this.env.GEMINI_API_KEY,
+      auddApiToken: this.env.AUDD_API_TOKEN,
       openSubtitlesApiKey: this.env.OPEN_SUBTITLES_API_KEY,
       openSubtitlesUserAgent: this.env.OPEN_SUBTITLES_USER_AGENT,
       interactiveGamesUrl: interactiveGamesUrl.toString(),
@@ -316,6 +321,8 @@ export class BotState {
       const deadlines: number[] = [];
       const nextQuizAt = bot.getNextQuizDeadline();
       if (nextQuizAt !== null) deadlines.push(nextQuizAt);
+      const nextPlaylistAt = bot.getNextPlaylistDeadline();
+      if (nextPlaylistAt !== null) deadlines.push(nextPlaylistAt);
       const nextReminderAt = bot.getNextReminderDeadline();
       if (nextReminderAt !== null) deadlines.push(nextReminderAt);
       // 📚 المكتبة بعدها ناقصة؟ نجدول دفعة بذر قريبة.
@@ -370,6 +377,12 @@ export class BotState {
       console.error('Reminder alarm error:', e);
     }
     try {
+      await bot.processPlaylists();
+    } catch (e) {
+      logRuntimeFailure('BOT_PLAYLIST_ALARM_FAILED', e, this.env);
+      throw e;
+    }
+    try {
       await bot.processFootballAlerts();
     } catch (e) {
       console.error('Football alert alarm error:', e);
@@ -403,6 +416,11 @@ export class BotState {
     if (pathname === '/webhook-selfcheck') {
       const result = await ensureWebhook(this.env, true);
       return Response.json(result, { headers: { 'Cache-Control': 'no-store' } });
+    }
+    if (pathname === '/study-action' && request.method === 'POST') {
+      const payload = await request.json() as { user: { id: string; name: string }; action: string; body: unknown };
+      const result = await this.studyRooms.handle(payload.user, payload.action === 'snapshot' ? 'GET' : 'POST', payload.body);
+      return Response.json(result.data, {status: result.status, headers: {'Cache-Control':'no-store'}});
     }
     if (pathname.startsWith('/api/amongus')) return this.amongUsRooms.handle(request);
     if (pathname.startsWith('/api/interactive/rooms') || pathname.startsWith('/api/interactive/matchmaking')) return this.interactiveRooms.handle(request);
@@ -499,8 +517,11 @@ export class BotState {
         const nextReminder = bot.getNextReminderDeadline();
         const remindersDue = nextReminder !== null && nextReminder <= Date.now();
         if (remindersDue) await bot.processReminders();
+        const playlistDeadline = bot.getNextPlaylistDeadline();
+        const playlistDue = playlistDeadline !== null && playlistDeadline <= Date.now();
+        if (playlistDue) await bot.processPlaylists();
         if (bot.hasActiveFootballAlerts()) await bot.processFootballAlerts();
-        if (gamesDue || remindersDue || bot.hasActiveFootballAlerts() || this.stateSavePending) await this.saveBotState(bot);
+        if (gamesDue || remindersDue || playlistDue || bot.hasActiveFootballAlerts() || this.stateSavePending) await this.saveBotState(bot);
         await this.syncAlarm(bot);
         return Response.json({ ok: true });
       } catch (error) {
@@ -554,6 +575,13 @@ export class BotState {
 export default {
   async fetch(request: Request, env: any, ctx: ExecutionContext): Promise<Response> {
     const requestUrl = new URL(request.url);
+    if ((requestUrl.pathname === '/study' || requestUrl.pathname === '/study/') && request.method === 'GET') {
+      if (!env.ASSETS) return new Response('Study assets unavailable', {status:503});
+      const page = await env.ASSETS.fetch(new Request(new URL('/study-app', request.url), request));
+      const headers = new Headers(page.headers); headers.set('Cache-Control', 'no-store, max-age=0, must-revalidate');
+      headers.set('X-Content-Type-Options', 'nosniff');
+      return new Response(page.body, {status:page.status, statusText:page.statusText, headers});
+    }
     if (requestUrl.pathname.startsWith('/stockfish/') && env.ASSETS) {
       const asset = await env.ASSETS.fetch(request);
       if (asset.status === 404) return asset;
@@ -616,6 +644,19 @@ export default {
 
     const id = env.BOT_STATE.idFromName('main');
     const stub = env.BOT_STATE.get(id);
+    if (requestUrl.pathname === '/api/study') {
+      if (request.method !== 'GET' && request.method !== 'POST') return Response.json({error:'method not allowed'}, {status:405});
+      const authorization = request.headers.get('Authorization') || '';
+      const user = await verifyTelegramWebAppInitData(authorization.startsWith('tma ') ? authorization.slice(4) : '', String(env.TELEGRAM_BOT_TOKEN || ''));
+      if (!user) return Response.json({error:'unauthorized'}, {status:401, headers:{'Cache-Control':'no-store'}});
+      let body: any = {};
+      if (request.method === 'POST') {
+        const text = await request.text();
+        if (text.length > 4096) return Response.json({error:'request too large'}, {status:413});
+        try { body = JSON.parse(text); if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error(); } catch { return Response.json({error:'invalid JSON'}, {status:400}); }
+      }
+      return stub.fetch('https://bot.internal/study-action', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user, action:request.method === 'GET' ? 'snapshot' : String(body.action || ''), body})});
+    }
     if (requestUrl.pathname === '/api/interactive/config' && request.method === 'GET') return stub.fetch('https://bot.internal/interactive-config');
     if (requestUrl.pathname === '/api/shape-video/source' || requestUrl.pathname === '/api/shape-video/send') {
       if (env.PREVIEW_MODE === 'true' || request.method !== 'POST') return new Response('unavailable', {status: 404});

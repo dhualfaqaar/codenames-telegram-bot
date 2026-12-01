@@ -4,8 +4,9 @@
 export const PARTITIONED_HEAD = 'bot-state:v2:head';
 const PREFIX = 'bot-state:v2:';
 const PAGE_SIZE = 128;
-const PARTITIONED_MAPS = ['users', 'chats', 'headToHead', 'reminders', 'reminderSettings', 'reminderDrafts', 'pendingHeadToHead'] as const;
+const PARTITIONED_MAPS = ['users', 'chats', 'headToHead', 'reminders', 'reminderSettings', 'reminderDrafts', 'pendingHeadToHead', 'playlists', 'playlistRuns', 'playlistDrafts', 'musicRecognitionDrafts', 'musicRecognitionQuota'] as const;
 type Name = typeof PARTITIONED_MAPS[number];
+const pageSize = (name: Name) => name === 'playlists' || name === 'playlistRuns' ? 16 : PAGE_SIZE;
 interface Head { version: 2; fields: string[]; pages: Record<Name, number>; }
 interface Store {
   get(key: string): Promise<any>;
@@ -60,15 +61,16 @@ function validateHead(value: any): asserts value is Head {
 function parts(snapshot: any): { head: Head; values: Map<string, unknown> } {
   if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) throw new Error('Invalid bot state');
   const fields = Object.keys(snapshot).filter(key => !PARTITIONED_MAPS.includes(key as Name)).sort();
-  const head: Head = { version: 2, fields, pages: { users: 0, chats: 0, headToHead: 0, reminders: 0, reminderSettings: 0, reminderDrafts: 0, pendingHeadToHead: 0 } };
+  const head: Head = { version: 2, fields, pages: { users: 0, chats: 0, headToHead: 0, reminders: 0, reminderSettings: 0, reminderDrafts: 0, pendingHeadToHead: 0, playlists: 0, playlistRuns: 0, playlistDrafts: 0, musicRecognitionDrafts: 0, musicRecognitionQuota: 0 } };
   validateHead(head);
   const values = new Map<string, unknown>();
   for (const field of fields) values.set(fieldKey(field), snapshot[field]);
   for (const name of PARTITIONED_MAPS) {
     if (name !== 'users' && name !== 'chats' && snapshot[name] === undefined) snapshot[name] = [];
     if (!Array.isArray(snapshot[name])) throw new Error(`Invalid ${name} entries`);
-    for (let n = 0; n < snapshot[name].length; n += PAGE_SIZE) {
-      values.set(pageKey(name, head.pages[name]++), snapshot[name].slice(n, n + PAGE_SIZE));
+    const size = pageSize(name);
+    for (let n = 0; n < snapshot[name].length; n += size) {
+      values.set(pageKey(name, head.pages[name]++), snapshot[name].slice(n, n + size));
     }
   }
   return { head, values };
@@ -104,8 +106,8 @@ export class PartitionedBotState {
       for (let index = 0; index < (head.pages[name] || 0); index++) {
         const key = pageKey(name, index);
         const entry = await this.storage.get(key);
-        if (!entry || entry.v !== 1 || !Array.isArray(entry.data) || entry.data.length < 1 || entry.data.length > PAGE_SIZE ||
-            (index < head.pages[name] - 1 && entry.data.length !== PAGE_SIZE) ||
+        if (!entry || entry.v !== 1 || !Array.isArray(entry.data) || entry.data.length < 1 || entry.data.length > pageSize(name) ||
+            (index < head.pages[name] - 1 && entry.data.length !== pageSize(name)) ||
             !entry.data.every((pair: any) => Array.isArray(pair) && pair.length === 2)) throw new Error('Invalid bot state page');
         items.push(...entry.data);
         cached.set(key, fingerprint(entry.data));

@@ -30,8 +30,17 @@ const categories = await bot.buildGamesMenu('duo');
 assert(categories.keyboard.flat().some((item: any) => item.callback_data === 'hub:measure'));
 const menu = await bot.buildGamesMenu('measure');
 assert.equal(menu.text, '*ألعاب القياس*');
-assert.equal(Object.keys(MEASUREMENT_GAMES).length, 33);
+assert.equal(Object.keys(MEASUREMENT_GAMES).length, 34);
 assert.equal(MEASUREMENT_GRID_SIZE, 36);
+assert.equal(MEASUREMENT_GAMES.lying, 'قياس الچذب');
+assert.equal(MEASUREMENT_META.lying.emoji, '🤥');
+assert.equal(MEASUREMENT_GAMES.attraction, 'قياس قوة الجذب');
+assert.equal(MEASUREMENT_META.attraction.emoji, '🧲');
+assert.equal(MEASUREMENT_META.attraction.mode, 'shared');
+assert.notEqual(MEASUREMENT_META.stubbornness.emoji, '🪨');
+const legacyQuizCount = bot.gqGames.size;
+await bot.handleInlineLanding({message_id: 77, chat:{id:-100123,type:'channel'}, via_bot:{id:1,username:'testbot',is_bot:true,first_name:'Bot'}, text:'قياس الجذب'});
+assert.equal(bot.gqGames.size, legacyQuizCount, 'old spelling remains an invitation');
 // Exercise every kind, band, boundary, and random choice without relying on chance.
 for (const kind of Object.keys(MEASUREMENT_GAMES) as Array<keyof typeof MEASUREMENT_GAMES>) {
   for (const [low, high] of [[0, 49], [50, 79], [80, 100]]) {
@@ -70,12 +79,12 @@ for (const value of [0, 50, 80]) {
 assert.equal(randomMeasurementComment('physics', 80, () => 0), 'شنو إنت آينشتاين؟');
 assert.equal(randomMeasurementComment('maths', 80, () => 0), 'شنو إنت الخوارزمي؟');
 for (const [kind, label] of Object.entries(MEASUREMENT_GAMES)) {
-  assert(menu.keyboard.flat().some((item: any) => item.callback_data === `hub:measure:${kind}` && item.text === label));
+  assert(menu.keyboard.flat().some((item: any) => item.callback_data === `hub:measure:${kind}` && item.text === `${MEASUREMENT_META[kind as keyof typeof MEASUREMENT_META].emoji} ${label}`));
   const page = await bot.buildGamesMenu(`measure:${kind}`);
-  assert.equal(page.text, `*${label}*`);
+  assert.equal(page.text, `*${MEASUREMENT_META[kind as keyof typeof MEASUREMENT_META].emoji} ${label}*`);
   assert.equal(page.keyboard[0][0].switch_inline_query_chosen_chat.query, `!game measure ${kind}`);
   await bot.handleInlineQuery({ id: 'iq', query: `!game measure ${kind}`, from: { id: 111, first_name: 'ناشر', last_name: 'الأول' } });
-  assert.equal(result[0].title, label);
+  assert.equal(result[0].title, `${MEASUREMENT_META[kind as keyof typeof MEASUREMENT_META].emoji} ${label}`);
   assert.equal(result[0].description, undefined);
   const cardText = result[0].input_message_content.message_text as string;
   assert.equal(result[0].input_message_content.parse_mode, 'HTML');
