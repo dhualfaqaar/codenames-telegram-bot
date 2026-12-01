@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import { TelegramBotManager } from '../server/telegramBot';
-import { musicSocialUrl, recognizeMusic } from '../src/services/musicRecognition';
 import type { Playlist } from '../src/services/playlistEngine';
-const bot:any=new TelegramBotManager('123:TEST','111',true,{auddApiToken:'secret'});
+const bot:any=new TelegramBotManager('123:TEST','111',true);
 const messages:any[]=[]; const answers:any[]=[]; const saved:any[]=[]; const audio:any[]=[];
 bot.sendMessage=async (...x:any[])=>{messages.push(x);return {ok:true,result:{message_id:55}}};
 bot.answerCallbackQuery=async(...x:any[])=>answers.push(x);bot.sendMessageRaw=async(...x:any[])=>{messages.push(x);return{ok:true,result:{message_id:55}}};bot.clearReplyKeyboard=async()=>{};
@@ -38,9 +37,5 @@ try {
  // If stop races with an in-flight call, at most that already-started send can finish.
  mode='hold';const entered=new Promise<void>(resolve=>{started=resolve});const launching=bot.startPlaylist('111',list,'-10077');await entered;run=[...bot.playlistRuns.values()].at(-1);assert(await bot.stopPlaylist(run,'111'));held!(Response.json({ok:true,result:{message_id:1}}));await launching;assert.equal(run.status,'stopped');const count=audio.length;await bot.processPlaylists();assert.equal(audio.length,count);
  await callback(111,`pl:kick:${list.id}:222`);assert(!list.members.length);await bot.playlistJoin('222','ضيف',list.id);assert(!list.members.length);
- const quotas=await Promise.all(Array.from({length:12},()=>bot.reserveMusicQuota('222')));assert.equal(quotas.filter((x:string)=>x==='ok').length,10);assert.equal(quotas.filter((x:string)=>x==='limit').length,2);assert.equal(bot.musicRecognitionQuota.get('global').count,10);
- assert.equal(musicSocialUrl('https://www.tiktok.com/@x/video/123')?.startsWith('https://'),true);assert.equal(musicSocialUrl('https://tiktok.com.evil.test/x'),null);assert.equal(musicSocialUrl('https://tiktok.com@127.0.0.1/x'),null);assert.equal(musicSocialUrl('http://instagram.com/reel/x'),null);
- let form:any;const recognized=await recognizeMusic('secret',{bytes:new Uint8Array([1,2,3]),filename:'a.ogg'},async (_u,init)=>{form=init!.body;return Response.json({status:'success',result:[{songs:[{title:'Song',artist:'Artist'}]}]})});assert.deepEqual(recognized,{title:'Song',artist:'Artist'});assert.equal(form.get('limit'),'1');assert.equal(form.get('api_token'),'secret');
- assert.equal(await recognizeMusic('secret',{url:'https://tiktok.com/x'},async()=>Response.json({status:'success',result:[]})),null);await assert.rejects(()=>recognizeMusic('secret',{url:'https://tiktok.com/x'},async()=>Response.json({status:'error'})));
- console.log('Playlists: permissions, stable ordering, valid duration, channel checks, scheduling, stop races, errors and restart passed. AudD requests mocked.');
+ console.log('Playlists: permissions, stable ordering, valid duration, channel checks, scheduling, stop races, errors and restart passed.');
 }finally{globalThis.fetch=realFetch;}

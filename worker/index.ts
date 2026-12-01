@@ -29,6 +29,7 @@ interface Env {
   /** Optional: Telegram id of the bot owner (otherwise it is auto-detected). */
   OWNER_ID?: string;
   GEMINI_API_KEY?: string;
+  /** Redact a legacy secret if it remains configured, although recognition was removed. */
   AUDD_API_TOKEN?: string;
   OPEN_SUBTITLES_API_KEY?: string;
   OPEN_SUBTITLES_USER_AGENT?: string;
@@ -279,7 +280,6 @@ export class BotState {
     interactiveGamesUrl.searchParams.set('app_build', INTERACTIVE_APP_BUILD);
     const bot = new TelegramBotManager(this.env.TELEGRAM_BOT_TOKEN, this.env.OWNER_ID, true, {
       geminiApiKey: this.env.GEMINI_API_KEY,
-      auddApiToken: this.env.AUDD_API_TOKEN,
       openSubtitlesApiKey: this.env.OPEN_SUBTITLES_API_KEY,
       openSubtitlesUserAgent: this.env.OPEN_SUBTITLES_USER_AGENT,
       interactiveGamesUrl: interactiveGamesUrl.toString(),

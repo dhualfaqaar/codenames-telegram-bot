@@ -92,3 +92,20 @@ oldState.playlists=Array.from({length:35},(_,i)=>[String(i),{id:String(i),tracks
 await upgraded.save(oldState);assert.equal(oldDb.data.get(PARTITIONED_HEAD).pages.playlists,3);
 assert.deepEqual((await new PartitionedBotState(oldDb).load() as any).playlists,oldState.playlists);
 console.log('v100 manifest upgrade and small playlist pages passed.');
+
+// v102 recognition drafts and quota must not restore live flows; other persisted data survives.
+const v102db = new MemoryStorage();
+const v102 = structuredClone(legacy);
+v102.musicRecognitionDrafts = [['222', Date.now()]];
+v102.musicRecognitionQuota = [['global', {day:'2026-10-20',count:7}]];
+v102.playlists = [['LIST23456789',{id:'LIST23456789',name:'قائمة',owner:'222',members:[],blocked:[],tracks:[]}]];
+const beforeUpgrade = new PartitionedBotState(v102db); await beforeUpgrade.load(); await beforeUpgrade.save(v102);
+const afterUpgrade = new PartitionedBotState(v102db); const from102:any = await afterUpgrade.load();
+const bot103 = new TelegramBotManager('TEST:TOKEN','42',true); bot103.importState(from102);
+const clean103:any = bot103.exportState();
+assert.deepEqual(clean103.musicRecognitionDrafts, []); assert.deepEqual(clean103.musicRecognitionQuota, []);
+assert.deepEqual(clean103.playlists, v102.playlists); assert.deepEqual(clean103.users, v102.users);
+await afterUpgrade.save(clean103);
+const loaded103:any = await new PartitionedBotState(v102db).load();
+assert.deepEqual(loaded103.playlists, v102.playlists); assert.deepEqual(loaded103.musicRecognitionDrafts, []);
+console.log('v102 recognition drafts retired; playlists and users retained.');
