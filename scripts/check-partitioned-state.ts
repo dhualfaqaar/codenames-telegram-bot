@@ -81,3 +81,14 @@ restored.customWords.add('two');
 await recovered.save(restored);
 assert.deepEqual((await new PartitionedBotState(db).load() as any).customWords, new Set(['one', 'two']));
 console.log('Partition migration, restart, change isolation, rollback and corruption tests passed.');
+// Upgrade an actual v100-style manifest that predates the new optional maps.
+const oldDb = new MemoryStorage(); oldDb.data = new Map(structuredClone([...db.data.entries()]));
+const oldHead=oldDb.data.get(PARTITIONED_HEAD);
+for(const key of ['playlists','playlistRuns','playlistDrafts','musicRecognitionDrafts','musicRecognitionQuota']) delete oldHead.pages[key];
+oldDb.data.set(PARTITIONED_HEAD,oldHead);
+const upgraded=new PartitionedBotState(oldDb);const oldState:any=await upgraded.load();
+assert.deepEqual(oldState.playlists,[]);assert.deepEqual(oldState.musicRecognitionQuota,[]);
+oldState.playlists=Array.from({length:35},(_,i)=>[String(i),{id:String(i),tracks:[{fileId:'A'.repeat(400)}]}]);
+await upgraded.save(oldState);assert.equal(oldDb.data.get(PARTITIONED_HEAD).pages.playlists,3);
+assert.deepEqual((await new PartitionedBotState(oldDb).load() as any).playlists,oldState.playlists);
+console.log('v100 manifest upgrade and small playlist pages passed.');

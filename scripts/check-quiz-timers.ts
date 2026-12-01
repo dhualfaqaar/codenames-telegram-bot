@@ -234,7 +234,7 @@ try {
   const raceStore: any = { getAlarm: async () => current, setAlarm: async (v: number) => { if (first) { first = false; entered(); await waiting; } current = v; }, deleteAlarm: async () => { current = null; } };
   const rw: any = new BotState({ storage: raceStore }, {});
   let deadline = now + 20_000;
-  const rb: any = { getNextReminderDeadline: () => null, processReminders: async () => {}, getNextQuizDeadline: () => deadline, bookCatalogNeedsMore: () => false, hasActiveFootballAlerts: () => false };
+  const rb: any = { getNextReminderDeadline: () => null, processReminders: async () => {}, getNextPlaylistDeadline: () => null, processPlaylists: async () => {}, getNextQuizDeadline: () => deadline, bookCatalogNeedsMore: () => false, hasActiveFootballAlerts: () => false };
   const a = rw.syncAlarm(rb); await started; deadline = now + 2_000; const c = rw.syncAlarm(rb); release(); await Promise.all([a, c]);
   assert.equal(current, deadline);
   console.log(`Quiz timers: ${Object.keys(GG.QUIZ_KINDS).length} kinds, alarm race, retry/restart, inline/private, arena/tournament and wake-up passed (mocked Telegram and DO storage).`);

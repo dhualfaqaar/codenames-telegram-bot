@@ -24,6 +24,8 @@
     "test:drawing:dom": "node scripts/check-drawing-room-dom.mjs",
     "test:media": "tsx scripts/check-media-downloads.ts",
     "test:measurement": "tsx scripts/check-measurement-games.ts",
+    "test:study": "tsx scripts/check-study-rooms.ts && tsx scripts/check-study-workerd.ts",
+    "test:playlists": "tsx scripts/check-playlists-music.ts && tsx scripts/check-playlist-workerd.ts",
     "test:amongus": "tsx scripts/check-amongus.ts",
     "test:amongus:dom": "node scripts/check-amongus-dom.mjs",
     "test:amongus:art-browser": "node scripts/check-amongus-art-browser.mjs",
