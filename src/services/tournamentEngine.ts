@@ -72,6 +72,10 @@ export interface TournamentGame {
   lastSummary: string;
   roundDeadline?: number;
   resultDeadline?: number;
+  /** Pending board update, persisted so a failed Telegram edit can be retried. */
+  boardRetryAt?: number;
+  boardRetryCount?: number;
+  boardRetryRemaining?: number;
   champion?: TournamentPlayer;
   runnerUp?: TournamentPlayer;
   rewarded?: boolean;

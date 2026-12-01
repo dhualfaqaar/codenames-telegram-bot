@@ -508,6 +508,10 @@ export interface ArenaGame {
   holderIdx: number;
   lastSummary: string;
   deadline?: number;
+  /** Pending board update, persisted so a failed Telegram edit can be retried. */
+  boardRetryAt?: number;
+  boardRetryCount?: number;
+  boardRetryRemaining?: number;
   winnerSide?: 'blue' | 'red' | 'player';
   winnerIds: string[];
   rewarded?: boolean;

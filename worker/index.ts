@@ -331,7 +331,8 @@ export class BotState {
         await this.state.storage.deleteAlarm();
       }
     } catch (e) {
-      console.error('Failed to sync alarm:', e);
+      logRuntimeFailure('BOT_ALARM_SCHEDULE_FAILED', e, this.env);
+      throw e;
     }
   }
 
@@ -364,7 +365,9 @@ export class BotState {
       const after = bot.exportState();
       if (this.stateSavePending || JSON.stringify(after) !== before) await this.saveBotState(bot);
     } catch (e) {
-      console.error('Failed to persist state in alarm:', e);
+      logRuntimeFailure('BOT_ALARM_STATE_SAVE_FAILED', e, this.env);
+      // A successful return would consume the alarm and lose the automatic retry.
+      throw e;
     }
     await this.syncAlarm(bot);
   }
@@ -466,12 +469,11 @@ export class BotState {
       try {
         // Cron runs every five minutes even when nobody follows a team.
         // In that case it does not change bot state, but retry an earlier failed save.
-        if (bot.hasActiveFootballAlerts()) {
-          await bot.processFootballAlerts();
-          await this.saveBotState(bot);
-        } else if (this.stateSavePending) {
-          await this.saveBotState(bot);
-        }
+        const nextGame = bot.getNextQuizDeadline();
+        const gamesDue = nextGame !== null && nextGame <= Date.now();
+        if (gamesDue) await bot.processQuizTimers();
+        if (bot.hasActiveFootballAlerts()) await bot.processFootballAlerts();
+        if (gamesDue || bot.hasActiveFootballAlerts() || this.stateSavePending) await this.saveBotState(bot);
         await this.syncAlarm(bot);
         return Response.json({ ok: true });
       } catch (error) {

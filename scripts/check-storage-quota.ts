@@ -168,3 +168,27 @@ await routedBot.handleUpdate({ ...ignored, update_id: 101, channel_post: { ...ig
 await routedBot.handleUpdate({ ...ignored, update_id: 102, channel_post: { ...ignored.channel_post, via_bot: { id: 1, is_bot: true, first_name: 'bot' } } });
 assert.equal(routed, 2);
 console.log('Concurrent writes and channel trigger checks passed.');
+
+// Durable Object alarms must fail (not silently consume the event) when state
+// persistence or alarm scheduling fails, so Cloudflare can retry the alarm.
+{
+  const b: any = {
+    exportState: () => ({ tick: 1 }), processQuizTimers: async () => {},
+    processFootballAlerts: async () => {}, bookCatalogNeedsMore: () => false,
+    hasActiveFootballAlerts: () => false, getNextQuizDeadline: () => Date.now() + 1000,
+  };
+  const store: any = { get: async () => undefined, getAlarm: async () => { throw new Error('alarm storage down'); } };
+  const w: any = new BotState({ storage: store }, {}); w.bot = b;
+  const originalLog = console.error; console.error = () => {};
+  try {
+    await assert.rejects(() => w.alarm(), /alarm storage down/);
+    // The queue must remain usable after a failed sync.
+    store.getAlarm = async () => null; store.setAlarm = async () => {};
+    await w.syncAlarm(b);
+    w.stateSavePending = true;
+    w.stateStore = { save: async () => { throw new Error('state storage down'); } };
+    await assert.rejects(() => w.alarm(), /state storage down/);
+    assert.equal(w.stateSavePending, true);
+  } finally { console.error = originalLog; }
+}
+console.log('Alarm storage failures propagate for platform retries.');

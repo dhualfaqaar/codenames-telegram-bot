@@ -1140,6 +1140,7 @@ export class TelegramBotManager {
   private gqGames: Map<string, GG.QuizGame> = new Map();
   // Prevent delayed Telegram edits from repainting an older quiz state last.
   private quizPaintQueues = new WeakMap<GG.QuizGame, Promise<void>>();
+  private timedBoardQueues = new WeakMap<ARX.ArenaGame | TRN.TournamentGame, Promise<void>>();
   private mmGames: Map<string, GG.MMGame> = new Map();
   /** 🎵 جولات خمّن الأغنية (Key: user id) */
   private song: Map<string, Song.SongRound> = new Map();
@@ -2992,6 +2993,10 @@ export class TelegramBotManager {
         if (!ag || ag.status !== 'playing') {
           this.pendingClosestNum.delete(uid);
           await this.sendMessage(uid, 'ℹ️ انتهت الجولة الحالية — انتظر السؤال القادم بالقناة!');
+          return;
+        }
+        if (ag.boardRetryAt !== undefined || this.timedBoardQueues.has(ag)) {
+          await this.sendMessage(uid, '⏳ دا نحدّث لوحة اللعبة، جرّب بعد شوي');
           return;
         }
         const sub = ARX.arenaSubmitFreeNumber(ag, uid, parsed);
@@ -5587,11 +5592,15 @@ export class TelegramBotManager {
       }
     }
     for (const ag of this.arenaGames.values()) {
+      if (this.timedBoardQueues.has(ag)) { earliest = Math.min(earliest, now + 1_000); continue; }
+      if (ag.boardRetryAt !== undefined) { earliest = Math.min(earliest, ag.boardRetryAt); continue; }
       if (ag.status !== 'lobby' && ag.status !== 'game_over' && ag.deadline !== undefined) {
         if (ag.deadline < earliest) earliest = ag.deadline;
       }
     }
     for (const trn of this.tournamentGames.values()) {
+      if (this.timedBoardQueues.has(trn)) { earliest = Math.min(earliest, now + 1_000); continue; }
+      if (trn.boardRetryAt !== undefined) { earliest = Math.min(earliest, trn.boardRetryAt); continue; }
       if (trn.status === 'playing' && trn.roundDeadline !== undefined && trn.roundDeadline < earliest) {
         earliest = trn.roundDeadline;
       } else if (trn.status === 'between' && trn.resultDeadline !== undefined && trn.resultDeadline < earliest) {
@@ -5710,29 +5719,31 @@ export class TelegramBotManager {
     }
   }
 
+  private async processOneQuizTimer(g: GG.QuizGame, now: number): Promise<void> {
+    try {
+      if (this.quizPaintQueues.has(g)) return;
+      if (g.boardRetryAt !== undefined) {
+        if (now >= g.boardRetryAt) await this.paintQuiz(g);
+        return;
+      }
+      const roundExpired = g.status === 'playing' && g.roundDeadline !== undefined && now >= g.roundDeadline;
+      const resultExpired = g.status === 'result' && g.resultDeadline !== undefined && now >= g.resultDeadline;
+      if (!roundExpired && !resultExpired) return;
+      const adv = GG.quizAdvance(g);
+      if (adv.over) this.recordGroupQuizFinish(g);
+      await this.paintQuiz(g);
+    } catch (error) {
+      console.error('Quiz timer failed', g.kind, String((error as Error)?.name || 'Error'));
+      g.boardRetryCount = (g.boardRetryCount || 0) + 1;
+      g.boardRetryAt = Date.now() + Math.min(300_000, 2_000 * 2 ** Math.min(g.boardRetryCount - 1, 8));
+    }
+  }
+
   /** ينقل الجولات المنتهية تلقائياً للسؤال اللي بعده (بعد 15 ثانية أو بعد شاشة النتيجة القصيرة) */
   public async processQuizTimers(): Promise<void> {
     const now = Date.now();
     for (const g of Array.from(this.gqGames.values())) {
-      try {
-        if (this.quizPaintQueues.has(g)) continue;
-        if (g.boardRetryAt !== undefined) {
-          if (now >= g.boardRetryAt) await this.paintQuiz(g);
-          continue;
-        }
-        const roundExpired = g.status === 'playing' && g.roundDeadline !== undefined && now >= g.roundDeadline;
-        const resultExpired = g.status === 'result' && g.resultDeadline !== undefined && now >= g.resultDeadline;
-        if (!roundExpired && !resultExpired) continue;
-
-        const adv = GG.quizAdvance(g);
-        if (adv.over) this.recordGroupQuizFinish(g);
-        await this.paintQuiz(g);
-      } catch (error) {
-        console.error('Quiz timer failed', g.kind, String((error as Error)?.name || 'Error'));
-        // A corrupt or temporarily failing game must not starve other timers.
-        g.boardRetryCount = (g.boardRetryCount || 0) + 1;
-        g.boardRetryAt = Date.now() + Math.min(300_000, 2_000 * 2 ** Math.min(g.boardRetryCount - 1, 8));
-      }
+      await this.processOneQuizTimer(g, now);
     }
 
     // ⏱️ كود نيمز: تحديث لوحة العدّ كل 15 ثانية، وتمرير الدور بعد دقيقتين دون رسائل خاصة تلقائية.
@@ -5813,6 +5824,11 @@ export class TelegramBotManager {
     }
 
     for (const ag of Array.from(this.arenaGames.values())) {
+      if (this.timedBoardQueues.has(ag)) continue;
+      if (ag.boardRetryAt !== undefined) {
+        if (now >= ag.boardRetryAt) await this.paintArena(ag);
+        continue;
+      }
       if (ARX.tickSingleArenaGame(ag, now)) {
         if (ag.status === 'game_over') {
           this.recordArenaFinish(ag);
@@ -5822,6 +5838,11 @@ export class TelegramBotManager {
     }
 
     for (const trn of Array.from(this.tournamentGames.values())) {
+      if (this.timedBoardQueues.has(trn)) continue;
+      if (trn.boardRetryAt !== undefined) {
+        if (now >= trn.boardRetryAt) await this.paintTournament(trn);
+        continue;
+      }
       if (TRN.handleTournamentTimeout(trn)) {
         if (trn.status === 'finished') {
           this.recordTournamentFinish(trn);
@@ -5890,17 +5911,54 @@ export class TelegramBotManager {
     }
   }
 
+  /** Shared delivery guard for arena and tournament boards. A deadline only
+   * resumes after Telegram confirms the new board, including after a restart. */
+  private async paintTimedBoard(
+    game: ARX.ArenaGame | TRN.TournamentGame,
+    deliver: () => Promise<boolean>
+  ): Promise<void> {
+    const previous = this.timedBoardQueues.get(game) || Promise.resolve();
+    const run = previous.catch(() => {}).then(async () => {
+      // Recompute when this queued update actually runs, not when it was queued.
+      const key = 'mode' in game
+        ? (game.status !== 'lobby' && game.status !== 'game_over' ? 'deadline' : undefined)
+        : (game.status === 'playing' ? 'roundDeadline' : game.status === 'between' ? 'resultDeadline' : undefined);
+      const current = key ? (game as any)[key] as number | undefined : undefined;
+      const retrying = game.boardRetryAt !== undefined;
+      const remainingBeforeEdit = current === undefined ? undefined : Math.max(1_000, current - Date.now());
+      let delivered = false;
+      try { delivered = await deliver(); }
+      catch (error) { console.error('Timed game board update failed', String((error as Error)?.name || 'Error')); }
+      if (delivered) {
+        const remaining = retrying ? game.boardRetryRemaining : remainingBeforeEdit;
+        if (key && remaining !== undefined) (game as any)[key] = Date.now() + Math.max(1_000, remaining);
+        delete game.boardRetryAt; delete game.boardRetryCount; delete game.boardRetryRemaining;
+      } else {
+        if (!retrying) game.boardRetryRemaining = remainingBeforeEdit;
+        game.boardRetryCount = (game.boardRetryCount || 0) + 1;
+        game.boardRetryAt = Date.now() + Math.min(300_000, 2_000 * 2 ** Math.min(game.boardRetryCount - 1, 8));
+        console.warn('Timed game board delivery deferred', 'mode' in game ? game.mode : game.discipline, game.boardRetryCount);
+      }
+      this.scheduleLocalQuizTimer();
+    });
+    this.timedBoardQueues.set(game, run);
+    try { await run; } finally { if (this.timedBoardQueues.get(game) === run) this.timedBoardQueues.delete(game); }
+  }
+
   private async paintTournament(game: TRN.TournamentGame) {
-    this.rememberInlineGame(game, `trn ${game.discipline} ${game.capacity}`);
-    const rendered = TRN.renderTournamentView(game);
-    rendered.buttons = withReplay(rendered.buttons, `trn ${game.discipline} ${game.capacity}`, game.status === 'finished');
-    const fullText = await this.withBotFooter(rendered.text, true);
-    if (game.messageId && game.chatId && !game.chatId.startsWith('inline:')) {
-      await this.editMessageText(game.chatId, game.messageId, fullText, rendered.buttons, 'MarkdownV2');
-    } else if (game.inlineMessageId) {
-      await this.editInlineMessageText(game.inlineMessageId, fullText, rendered.buttons, 'MarkdownV2');
-    }
-    this.scheduleLocalQuizTimer();
+    await this.paintTimedBoard(game, async () => {
+      this.rememberInlineGame(game, `trn ${game.discipline} ${game.capacity}`);
+      const rendered = TRN.renderTournamentView(game);
+      rendered.buttons = withReplay(rendered.buttons, `trn ${game.discipline} ${game.capacity}`, game.status === 'finished');
+      const fullText = await this.withBotFooter(rendered.text, true);
+      let response: any;
+      if (game.messageId && game.chatId && !game.chatId.startsWith('inline:')) {
+        response = await this.editMessageText(game.chatId, game.messageId, fullText, rendered.buttons, 'MarkdownV2');
+      } else if (game.inlineMessageId) {
+        response = await this.editInlineMessageText(game.inlineMessageId, fullText, rendered.buttons, 'MarkdownV2');
+      } else return true;
+      return Boolean(response?.ok || String(response?.description || '').includes('not modified'));
+    });
   }
 
   private async handleTournamentCallback(cb: TelegramCallbackQuery, rawData: string) {
@@ -5961,6 +6019,11 @@ export class TelegramBotManager {
     }
     if (cb.inline_message_id && !game.inlineMessageId) {
       game.inlineMessageId = cb.inline_message_id;
+    }
+
+    if (game.boardRetryAt !== undefined || this.timedBoardQueues.has(game)) {
+      await this.answerCallbackQuery(cb.id, '⏳ دا نحدّث لوحة اللعبة، جرّب بعد شوي');
+      return;
     }
 
     if (action === 'j') {
@@ -6081,17 +6144,16 @@ export class TelegramBotManager {
   }
 
   private async paintArena(game: ARX.ArenaGame) {
-    this.rememberInlineGame(game, `arx ${game.mode}`);
-    const botUser = await this.getBotUsername();
-    const text = await this.withBotFooter(ARX.renderArenaText(game), true);
-    const kb = withReplay(ARX.renderArenaKeyboard(game, botUser), `arx ${game.mode}`, game.status === 'game_over');
-    if (game.messageId) {
-      const res = await this.editMessageText(game.chatId, game.messageId, text, kb, 'MarkdownV2');
-      if (res?.ok || String(res?.description || '').includes('not modified')) return;
-    }
-    if (game.inlineMessageId) {
-      await this.editInlineMessageText(game.inlineMessageId, text, kb, 'MarkdownV2');
-    }
+    await this.paintTimedBoard(game, async () => {
+      this.rememberInlineGame(game, `arx ${game.mode}`);
+      const botUser = await this.getBotUsername();
+      const text = await this.withBotFooter(ARX.renderArenaText(game), true);
+      const kb = withReplay(ARX.renderArenaKeyboard(game, botUser), `arx ${game.mode}`, game.status === 'game_over');
+      const ok = (res: any) => Boolean(res?.ok || String(res?.description || '').includes('not modified'));
+      if (game.messageId && ok(await this.editMessageText(game.chatId, game.messageId, text, kb, 'MarkdownV2'))) return true;
+      if (game.inlineMessageId) return ok(await this.editInlineMessageText(game.inlineMessageId, text, kb, 'MarkdownV2'));
+      return !game.messageId;
+    });
   }
 
   private recordArenaFinish(game: ARX.ArenaGame) {
@@ -6179,6 +6241,25 @@ export class TelegramBotManager {
 
     if (op === 'wait') {
       await this.answerCallbackQuery(cb.id, '⏳ استعد للحظة القادمة!');
+      if (!this.timedBoardQueues.has(game)) {
+        const now = Date.now();
+        if (game.boardRetryAt !== undefined) {
+          if (now >= game.boardRetryAt) await this.paintArena(game);
+        } else if (game.status === 'memorize' || game.status === 'result') {
+          if (game.deadline !== undefined && now >= game.deadline && ARX.tickSingleArenaGame(game, now)) {
+            if ((game.status as string) === 'game_over') this.recordArenaFinish(game);
+            await this.paintArena(game);
+          }
+        } else {
+          // The wait button is stale: repaint, never time out an unseen turn.
+          await this.paintArena(game);
+        }
+      }
+      return;
+    }
+
+    if (game.boardRetryAt !== undefined || this.timedBoardQueues.has(game)) {
+      await this.answerCallbackQuery(cb.id, '⏳ دا نحدّث لوحة اللعبة، جرّب بعد شوي');
       return;
     }
 
@@ -6469,14 +6550,26 @@ export class TelegramBotManager {
       this.gqGames.set(cbChatId, game);
     }
 
-    // A tap on an overdue result can also wake a missed alarm.
+    // The result button can repair both a missed timer and an outdated board.
     if (op === 'gqv') {
       await this.answerCallbackQuery(cb.id, '');
-      if (!this.quizPaintQueues.has(game) &&
-          ((game.boardRetryAt !== undefined && game.boardRetryAt <= Date.now()) ||
-           (game.boardRetryAt === undefined && game.status === 'result' && (game.resultDeadline || 0) <= Date.now()))) {
-        await this.processQuizTimers();
+      if (this.quizPaintQueues.has(game)) return;
+      const now = Date.now();
+      if (game.boardRetryAt !== undefined) {
+        if (now >= game.boardRetryAt) await this.processOneQuizTimer(game, now);
+      } else if (game.status === 'result') {
+        if (game.resultDeadline === undefined) game.resultDeadline = now;
+        await this.processOneQuizTimer(game, now);
+      } else {
+        // The message still shows the result, but state already moved on.
+        // Repaint without advancing; an unseen, unanswered question gets its full time.
+        if (game.status === 'playing' && (game.roundDeadline ?? 0) <= now &&
+            game.players.every(player => !player.done)) {
+          game.roundDeadline = now + GG.ROUND_MS;
+        }
+        await this.paintQuiz(game);
       }
+      this.scheduleLocalQuizTimer();
       return;
     }
 
