@@ -7,13 +7,15 @@
  * القاعدة: كل PR يغيّر `BUILD_TAG`. و`/version` بالبوت و`GET /version`
  * بالـWorker يعرضونه مع وقت أول تشغيل لهذي النسخة.
  */
-export const BUILD_TAG = '2026-10-20-quiz-result-display-v99';
+export const BUILD_TAG = '2026-10-20-reminders-matches-songs-v100';
 
 /** بصمة واجهة الألعاب، وليست نقطة دخول Worker مستقلة. */
 export const INTERACTIVE_APP_BUILD = '2026-10-20-amongus-lobby-solo-v73';
 
 /** ملخّص اللي بهذي النسخة — يظهر بـ /version حتى نتأكد إن الميزة موجودة. */
 export const BUILD_FEATURES: string[] = [
+  'تذكيرات خاصة متكررة وسجل مواجهات ثنائية',
+  'قياسات جديدة وبحث أغاني محسّن ودعم يوت بالقنوات',
   'نتائج جولات الأسئلة بلا زر انتظار لمدة 1.8 ثانية',
   'انتقال احتياطي مباشر بين جولات الأسئلة',
   'تعافي منبّهات الألعاب ولوحات الأرينا والبطولات',

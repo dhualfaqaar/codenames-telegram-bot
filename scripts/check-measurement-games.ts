@@ -30,7 +30,7 @@ const categories = await bot.buildGamesMenu('duo');
 assert(categories.keyboard.flat().some((item: any) => item.callback_data === 'hub:measure'));
 const menu = await bot.buildGamesMenu('measure');
 assert.equal(menu.text, '*ألعاب القياس*');
-assert.equal(Object.keys(MEASUREMENT_GAMES).length, 18);
+assert.equal(Object.keys(MEASUREMENT_GAMES).length, 33);
 assert.equal(MEASUREMENT_GRID_SIZE, 36);
 // Exercise every kind, band, boundary, and random choice without relying on chance.
 for (const kind of Object.keys(MEASUREMENT_GAMES) as Array<keyof typeof MEASUREMENT_GAMES>) {

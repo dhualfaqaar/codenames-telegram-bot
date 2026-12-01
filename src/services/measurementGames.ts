@@ -19,7 +19,22 @@ export const MEASUREMENT_GAMES = {
   chemistry: 'قياس الكيمياء',
   physics: 'قياس الفيزياء',
   islamic: 'قياس الإسلامية',
-  maths: 'قياس الرياضيات'
+  maths: 'قياس الرياضيات',
+  generosity: 'قياس الكرم',
+  messiness: 'قياس الوصخ',
+  cunning: 'قياس اللواتة',
+  cleanliness: 'قياس النظافة',
+  helpfulness: 'قياس الفزعة',
+  jealousy: 'قياس الغيرة',
+  stubbornness: 'قياس العناد',
+  curiosity: 'قياس الفضول',
+  temper: 'قياس العصبية',
+  study_delay: 'قياس التسخيت',
+  drama: 'قياس الدراما',
+  romance: 'قياس الرومانسية',
+  honesty: 'قياس الصراحة',
+  lying: 'قياس الجذب',
+  shyness: 'قياس الخجل'
 } as const;
 
 export type MeasurementKind = keyof typeof MEASUREMENT_GAMES;
@@ -46,7 +61,22 @@ export const MEASUREMENT_META: Record<MeasurementKind, { emoji: string; label: s
   chemistry: { emoji: '🧪', label: 'الكيمياء', mode: 'individual' },
   physics: { emoji: '⚛️', label: 'الفيزياء', mode: 'individual' },
   islamic: { emoji: '🕌', label: 'الإسلامية', mode: 'individual' },
-  maths: { emoji: '📐', label: 'الرياضيات', mode: 'individual' }
+  maths: { emoji: '📐', label: 'الرياضيات', mode: 'individual' },
+  generosity: { emoji: '🎁', label: 'الكرم', mode: 'individual' },
+  messiness: { emoji: '🧹', label: 'الوصخ', mode: 'individual' },
+  cunning: { emoji: '🎭', label: 'اللواتة', mode: 'individual' },
+  cleanliness: { emoji: '🫧', label: 'النظافة', mode: 'individual' },
+  helpfulness: { emoji: '🤝', label: 'الفزعة', mode: 'individual' },
+  jealousy: { emoji: '💚', label: 'الغيرة', mode: 'individual' },
+  stubbornness: { emoji: '🪨', label: 'العناد', mode: 'individual' },
+  curiosity: { emoji: '🔍', label: 'الفضول', mode: 'individual' },
+  temper: { emoji: '🌶️', label: 'العصبية', mode: 'individual' },
+  study_delay: { emoji: '📚', label: 'التسخيت', mode: 'individual' },
+  drama: { emoji: '🎬', label: 'الدراما', mode: 'individual' },
+  romance: { emoji: '🌹', label: 'الرومانسية', mode: 'individual' },
+  honesty: { emoji: '🗣️', label: 'الصراحة', mode: 'individual' },
+  lying: { emoji: '🤥', label: 'الجذب', mode: 'individual' },
+  shyness: { emoji: '😊', label: 'الخجل', mode: 'individual' }
 };
 
 export interface MeasurementGame {

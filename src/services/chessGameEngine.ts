@@ -18,6 +18,7 @@ export interface ChessGame {
   moves: { from: string; to: string; promotion?: string }[];
   selectedFrom?: string;
   winnerId?: string;
+  h2hRecorded?: boolean;
   finishReason?: 'checkmate' | 'draw' | 'resignation';
   lastMoveSan?: string;
   botOpponent?: boolean;

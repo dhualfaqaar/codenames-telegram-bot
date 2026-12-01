@@ -27,6 +27,7 @@ export interface StoryGame {
   startRequested?: boolean;
   createdAt: number;
   finishedAt?: number;
+  h2hRecorded?: boolean;
 }
 
 export const STORY_MIN_GROUP = 3;

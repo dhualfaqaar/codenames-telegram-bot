@@ -29,7 +29,7 @@ let seeds = 0;
 let value = 0;
 let change = false;
 const fakeBot = {
-  getNextQuizDeadline: () => null,
+  getNextReminderDeadline: () => null, processReminders: async () => {}, getNextQuizDeadline: () => null,
   bookCatalogNeedsMore: () => true,
   hasActiveFootballAlerts: () => false,
   exportState: () => ({ value }),
@@ -103,7 +103,7 @@ const bot2 = {
     changedValue = update.value;
   },
   exportState: () => ({ value: changedValue }),
-  getNextQuizDeadline: () => null,
+  getNextReminderDeadline: () => null, processReminders: async () => {}, getNextQuizDeadline: () => null,
   bookCatalogNeedsMore: () => false,
   hasActiveFootballAlerts: () => footballActive,
   processFootballAlerts: async () => { footballCalls++; changedValue++; }
@@ -175,7 +175,7 @@ console.log('Concurrent writes and channel trigger checks passed.');
   const b: any = {
     exportState: () => ({ tick: 1 }), processQuizTimers: async () => {},
     processFootballAlerts: async () => {}, bookCatalogNeedsMore: () => false,
-    hasActiveFootballAlerts: () => false, getNextQuizDeadline: () => Date.now() + 1000,
+    hasActiveFootballAlerts: () => false, getNextReminderDeadline: () => null, processReminders: async () => {}, getNextQuizDeadline: () => Date.now() + 1000,
   };
   const store: any = { get: async () => undefined, getAlarm: async () => { throw new Error('alarm storage down'); } };
   const w: any = new BotState({ storage: store }, {}); w.bot = b;

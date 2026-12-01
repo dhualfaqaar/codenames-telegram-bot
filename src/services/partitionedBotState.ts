@@ -4,7 +4,7 @@
 export const PARTITIONED_HEAD = 'bot-state:v2:head';
 const PREFIX = 'bot-state:v2:';
 const PAGE_SIZE = 128;
-const PARTITIONED_MAPS = ['users', 'chats'] as const;
+const PARTITIONED_MAPS = ['users', 'chats', 'headToHead', 'reminders', 'reminderSettings', 'reminderDrafts', 'pendingHeadToHead'] as const;
 type Name = typeof PARTITIONED_MAPS[number];
 interface Head { version: 2; fields: string[]; pages: Record<Name, number>; }
 interface Store {
@@ -52,7 +52,7 @@ function validateHead(value: any): asserts value is Head {
   if (!value || value.version !== 2 || !Array.isArray(value.fields) || !value.pages ||
     !value.fields.every((x: unknown) => typeof x === 'string' && /^[A-Za-z][A-Za-z0-9]*$/.test(x) && !PARTITIONED_MAPS.includes(x as Name)) ||
     new Set(value.fields).size !== value.fields.length ||
-    !PARTITIONED_MAPS.every(name => Number.isSafeInteger(value.pages[name]) && value.pages[name] >= 0 && value.pages[name] <= 100000)) {
+    !PARTITIONED_MAPS.every(name => (!['users', 'chats'].includes(name) && value.pages[name] === undefined) || (Number.isSafeInteger(value.pages[name]) && value.pages[name] >= 0 && value.pages[name] <= 100000))) {
     throw new Error('Invalid partitioned bot state manifest');
   }
 }
@@ -60,11 +60,12 @@ function validateHead(value: any): asserts value is Head {
 function parts(snapshot: any): { head: Head; values: Map<string, unknown> } {
   if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) throw new Error('Invalid bot state');
   const fields = Object.keys(snapshot).filter(key => !PARTITIONED_MAPS.includes(key as Name)).sort();
-  const head: Head = { version: 2, fields, pages: { users: 0, chats: 0 } };
+  const head: Head = { version: 2, fields, pages: { users: 0, chats: 0, headToHead: 0, reminders: 0, reminderSettings: 0, reminderDrafts: 0, pendingHeadToHead: 0 } };
   validateHead(head);
   const values = new Map<string, unknown>();
   for (const field of fields) values.set(fieldKey(field), snapshot[field]);
   for (const name of PARTITIONED_MAPS) {
+    if (name !== 'users' && name !== 'chats' && snapshot[name] === undefined) snapshot[name] = [];
     if (!Array.isArray(snapshot[name])) throw new Error(`Invalid ${name} entries`);
     for (let n = 0; n < snapshot[name].length; n += PAGE_SIZE) {
       values.set(pageKey(name, head.pages[name]++), snapshot[name].slice(n, n + PAGE_SIZE));
@@ -100,7 +101,7 @@ export class PartitionedBotState {
     }
     for (const name of PARTITIONED_MAPS) {
       const items: unknown[] = [];
-      for (let index = 0; index < head.pages[name]; index++) {
+      for (let index = 0; index < (head.pages[name] || 0); index++) {
         const key = pageKey(name, index);
         const entry = await this.storage.get(key);
         if (!entry || entry.v !== 1 || !Array.isArray(entry.data) || entry.data.length < 1 || entry.data.length > PAGE_SIZE ||
