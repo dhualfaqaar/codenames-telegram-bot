@@ -22,10 +22,11 @@ try {
  const a=auth(123456,'علي'),b=auth(123457,'سارة');
  const create=await request(a,{action:'create',name:'غرفتنا'}); assert.equal(create.status,200); const id=create.data.room.id;
  assert.equal((await request(b,{action:'join',roomId:id})).status,200);
+ const notes='سطر\n'.repeat(800); assert.equal(notes.length,3200); assert.equal((await request(b,{action:'notesSave',text:notes})).status,200); assert.equal((await request(a)).data.user.notes,'');
  assert.equal((await request(b,{action:'start',minutes:1,breakMinutes:1,count:2,subject:'فيزياء'})).status,200);
  assert.equal((await request(a,{action:'pause',userId:'123457'})).status,409);
  await mf.dispose(); mf=new Miniflare(options);
- const restored=await request(b); assert.equal(restored.status,200); assert.equal(restored.data.room.id,id); assert.equal(restored.data.user.session.subject,'فيزياء');
+ const restored=await request(b); assert.equal(restored.status,200); assert.equal(restored.data.room.id,id); assert.equal(restored.data.user.session.subject,'فيزياء'); assert.equal(restored.data.user.notes, notes);
  assert(!JSON.stringify((await request(a)).data.room).includes('فيزياء'));
  console.log('Study Worker: HTML asset, Telegram signature, permission boundaries and SQLite DO restart passed (Telegram simulated).');
 } finally {await mf.dispose();await rm(disk,{recursive:true,force:true});}

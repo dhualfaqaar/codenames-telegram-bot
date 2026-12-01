@@ -652,7 +652,8 @@ export default {
       let body: any = {};
       if (request.method === 'POST') {
         const text = await request.text();
-        if (text.length > 4096) return Response.json({error:'request too large'}, {status:413});
+        // Notes allow 4,000 characters; JSON escaping can expand them considerably.
+        if (text.length > 32768) return Response.json({error:'request too large'}, {status:413});
         try { body = JSON.parse(text); if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error(); } catch { return Response.json({error:'invalid JSON'}, {status:400}); }
       }
       return stub.fetch('https://bot.internal/study-action', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user, action:request.method === 'GET' ? 'snapshot' : String(body.action || ''), body})});

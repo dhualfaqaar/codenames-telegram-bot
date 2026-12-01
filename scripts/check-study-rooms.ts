@@ -31,6 +31,11 @@ now += 5*60000; snap=await ok(b); assert.equal(snap.user.session.phase,'study');
 // Recreate the service over persisted storage, as after Durable Object eviction.
 app = new StudyRooms(store, () => now); now += 30*60000; snap=await ok(b); assert.equal(snap.user.session.phase,'finished'); assert.equal(snap.user.totalMs,40*60000); assert.equal(snap.user.subjects['رياضيات'],40*60000);
 assert(!JSON.stringify((await ok(a)).room).includes('رياضيات')); assert(!JSON.stringify((await ok(a)).room).includes('فصل ١'));
+assert.equal((await ok(b)).user.notes, '', 'old users have empty notes');
+await ok(b,'notesSave',{text:'فصل أول\nسطر ثاني'}); assert.equal((await ok(b)).user.notes,'فصل أول\nسطر ثاني');
+assert.equal((await ok(a)).user.notes,'', 'notes remain private'); assert(!JSON.stringify((await ok(a)).room).includes('فصل أول'));
+assert.equal((await req(b,'notesSave',{text:'a'.repeat(4001)})).status,400);
+app = new StudyRooms(store, () => now); assert.equal((await ok(b)).user.notes,'فصل أول\nسطر ثاني');
 await ok(b,'taskAdd',{text:'واجب'}); const task=(await ok(b)).user.tasks[0]; await ok(b,'taskToggle',{id:task.id}); assert((await ok(b)).user.tasks[0].done); assert.equal((await req(a,'taskToggle',{id:task.id})).status,404);
 assert.equal((await req(c,'kick',{userId:b.id})).status,403); await ok(a,'kick',{userId:b.id}); assert.equal((await req(b,'join',{roomId:id})).status,403); assert.equal((await ok(b)).room,null);
 await ok(a,'leave'); assert.equal((await ok(c)).room.hostId,c.id);

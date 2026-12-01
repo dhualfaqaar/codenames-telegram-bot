@@ -25,6 +25,8 @@ try {
   assert.match(answers.at(-1)[1], /أُلغيت/);
   await bot.handleCallbackQuery(cb('svc:main'));
   assert(menu.flat().some((b:any) => b.callback_data === 'svc:playlists'));
+  assert(menu.some((row:any[]) => row.some(b => b.callback_data === 'svc:playlists') && row.some(b => b.callback_data === 'svc:shapevideo')), 'menu uses paired rows');
+  assert(menu.filter((row:any[]) => !row.some(b => ['svc:age','hub:main'].includes(b.callback_data))).every((row:any[]) => row.length === 2), 'service buttons are arranged in pairs');
   assert(!menu.flat().some((b:any) => b.callback_data === 'svc:musicid'));
   assert.equal(calls,0,'old buttons and menus must not contact external recognition services');
   const worker = await readFile('worker/index.ts','utf8');
