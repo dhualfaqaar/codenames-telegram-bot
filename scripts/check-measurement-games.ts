@@ -76,8 +76,21 @@ for (const value of [0, 50, 80]) {
   const pools = schoolKinds.map(kind => Array.from({ length: 6 }, (_, i) => randomMeasurementComment(kind, value, () => (i + 0.5) / 6)));
   assert.equal(new Set(pools.flat()).size, schoolKinds.length * 6, `school pools must be distinct at ${value}%`);
 }
-assert.equal(randomMeasurementComment('physics', 80, () => 0), 'شنو إنت آينشتاين؟');
-assert.equal(randomMeasurementComment('maths', 80, () => 0), 'شنو إنت الخوارزمي؟');
+// User-requested Iraqi references appear in their own high-score categories.
+assert.equal(randomMeasurementComment('maths', 80, () => 0), 'شني ولك حيدر وليد؟');
+assert.equal(randomMeasurementComment('friendship', 80, () => 0), 'ترى الخوة خوة وأروحلها فدوة.');
+assert.equal(randomMeasurementComment('friendship', 80, () => 0.2), 'أخوي الزود وحزام الظهر!');
+const samples = (kind: keyof typeof MEASUREMENT_GAMES, value: number) => Array.from({length:6}, (_,i) => randomMeasurementComment(kind, value, () => (i + .5) / 6));
+assert(samples('lying', 100).some(s => /القصة|الأعذار|نايم/.test(s)), 'lying is about fibbing, not attraction');
+assert(samples('attraction', 100).some(s => /نظرات|ابتسم|انسجام|جذب/.test(s)), 'attraction is distinct from lying');
+assert(samples('study_delay', 100).every(s => /الامتحان|الدراسة|الكتاب|الملخصات|الساعة|الفصل/.test(s)), 'تسخيت is study procrastination');
+for (const kind of Object.keys(MEASUREMENT_GAMES) as Array<keyof typeof MEASUREMENT_GAMES>) {
+  assert.equal(new Set([0,50,80].flatMap(value => samples(kind, value))).size,18, `${kind} bands must contain distinct lines`);
+}
+// Existing finished results keep their persisted text rather than being regenerated.
+const saved = renderMeasurementResult({kind:'friendship',hostId:'1',guestId:'2',status:'finished',cells:[],result:[95],comments:['تعليق محفوظ سابقاً'],updatedAt:1});
+assert(saved.includes('تعليق محفوظ سابقاً'));
+
 for (const [kind, label] of Object.entries(MEASUREMENT_GAMES)) {
   assert(menu.keyboard.flat().some((item: any) => item.callback_data === `hub:measure:${kind}` && item.text === `${MEASUREMENT_META[kind as keyof typeof MEASUREMENT_META].emoji} ${label}`));
   const page = await bot.buildGamesMenu(`measure:${kind}`);
@@ -176,6 +189,21 @@ for (let i = 0; i < MEASUREMENT_GRID_SIZE; i++) {
   await press(222, `measure:pick:${i}`, id);
   assert.equal(bot.measurementGames.get(`inline:${id}`).status, 'finished');
 }
+// Deterministic end-to-end examples in the actual Telegram callback rendering.
+await press(222, 'measure:accept:friendship:111', 'friend-reference');
+const beforeExamplesRandom = Math.random;
+try {
+  const friendshipDraws = [0.9, 0];
+  Math.random = () => friendshipDraws.shift() ?? 0;
+  await press(222, 'measure:pick:0', 'friend-reference');
+  assert(edits.at(-1).text.includes('<b>90%</b>\nترى الخوة خوة وأروحلها فدوة.'));
+  await press(222, 'measure:accept:maths:111', 'math-reference');
+  const mathsDraws = [0.9, 0, 0, 0];
+  Math.random = () => mathsDraws.shift() ?? 0;
+  await press(222, 'measure:pick:0', 'math-reference');
+  assert(edits.at(-1).text.includes('<b>90%</b>\nشني ولك حيدر وليد؟'));
+  assert(edits.at(-1).text.includes(`<b>0%</b>\n${randomMeasurementComment('maths', 0, () => 0)}`));
+} finally { Math.random = beforeExamplesRandom; }
 // Force equal values and identical random draws through the full callback path.
 await press(222, 'measure:accept:loyalty:111', 'same-score');
 const savedRandom = Math.random;
