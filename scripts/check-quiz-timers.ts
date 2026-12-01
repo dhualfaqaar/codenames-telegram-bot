@@ -30,18 +30,48 @@ const finish = (g: GG.QuizGame) => {
 };
 const ok = { ok: true, result: { message_id: 99 } };
 try {
+  assert.equal(GG.ROUND_MS, 15_000);
+  assert.equal(GG.RESULT_MS, 1_800);
   // Every quiz kind uses the same answer/result/deadline path, including cars fallback.
   for (const kind of Object.keys(GG.QUIZ_KINDS) as GG.QuizKind[]) {
     const b = bot(), g = game(kind); b.gqGames.set(g.chatId, g);
     b.editMessageText = async () => ok;
     b.paintCarQuizPhoto = async () => false;
-    finish(g);
+    assert.equal(g.roundDeadline, now + 15_000, kind);
+    GG.quizAnswer(g, '111', 'واحد', g.correctIdx);
+    assert.equal(g.status, 'playing', `${kind}: waits for all players`);
+    GG.quizAnswer(g, '222', 'اثنين', (g.correctIdx + 1) % g.options.length);
+    assert.equal(g.status, 'result', kind);
+    assert.equal(g.resultDeadline, now + 1_800, kind);
+    assert.deepEqual(GG.quizKeyboard(g), [], `${kind}: no between-round button`);
+    const resultText = GG.renderQuiz(g);
+    assert(resultText.includes('✅') && resultText.includes('❌'), `${kind}: correct and wrong shown`);
     now = g.resultDeadline! - 1;
     await b.processQuizTimers(); assert.equal(g.round, 1, kind);
     now++; await b.processQuizTimers();
     assert.equal(g.round, 2, kind); assert.equal(g.status, 'playing', kind);
     assert.equal(g.roundDeadline, now + GG.ROUND_MS, kind);
   }
+
+  // Speed mode still closes on the first correct answer, but has no waiting button.
+  const speed = GG.createQuiz('-1005555', 'قناة', 'dialects', true, '111');
+  GG.quizJoin(speed, '111', 'واحد'); GG.quizJoin(speed, '222', 'اثنين');
+  assert(GG.quizStart(speed).ok);
+  GG.quizAnswer(speed, '111', 'واحد', speed.correctIdx);
+  assert.equal(speed.status, 'result');
+  assert.equal(speed.resultDeadline, now + 1_800);
+  assert.deepEqual(GG.quizKeyboard(speed), []);
+
+  // Tournament interludes keep their previous timing; quiz timing is independent.
+  const tournamentTiming = TRN.createTournamentLobby('timing', '-1005556', 'قناة', 'rps', 8);
+  TRN.joinTournament(tournamentTiming, '111', 'واحد');
+  TRN.joinTournament(tournamentTiming, '222', 'اثنين');
+  assert(TRN.startTournament(tournamentTiming).ok);
+  const fixture = tournamentTiming.fixtures[tournamentTiming.currentMatchIdx];
+  TRN.handleTournamentRpsMove(tournamentTiming, fixture.p1.id, 'r');
+  TRN.handleTournamentRpsMove(tournamentTiming, fixture.p2.id, 'r');
+  assert.equal(tournamentTiming.status, 'between');
+  assert.equal(tournamentTiming.resultDeadline, now + 2_000);
 
   // Model Cloudflare's consuming the scheduled alarm before each alarm() call.
   const storageMap = new Map<string, any>();

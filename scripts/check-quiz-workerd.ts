@@ -28,8 +28,13 @@ const press = async (updateId: number, user: number, data: string) => {
 try {
   const { correctIdx } = await get('/setup');
   await press(1, 111, `gqa:${correctIdx}:dialects:normal:-1001234`);
-  await press(2, 222, `gqa:${correctIdx}:dialects:normal:-1001234`);
-  assert.equal((await get('/snapshot')).game.status, 'result');
+  await press(2, 222, `gqa:${(correctIdx + 1) % 4}:dialects:normal:-1001234`);
+  const resultSnapshot = await get('/snapshot');
+  assert.equal(resultSnapshot.game.status, 'result');
+  const resultEdit = edits.at(-1);
+  assert.deepEqual(resultEdit.reply_markup.inline_keyboard, [], 'result has no waiting button');
+  assert(resultEdit.text.includes('✅') && resultEdit.text.includes('❌'), 'result shows both answer marks');
+  assert(!resultEdit.text.includes(resultSnapshot.game.deck[0][1]), 'dialect result does not reveal the answer');
   // Restart the runtime with real persisted SQLite state and its scheduled alarm.
   await mf.dispose();
   mf = new Miniflare(options);
@@ -42,7 +47,7 @@ try {
   } while (snapshot.game.round === 1 && Date.now() < until);
   assert.equal(snapshot.game.round, 2, JSON.stringify(snapshot));
   assert.equal(snapshot.game.status, 'playing');
-  assert(edits.some(e => e.reply_markup?.inline_keyboard?.flat().some((b: any) => b.text === '⏳ الجولة الجاية…')));
+  assert(!edits.some(e => e.reply_markup?.inline_keyboard?.flat().some((b: any) => b.text === '⏳ الجولة الجاية…')));
   assert(edits.some(e => e.reply_markup?.inline_keyboard?.flat().some((b: any) => String(b.callback_data).startsWith('gqa:'))));
   // Simulate a lost alarm: the existing cron request wakes due games without
   // requiring a user tap. No production endpoint is added by this fixture.
