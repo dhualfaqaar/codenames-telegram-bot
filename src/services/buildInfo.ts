@@ -7,13 +7,14 @@
  * القاعدة: كل PR يغيّر `BUILD_TAG`. و`/version` بالبوت و`GET /version`
  * بالـWorker يعرضونه مع وقت أول تشغيل لهذي النسخة.
  */
-export const BUILD_TAG = '2026-10-20-study-room-design-v105';
+export const BUILD_TAG = '2026-10-20-iraqi-measure-comments-v106';
 
 /** بصمة واجهة الألعاب، وليست نقطة دخول Worker مستقلة. */
 export const INTERACTIVE_APP_BUILD = '2026-10-20-study-room-design-v76';
 
 /** ملخّص اللي بهذي النسخة — يظهر بـ /version حتى نتأكد إن الميزة موجودة. */
 export const BUILD_FEATURES: string[] = [
+  'تعليقات عراقية متنوعة لكل ألعاب القياس حسب النتيجة',
   'Study With Me بواجهة مرتبة ومحادثة داخل الصف ومؤقتات شخصية',
   'قوائم أغاني مشتركة مجدولة',
   'قياس قوة الجذب والچذب وإيموجيات القياسات',
