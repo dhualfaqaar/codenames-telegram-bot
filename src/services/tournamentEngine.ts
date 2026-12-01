@@ -14,10 +14,12 @@ import {
   QUIZ_KINDS,
   QuizKind,
   ROUND_MS,
-  RESULT_MS,
   drawQuizQuestion,
   toV2
 } from './groupGamesEngine';
+
+// Tournament interludes have their own timing, independent of quiz result display.
+const RESULT_MS = 2_000;
 
 export type TournamentCapacity = 8 | 16 | 32;
 export type TournamentDiscipline = QuizKind | 'rps' | 'football';

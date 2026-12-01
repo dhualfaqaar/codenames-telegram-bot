@@ -411,7 +411,7 @@ export const TOTAL_ROUNDS = 10;
 /** مهلة كل سؤال بالثواني (15 ثانية) — اللي ما يجاوب خلالها يتحوّل السؤال تلقائياً للي بعده */
 export const ROUND_MS = 15_000;
 /** مهلة عرض نتيجة الجولة لما الكل يجاوب قبل انتهاء المهلة */
-export const RESULT_MS = 2_000;
+export const RESULT_MS = 1_800;
 
 /**
  * يهروّب رموز MarkdownV2 الخاصة حتى النص ينطبع حرفياً.
@@ -802,7 +802,7 @@ export function quizAnswer(game: QuizGame, id: string, name: string, idx: number
 
   game.status = 'result';
   game.roundDeadline = undefined;
-  game.resultDeadline = Date.now() + (game.kind === 'odd' ? 3500 : RESULT_MS);
+  game.resultDeadline = Date.now() + RESULT_MS;
   if (game.kind === 'odd') {
     const lnk = oddLinkFor(correctText);
     game.lastLine = lnk
@@ -968,7 +968,8 @@ export function quizKeyboard(game: QuizGame): any[][] {
   }
 
   if (game.status === 'result') {
-    return [[{ text: '⏳ الجولة الجاية…', callback_data: `gqv:${game.kind}:${mode}:${chatId}` }]];
+    // Show only the players' results until the next question is ready.
+    return [];
   }
 
   if (game.status === 'paused') {
