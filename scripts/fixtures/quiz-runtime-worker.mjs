@@ -30,6 +30,18 @@ export class TestBotState extends BotState {
       await self.saveBotState(bot); await self.syncAlarm(bot);
       return Response.json({ correctIdx: g.correctIdx });
     }
+    if (url.pathname === '/setup-legacy-summaries') {
+      const bot = await self.getBot(); const old = bot.exportState();
+      old.reminderSettings = Array.from({length:500}, (_,i) => [String(i+1000), {zone:'Asia/Baghdad',summary:true,summaryAt:Date.now()-1000}]);
+      await self.state.storage.put('books:seed:next-at', Date.now() + 3600000);
+      await self.stateStore.save(old);
+      await self.state.storage.setAlarm(Date.now() + 500);
+      return Response.json({ok:true});
+    }
+    if (url.pathname === '/check-legacy-summaries') {
+      const bot=await self.getBot(); await bot.processReminders(); await self.saveBotState(bot); await self.syncAlarm(bot);
+      return Response.json({settings:bot.reminderSettings.size,first:bot.reminderSettings.get('1000'),deadline:bot.getNextReminderDeadline()});
+    }
     if (url.pathname === '/setup-reminder') {
       const bot = await self.getBot();
       bot.reminders.set('testreminder', { id: 'testreminder', owner: '111', title: 'دراسة', description: '', zone: 'Asia/Baghdad', dueAt: Date.now() + 2500, days: [], hour: 12, minute: 0, repeatMinutes: 0, important: false, paused: false, done: false });

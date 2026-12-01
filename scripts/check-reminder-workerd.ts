@@ -15,6 +15,15 @@ const options: ConstructorParameters<typeof Miniflare>[0] = { modules: true, scr
 let mf = new Miniflare(options);
 const get = async (path: string) => (await mf.dispatchFetch(`https://local.test${path}`)).json() as Promise<any>;
 try {
+  assert((await get('/setup-legacy-summaries')).ok);
+  await mf.dispose(); mf = new Miniflare(options);
+  // Let the real persisted, previously scheduled alarm fire after restart.
+  await new Promise(resolve => setTimeout(resolve, 1800));
+  assert((await get('/snapshot')).alarmAttempts >= 1, 'the persisted old alarm must actually fire');
+  assert.equal(messages.length,0,'the old alarm itself must not send legacy summaries');
+  const migrated=await get('/check-legacy-summaries');
+  assert.equal(migrated.settings,500); assert.deepEqual(migrated.first,{zone:'Asia/Baghdad'}); assert.equal(migrated.deadline,null);
+  assert.equal(messages.length,0,'legacy summary settings must never send messages after a DO restart');
   assert((await get('/setup-reminder')).alarm > Date.now());
   await mf.dispose(); mf = new Miniflare(options);
   const end = Date.now() + 12000; let snap: any;

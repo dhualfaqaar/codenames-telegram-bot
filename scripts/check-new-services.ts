@@ -52,7 +52,7 @@ assert(!r.deliveryToken); assert(r.nagAt > Date.now() + 29 * 60_000);
 await press(111, `rem:done:${id}:${oldToken}`); assert(r.nagAt, 'stale done cannot clear a snoozed alert');
 r.nagAt = Date.now() - 1; await bot.processReminders(); const token = r.deliveryToken; await press(111, `rem:done:${id}:${token}`); assert(!r.nagAt); assert(r.dueAt);
 await press(111, `rem:pause:${id}`); assert(r.paused); assert.equal(bot.getNextReminderDeadline(), null); await press(111, `rem:pause:${id}`); assert(!r.paused);
-await press(111, 'rem:summary'); assert(bot.reminderSettings.get('111').summaryAt > Date.now());
+await press(111, 'rem:summary'); assert(!bot.reminderSettings.get('111')?.summary, 'stale summary button cannot enable summaries');
 await press(111, 'rem:zone'); await bot.handleReminderInput('111', 'Europe/London'); assert.equal(bot.reminderSettings.get('111').zone, 'Europe/London'); assert.equal(r.zone, 'Asia/Baghdad');
 await press(111, `rem:delete:${id}`); assert.equal(bot.reminders.size, 0);
 

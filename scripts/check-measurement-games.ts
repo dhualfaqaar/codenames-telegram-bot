@@ -30,8 +30,10 @@ const categories = await bot.buildGamesMenu('duo');
 assert(categories.keyboard.flat().some((item: any) => item.callback_data === 'hub:measure'));
 const menu = await bot.buildGamesMenu('measure');
 assert.equal(menu.text, '*ألعاب القياس*');
-assert.equal(Object.keys(MEASUREMENT_GAMES).length, 34);
+assert.equal(Object.keys(MEASUREMENT_GAMES).length, 36);
 assert.equal(MEASUREMENT_GRID_SIZE, 36);
+assert.equal(MEASUREMENT_META.beauty.mode, 'individual');
+assert.equal(MEASUREMENT_META.arrogance.mode, 'individual');
 assert.equal(MEASUREMENT_GAMES.lying, 'قياس الچذب');
 assert.equal(MEASUREMENT_META.lying.emoji, '🤥');
 assert.equal(MEASUREMENT_GAMES.attraction, 'قياس قوة الجذب');
@@ -48,9 +50,18 @@ for (const kind of Object.keys(MEASUREMENT_GAMES) as Array<keyof typeof MEASUREM
     assert.equal(new Set(choices).size, 6, `${kind} band ${low} needs varied comments`);
     assert.deepEqual(choices, Array.from({ length: 6 }, (_, i) => randomMeasurementComment(kind, high, () => (i + 0.5) / 6)));
     assert(choices.every(text => text.length > 0 && text.length <= 100 && !/[<>\n]/.test(text)));
-    assert(choices.every(text => !/النسبة (قليلة|عالية)|هالمرة النسبة|تريد|فيها/u.test(text)));
+    assert(choices.every(text => !/النسبة (قليلة|عالية)|هالمرة النسبة|فيها/u.test(text)));
     assert(choices.filter(text => /\p{Extended_Pictographic}/u.test(text)).length <= 1, 'emoji should be used sparingly');
   }
+}
+// Keep the explicitly approved and rejected phrases covered when editing copy.
+const allComments = Object.keys(MEASUREMENT_GAMES).flatMap(kind => [0, 50, 80].flatMap(value =>
+  Array.from({length: 6}, (_, i) => randomMeasurementComment(kind as keyof typeof MEASUREMENT_GAMES, value, () => (i + .5) / 6))));
+for (const rejected of ['شنو كل هذا', 'خطوة خطوة عمي', 'عود مو عبالك', 'خلص موالكم', 'جان عبالي', 'هسه هذا حب لو معرفة', 'لهلدرجة ناسيه', 'فدوة هلكد تحبون', 'الربع', 'مو بطّال', 'عاشت إيدك عالحل', 'أستاذنا الكبير']) {
+  assert(allComments.every(line => !line.includes(rejected)), `rejected copy must not return: ${rejected}`);
+}
+for (const approved of ['شني سالفة وين كاعدين بشاونطن', 'شني سالفة ماشايفين', 'جا شخليتوا لغيركم', 'اعتزلوا ماتفيدون', 'هو هذا الصديق الحقيقي']) {
+  assert(allComments.includes(approved), `approved copy must be present: ${approved}`);
 }
 assert.throws(() => randomMeasurementComment('luck', -1), RangeError);
 assert.throws(() => randomMeasurementComment('luck', 101), RangeError);

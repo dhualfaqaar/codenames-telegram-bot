@@ -150,7 +150,7 @@ interface ReminderRecord {
   retryAt?: number; deliveryToken?: string; deliveredAt?: number;
 }
 interface ReminderDraft { step: string; updatedAt: number; editId?: string; title?: string; description?: string; zone?: string; dueAt?: number; days?: number[]; repeatMinutes?: number; important?: boolean; deliveryToken?: string; }
-interface ReminderSettings { zone: string; summary: boolean; summaryAt?: number; retryAt?: number; }
+interface ReminderSettings { zone: string; }
 
 interface HeadToHeadRecord {
   players: [string, string]; wins: [number, number]; draws: number;
@@ -2059,7 +2059,10 @@ export class TelegramBotManager {
     if (Array.isArray(state.chats)) this.chats = new Map(state.chats);
     if (Array.isArray(state.headToHead)) this.headToHead = new Map(state.headToHead);
     if (Array.isArray(state.reminders)) this.reminders = new Map(state.reminders);
-    if (Array.isArray(state.reminderSettings)) this.reminderSettings = new Map(state.reminderSettings);
+    // Retire old daily summaries while preserving each user's timezone.
+    if (Array.isArray(state.reminderSettings)) this.reminderSettings = new Map(state.reminderSettings
+      .filter((entry: any) => Array.isArray(entry) && typeof entry[0] === 'string' && entry[1] && typeof entry[1].zone === 'string')
+      .map(([uid, settings]: [string, any]) => [uid, { zone: settings.zone }]));
     if (Array.isArray(state.reminderDrafts)) this.reminderDrafts = new Map(state.reminderDrafts);
     if (Array.isArray(state.pendingHeadToHead)) this.pendingHeadToHead = new Map(state.pendingHeadToHead);
     if (state.ownerId) this.ownerId = String(state.ownerId);
@@ -14183,10 +14186,9 @@ export class TelegramBotManager {
   private reminderZone(uid: string): string { return this.reminderSettings.get(uid)?.zone || 'Asia/Baghdad'; }
 
   private async reminderHome(uid: string): Promise<void> {
-    const settings = this.reminderSettings.get(uid);
     await this.sendMessage(uid, `🔔 *التذكيرات*\nالتوقيت: ${this.mdSafe(this.reminderZone(uid))}\nالتنبيه رسالة من البوت، وقد يتأخر عند تعطل الخدمة أو تيليجرام.`, [
       [{ text: '➕ تذكير جديد', callback_data: 'rem:new' }, { text: '📋 تذكيراتي', callback_data: 'rem:list' }],
-      [{ text: '🌍 تغيير التوقيت', callback_data: 'rem:zone' }, { text: settings?.summary ? '🔕 إيقاف الملخص' : '🌅 تفعيل ملخص الصباح', callback_data: 'rem:summary' }],
+      [{ text: '🌍 تغيير التوقيت', callback_data: 'rem:zone' }],
       [{ text: '🔙 الخدمات الأخرى', callback_data: 'svc:main' }]
     ]);
   }
@@ -14254,10 +14256,10 @@ export class TelegramBotManager {
     d.updatedAt = Date.now();
     if (d.step === 'zone') {
       if (!RT.validTimeZone(value)) { await this.sendMessage(uid, 'التوقيت غير معروف. اكتب مثل Asia/Baghdad أو Europe/London.'); return true; }
-      const old = this.reminderSettings.get(uid) || { zone: 'Asia/Baghdad', summary: false };
-      old.zone = value; old.summaryAt = old.summary ? this.nextSummaryAt(value, Date.now()) : undefined;
+      const old = this.reminderSettings.get(uid) || { zone: 'Asia/Baghdad' };
+      old.zone = value;
       this.reminderSettings.set(uid, old); this.reminderDrafts.delete(uid);
-      await this.sendMessage(uid, 'تم تغيير التوقيت للتذكيرات الجديدة والملخص. التذكيرات الموجودة تبقى بتوقيتها الأصلي.');
+      await this.sendMessage(uid, 'تم تغيير التوقيت للتذكيرات الجديدة. التذكيرات الموجودة تبقى بتوقيتها الأصلي.');
       await this.reminderHome(uid); return true;
     }
     const record = d.editId ? this.reminders.get(d.editId) : undefined;
@@ -14322,6 +14324,8 @@ export class TelegramBotManager {
     let draft = this.reminderDrafts.get(uid);
     if (draft && Date.now() - draft.updatedAt > 3600_000) { this.reminderDrafts.delete(uid); draft = undefined; }
     const r = arg ? this.reminders.get(arg) : undefined;
+    // Old Telegram buttons must never reactivate or schedule summaries.
+    if (op === 'summary') { await this.answerCallbackQuery(cb.id, 'تم إلغاء ملخص الصباح. تذكيراتك تبقى بوقتها.', true); return; }
     await this.answerCallbackQuery(cb.id, '');
     if (op === 'home') { await this.reminderHome(uid); return; }
     if (op === 'list') { await this.reminderList(uid); return; }
@@ -14333,11 +14337,6 @@ export class TelegramBotManager {
       await this.sendMessage(uid, 'اكتب عنوان التذكير (حتى ١٢٠ حرف). اكتب إلغاء للتراجع.'); return;
     }
     if (op === 'zone') { this.reminderDrafts.set(uid, { step: 'zone', updatedAt: Date.now() }); await this.sendMessage(uid, 'أرسل اسم المنطقة الزمنية مثل Asia/Baghdad أو Europe/London. التذكيرات الحالية تحتفظ بمنطقتها.'); return; }
-    if (op === 'summary') {
-      const settings = this.reminderSettings.get(uid) || { zone: 'Asia/Baghdad', summary: false };
-      settings.summary = !settings.summary; settings.summaryAt = settings.summary ? this.nextSummaryAt(settings.zone, Date.now()) : undefined;
-      this.reminderSettings.set(uid, settings); await this.sendMessage(uid, settings.summary ? 'تم تفعيل الملخص يومياً الساعة ٨ صباحاً بتوقيتك.' : 'تم إيقاف الملخص.'); return;
-    }
     if (op === 'skipDescription' && draft?.step === 'description' && !draft.editId) { draft.description = ''; draft.step = 'time'; await this.reminderAskTime(uid); return; }
     if (op === 'quick' && draft?.step === 'time') {
       let at: number | null = null; const now = Date.now(); const zone = draft.zone || this.reminderZone(uid);
@@ -14413,8 +14412,6 @@ export class TelegramBotManager {
       if (d.step === 'repeat') await this.reminderAskRepeat(uid);
     }
   }
-
-  private nextSummaryAt(zone: string, now: number): number | undefined { return RT.nextReminderOccurrence(now, zone, 8, 0, [0,1,2,3,4,5,6]) || undefined; }
 
   private async playlistHome(uid:string):Promise<void> {
     const lists=[...this.playlists.values()].filter(x=>PL.playlistAllowed(x,uid)).slice(0,40);
@@ -14578,7 +14575,6 @@ export class TelegramBotManager {
       if (r.paused) continue;
       for (const at of [r.dueAt, r.nagAt]) if (at) min = Math.min(min, Math.max(at, r.retryAt || 0));
     }
-    for (const s of this.reminderSettings.values()) if (s.summary && s.summaryAt) min = Math.min(min, Math.max(s.summaryAt, s.retryAt || 0));
     return Number.isFinite(min) ? min : null;
   }
 
@@ -14604,23 +14600,6 @@ export class TelegramBotManager {
         r.retryAt = undefined; r.deliveryToken = token; r.deliveredAt = now;
         if (scheduled) { r.dueAt = r.days.length ? RT.nextReminderOccurrence(now, r.zone, r.hour, r.minute, r.days) || undefined : undefined; r.done = !r.days.length; }
         r.nagAt = r.repeatMinutes ? now + r.repeatMinutes * 60_000 : undefined;
-      }
-      for (const [uid, s] of this.reminderSettings) {
-        if (processed >= 30) break;
-        if (!s.summary || !s.summaryAt || s.summaryAt > now || (s.retryAt && s.retryAt > now)) continue;
-        processed++;
-        const oldAt = s.summaryAt;
-        const list = [...this.reminders.values()].filter(r => r.owner === uid && !r.paused && r.dueAt && r.dueAt >= now && r.dueAt < now + 24 * 3600_000).sort((a,b) => a.dueAt! - b.dueAt!);
-        const lines = list.map(r => `• ${this.mdSafe(r.title.slice(0, 60))} — ${this.mdSafe(RT.formatReminderDate(r.dueAt!, r.zone))}`);
-        let body = list.length ? '' : 'ما عندك تذكيرات قادمة خلال ٢٤ ساعة.';
-        for (const [index, line] of lines.entries()) {
-          if (body.length + line.length > 3500) { body += `\n… والباقي بقائمة تذكيراتك (${lines.length - index}).`; break; }
-          body += (body ? '\n' : '') + line;
-        }
-        const sent = await this.sendMessage(uid, `🌅 *ملخص تذكيراتك*\n${body}`, undefined, 'Markdown', 10_000);
-        if (this.reminderSettings.get(uid) !== s || !s.summary || s.summaryAt !== oldAt) continue;
-        if (!sent?.ok) { s.retryAt = Date.now() + (sent?.error_code === 403 ? 6 * 3600_000 : 60_000); continue; }
-        s.retryAt = undefined; s.summaryAt = this.nextSummaryAt(s.zone, now);
       }
     } finally { this.remindersProcessing = false; }
   }
