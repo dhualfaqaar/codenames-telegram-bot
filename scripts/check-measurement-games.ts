@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { TelegramBotManager } from '../server/telegramBot';
 import { MEASUREMENT_GAMES, MEASUREMENT_META, MEASUREMENT_GRID_SIZE, renderMeasurementBoard, renderMeasurementInvitation, renderMeasurementRejection, renderMeasurementResult } from '../src/services/measurementGames';
 import { randomMeasurementComment, randomMeasurementComments } from '../src/services/measurementComments';
@@ -97,6 +98,15 @@ assert(samples('attraction', 100).some(s => /نظرات|ابتسم|انسجام|
 assert(samples('study_delay', 100).every(s => /الامتحان|الدراسة|الكتاب|الملخصات|الساعة|الفصل/.test(s)), 'تسخيت is study procrastination');
 for (const kind of Object.keys(MEASUREMENT_GAMES) as Array<keyof typeof MEASUREMENT_GAMES>) {
   assert.equal(new Set([0,50,80].flatMap(value => samples(kind, value))).size,18, `${kind} bands must contain distinct lines`);
+}
+// The review document must show exactly what a new result can display, in order.
+const reviewDocument = readFileSync('docs/تعليقات-القياس.md', 'utf8');
+for (const [kind, title] of Object.entries(MEASUREMENT_GAMES)) {
+  const section = reviewDocument.split(`## ${title}\n`)[1]?.split('\n## ')[0];
+  assert(section, `${kind} is missing from the review document`);
+  const listed = [...section.matchAll(/^- (.+)$/gm)].map(match => match[1]);
+  const actual = [0, 50, 80].flatMap(value => samples(kind as keyof typeof MEASUREMENT_GAMES, value));
+  assert.deepEqual(listed, actual, `${kind}: document and runtime comments must match exactly`);
 }
 // Existing finished results keep their persisted text rather than being regenerated.
 const saved = renderMeasurementResult({kind:'friendship',hostId:'1',guestId:'2',status:'finished',cells:[],result:[95],comments:['تعليق محفوظ سابقاً'],updatedAt:1});
