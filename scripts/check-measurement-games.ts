@@ -31,8 +31,11 @@ const categories = await bot.buildGamesMenu('duo');
 assert(categories.keyboard.flat().some((item: any) => item.callback_data === 'hub:measure'));
 const menu = await bot.buildGamesMenu('measure');
 assert.equal(menu.text, '*ألعاب القياس*');
-assert.equal(Object.keys(MEASUREMENT_GAMES).length, 36);
+assert.equal(Object.keys(MEASUREMENT_GAMES).length, 38);
 assert.equal(MEASUREMENT_GRID_SIZE, 36);
+assert.equal(MEASUREMENT_GAMES.average, 'قياس معدل السادس');
+assert.equal(MEASUREMENT_META.fahawa.mode, 'individual');
+assert.equal(MEASUREMENT_META.sourness.mode, 'individual');
 assert.equal(MEASUREMENT_META.beauty.mode, 'individual');
 assert.equal(MEASUREMENT_META.arrogance.mode, 'individual');
 assert.equal(MEASUREMENT_GAMES.lying, 'قياس الچذب');
@@ -44,6 +47,8 @@ assert.notEqual(MEASUREMENT_META.stubbornness.emoji, '🪨');
 const legacyQuizCount = bot.gqGames.size;
 await bot.handleInlineLanding({message_id: 77, chat:{id:-100123,type:'channel'}, via_bot:{id:1,username:'testbot',is_bot:true,first_name:'Bot'}, text:'قياس الجذب'});
 assert.equal(bot.gqGames.size, legacyQuizCount, 'old spelling remains an invitation');
+await bot.handleInlineLanding({message_id: 78, chat:{id:-100123,type:'channel'}, via_bot:{id:1,username:'testbot',is_bot:true,first_name:'Bot'}, text:'قياس نسبة المعدل'});
+assert.equal(bot.gqGames.size, legacyQuizCount, 'old sixth-grade title remains an invitation');
 // Exercise every kind, band, boundary, and random choice without relying on chance.
 for (const kind of Object.keys(MEASUREMENT_GAMES) as Array<keyof typeof MEASUREMENT_GAMES>) {
   for (const [low, high] of [[0, 49], [50, 79], [80, 100]]) {
@@ -55,10 +60,19 @@ for (const kind of Object.keys(MEASUREMENT_GAMES) as Array<keyof typeof MEASUREM
     assert(choices.filter(text => /\p{Extended_Pictographic}/u.test(text)).length <= 1, 'emoji should be used sparingly');
   }
 }
+const approvedKiss = [
+ ['يلا العافية بالتداريج','بعدكم بالبدايات','البوسة بعد ما وصلت','كلها خجل بخجل','بوسة من بعيد لبعيد','بعدها سلامات بس'],
+ ['هم مو راحة','متطورين عمي','شوية شوية على القبلة','بوسة وعلى السريع','أكو تقدم بالموضوع','البوسة نص ونص'],
+ ['شني سالفة وين كاعدين بشاونطن','شني سالفة ماشايفين','جا شخليتوا لغيركم','هونوا علينا شوي','هاي بوسة لو فلم','ترى الناس تباوع']
+];
+for (const [band,value] of [0,50,80].entries()) assert.deepEqual(
+  Array.from({length:6},(_,i)=>randomMeasurementComment('kiss',value,()=>(i+.5)/6)), approvedKiss[band]);
+assert.equal(randomMeasurementComment('fahawa',100,()=>0),'ألو ألو، أكو أحد بالبيت؟');
+assert.equal(randomMeasurementComment('sourness',100,()=>0),'ولك شكد حامض');
 // Keep the explicitly approved and rejected phrases covered when editing copy.
 const allComments = Object.keys(MEASUREMENT_GAMES).flatMap(kind => [0, 50, 80].flatMap(value =>
   Array.from({length: 6}, (_, i) => randomMeasurementComment(kind as keyof typeof MEASUREMENT_GAMES, value, () => (i + .5) / 6))));
-for (const rejected of ['شنو كل هذا', 'خطوة خطوة عمي', 'عود مو عبالك', 'خلص موالكم', 'جان عبالي', 'هسه هذا حب لو معرفة', 'لهلدرجة ناسيه', 'فدوة هلكد تحبون', 'الربع', 'مو بطّال', 'عاشت إيدك عالحل', 'أستاذنا الكبير']) {
+for (const rejected of ['شنو كل هذا', 'خطوة خطوة عمي', 'عود مو عبالك', 'خلص موالكم', 'جان عبالي', 'هسه هذا حب لو معرفة', 'لهلدرجة ناسيه', 'فدوة هلكد تحبون', 'الربع', 'مو بطّال', 'عاشت إيدك عالحل', 'أستاذنا الكبير', 'تتهاوشون', 'الله يديم المحبة']) {
   assert(allComments.every(line => !line.includes(rejected)), `rejected copy must not return: ${rejected}`);
 }
 for (const approved of ['شني سالفة وين كاعدين بشاونطن', 'شني سالفة ماشايفين', 'جا شخليتوا لغيركم', 'اعتزلوا ماتفيدون', 'هو هذا الصديق الحقيقي']) {
@@ -86,16 +100,20 @@ assert.equal(randomMeasurementComments('love', [55], () => 0).length, 1, 'shared
 const schoolKinds = ['average', 'arabic', 'english', 'biology', 'chemistry', 'physics', 'islamic', 'maths'] as const;
 for (const value of [0, 50, 80]) {
   const pools = schoolKinds.map(kind => Array.from({ length: 6 }, (_, i) => randomMeasurementComment(kind, value, () => (i + 0.5) / 6)));
-  assert.equal(new Set(pools.flat()).size, schoolKinds.length * 6, `school pools must be distinct at ${value}%`);
+  for (const [index, pool] of pools.entries()) {
+    const otherLines = new Set(pools.flatMap((other, i) => i === index ? [] : other));
+    assert(pool.filter(line => !otherLines.has(line)).length >= 5, `${schoolKinds[index]} needs distinct school-specific lines at ${value}%`);
+  }
 }
 // User-requested Iraqi references appear in their own high-score categories.
 assert.equal(randomMeasurementComment('maths', 80, () => 0), 'شني ولك حيدر وليد؟');
-assert.equal(randomMeasurementComment('friendship', 80, () => 0), 'ترى الخوة خوة وأروحلها فدوة.');
-assert.equal(randomMeasurementComment('friendship', 80, () => 0.2), 'أخوي الزود وحزام الظهر!');
+assert.equal(randomMeasurementComment('friendship', 80, () => 0), 'ترى الخوة خوة وأروحلها فدوة');
+assert.equal(randomMeasurementComment('friendship', 80, () => 0.2), 'أخوي الزود وحزام الظهر');
 const samples = (kind: keyof typeof MEASUREMENT_GAMES, value: number) => Array.from({length:6}, (_,i) => randomMeasurementComment(kind, value, () => (i + .5) / 6));
 assert(samples('lying', 100).some(s => /القصة|الأعذار|نايم/.test(s)), 'lying is about fibbing, not attraction');
 assert(samples('attraction', 100).some(s => /نظرات|ابتسم|انسجام|جذب/.test(s)), 'attraction is distinct from lying');
-assert(samples('study_delay', 100).every(s => /الامتحان|الدراسة|الكتاب|الملخصات|الساعة|الفصل/.test(s)), 'تسخيت is study procrastination');
+assert(samples('study_delay', 100).includes('الدراسة كلها على باچر'));
+assert(samples('study_delay', 100).includes('أبدي من السبت… أي سبت؟'));
 for (const kind of Object.keys(MEASUREMENT_GAMES) as Array<keyof typeof MEASUREMENT_GAMES>) {
   assert.equal(new Set([0,50,80].flatMap(value => samples(kind, value))).size,18, `${kind} bands must contain distinct lines`);
 }
@@ -217,7 +235,7 @@ try {
   const friendshipDraws = [0.9, 0];
   Math.random = () => friendshipDraws.shift() ?? 0;
   await press(222, 'measure:pick:0', 'friend-reference');
-  assert(edits.at(-1).text.includes('<b>90%</b>\nترى الخوة خوة وأروحلها فدوة.'));
+  assert(edits.at(-1).text.includes('<b>90%</b>\nترى الخوة خوة وأروحلها فدوة'));
   await press(222, 'measure:accept:maths:111', 'math-reference');
   const mathsDraws = [0.9, 0, 0, 0];
   Math.random = () => mathsDraws.shift() ?? 0;

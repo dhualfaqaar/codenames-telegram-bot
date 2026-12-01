@@ -975,11 +975,39 @@ function canPlayInPrivateChat(game: BotGameCard): boolean {
 }
 
 
+/** Stable IDs keep favorites valid across renamed games and restarts. */
+type FavoriteGroup = 'measure' | 'games' | 'solo' | 'interactive';
+interface FavoriteEntry { key: string; title: string; emoji: string; group: FavoriteGroup; section?: string; callback?: string; path?: string; }
+const SOLO_FAVORITES: FavoriteEntry[] = [
+  { key: 's_poet', title: 'احزر الشاعر بالخاص', emoji: '🎭', group: 'solo', callback: 'po:new' },
+  { key: 's_song', title: 'احزر الأغنية بالخاص', emoji: '🎵', group: 'solo', callback: 'sg:new' },
+  { key: 's_math', title: 'تحدي الحساب بالخاص', emoji: '🔢', group: 'solo', callback: 'ma:new' }
+];
+const INTERACTIVE_FAVORITES: FavoriteEntry[] = [
+  { key: 'i_chess', title: 'الشطرنج التفاعلي', emoji: '♟️', group: 'interactive', path: '/chess' },
+  { key: 'i_uno', title: 'أونو التفاعلية', emoji: '🃏', group: 'interactive', path: '/uno' },
+  { key: 'i_gartic', title: 'لعبة الرسم التفاعلية', emoji: '🎨', group: 'interactive', path: '/gartic' },
+  { key: 'i_poker', title: 'بوكر تكساس التفاعلية', emoji: '🃏', group: 'interactive', path: '/poker' },
+  { key: 'i_amongus', title: 'أمونغ أس التفاعلية', emoji: '🚀', group: 'interactive', path: '/amongus' },
+  { key: 'i_sudoku', title: 'سودوكو', emoji: '🔢', group: 'interactive', path: '/sudoku' },
+  { key: 'i_codenames', title: 'كود نيمز التفاعلية', emoji: '🕵️', group: 'interactive', path: '/codenames' }
+];
+const FAVORITE_CATALOG: FavoriteEntry[] = [
+  ...Object.entries(Measure.MEASUREMENT_GAMES).map(([kind, title]) => ({ key: `m_${kind}`, title, emoji: Measure.MEASUREMENT_META[kind as Measure.MeasurementKind].emoji, group: 'measure' as const, section: `measure:${kind}` })),
+  ...BOT_GAMES.map(game => ({ key: `g_${game.id}`, title: game.title, emoji: game.emoji, group: 'games' as const, section: `g:${game.id}` })),
+  ...SOLO_FAVORITES, ...INTERACTIVE_FAVORITES
+];
+const FAVORITE_BY_KEY = new Map(FAVORITE_CATALOG.map(entry => [entry.key, entry]));
+function findFavorite(key: string): FavoriteEntry | undefined { return FAVORITE_BY_KEY.get(key); }
+const FAVORITE_GROUP_LABELS: Record<FavoriteGroup, string> = { measure: 'ألعاب القياس', games: 'ألعاب القنوات والمجموعات', solo: 'الألعاب الفردية', interactive: 'الألعاب التفاعلية' };
+
 /** Everything the bot knows about one of its users. */
 interface BotUserRecord {
   id: string;
   name: string;
   username?: string;
+  /** Personal game IDs, persisted with this user, never exposed to other chats. */
+  favoriteGames?: string[];
   firstSeen: number;
   lastSeen: number;
   /** pressed /start in the private chat at least once */
@@ -1119,6 +1147,7 @@ export class TelegramBotManager {
   // Users / chats / owner dashboard
   // ---------------------------------------------------------------------
   private users: Map<string, BotUserRecord> = new Map();
+  private favoriteSaveQueue: Promise<void> = Promise.resolve();
   private headToHead = new Map<string, HeadToHeadRecord>();
   private reminders = new Map<string, ReminderRecord>();
   private reminderSettings = new Map<string, ReminderSettings>();
@@ -4505,6 +4534,39 @@ export class TelegramBotManager {
     const chatId = String(cb.message?.chat.id || cb.from.id);
     const messageId = cb.message?.message_id;
 
+    const privateOwner = cb.message?.chat.type === 'private' && String(cb.message.chat.id) === String(cb.from.id);
+    const favoriteSection = /^(?:favorites|favcatalog|favgroup|favdetail|favadd|favdel)(?::|$)/.test(section);
+    if (favoriteSection && !privateOwner) {
+      await this.answerCallbackQuery(cb.id, 'المفضلة الشخصية متاحة بالخاص فقط.', true); return;
+    }
+    const favoriteAction = /^(favadd|favdel):([a-z0-9_]+)$/.exec(section);
+    if (favoriteAction) {
+      const entry = findFavorite(favoriteAction[2]);
+      if (!entry) { await this.answerCallbackQuery(cb.id, 'ما لكيت هاي اللعبة.', true); return; }
+      // Serialize mutations and persist before reporting success. Replayed add/remove
+      // callbacks are idempotent rather than toggling unexpectedly.
+      const operation = this.favoriteSaveQueue.then(async () => {
+        const rec = this.ensureUser(cb.from.id, cb.from.first_name, cb.from.username);
+        const previous = rec.favoriteGames;
+        const current = Array.isArray(previous) ? previous.filter(key => typeof key === 'string' && /^[a-z0-9_]{1,48}$/.test(key)) : [];
+        rec.favoriteGames = favoriteAction[1] === 'favadd'
+          ? [...new Set([...current, entry.key])]
+          : current.filter(key => key !== entry.key);
+        try { if (this.reminderPersist) await this.reminderPersist(); }
+        catch (error) { rec.favoriteGames = previous; throw error; }
+      });
+      this.favoriteSaveQueue = operation.catch(() => {});
+      try { await operation; } catch {
+        await this.answerCallbackQuery(cb.id, 'ما گدرت أحفظ المفضلة، حاول مرة ثانية.', true); return;
+      }
+      const rec = this.users.get(String(cb.from.id));
+      const view = await this.buildGamesMenu(`favdetail:${entry.key}`, rec);
+      const text = await this.withBotFooter(view.text);
+      if (messageId) await this.editMessageText(chatId, messageId, text, view.keyboard);
+      else await this.sendMessage(chatId, text, view.keyboard);
+      await this.answerCallbackQuery(cb.id, favoriteAction[1] === 'favadd' ? 'انضافت للمفضلة ⭐' : 'انشالت من المفضلة'); return;
+    }
+
     const randomMatchAction = section.match(/^(match|matchcancel):([a-z_]+)$/);
     if (randomMatchAction) {
       await this.handleRandomMatchQueue(cb, randomMatchAction[2], randomMatchAction[1] === 'matchcancel');
@@ -4641,9 +4703,7 @@ export class TelegramBotManager {
 
     const view = await this.buildGamesMenu(
       section,
-      section === 'main' && cb.message?.chat.type === 'private'
-        ? this.users.get(String(cb.from.id))
-        : undefined
+      privateOwner ? this.ensureUser(cb.from.id, cb.from.first_name, cb.from.username) : undefined
     );
     const text = await this.withBotFooter(view.text);
     if (messageId) {
@@ -5310,7 +5370,7 @@ export class TelegramBotManager {
     // Measurement invitations already have their own accept/reject callbacks;
     // never turn them into a quiz just because their title contains e.g.
     // «الرياضيات». Also protect invitations published before tags were added.
-    const legacyMeasurementTitle = text.trim() === 'قياس الجذب' || Object.values(Measure.MEASUREMENT_GAMES).includes(text.trim() as typeof Measure.MEASUREMENT_GAMES[Measure.MeasurementKind]);
+    const legacyMeasurementTitle = ['قياس الجذب', 'قياس نسبة المعدل'].includes(text.trim()) || Object.values(Measure.MEASUREMENT_GAMES).includes(text.trim() as typeof Measure.MEASUREMENT_GAMES[Measure.MeasurementKind]);
     if (hiddenTag.startsWith('measure:') || (!hiddenTag && legacyMeasurementTitle)) return;
 
     const isTrnCard = hiddenTag.startsWith('trn:');
@@ -7907,6 +7967,57 @@ export class TelegramBotManager {
     const botUser = await this.getBotUsername();
     const back = [{ text: '🔙 رجوع', callback_data: 'hub:main' }];
 
+    const favoriteKeys = Array.isArray(viewer?.favoriteGames) ? viewer.favoriteGames : [];
+    const favoriteButton = (key: string) => ({
+      text: favoriteKeys.includes(key) ? '⭐ إزالة من المفضلة' : '⭐ أضف للمفضلة',
+      callback_data: `hub:${favoriteKeys.includes(key) ? 'favdel' : 'favadd'}:${key}`
+    });
+    const favoriteNav = (page: number, count: number, prefix: string) => {
+      const buttons: any[] = [];
+      if (page > 0) buttons.push({text: '⬅️ السابق', callback_data: `hub:${prefix}:${page - 1}`});
+      if ((page + 1) * 10 < count) buttons.push({text: 'التالي ➡️', callback_data: `hub:${prefix}:${page + 1}`});
+      return buttons;
+    };
+    if (section === 'favorites' || section.startsWith('favorites:')) {
+      if (!viewer) return { text: 'المفضلة الشخصية متاحة بالخاص فقط.', keyboard: [back] };
+      const entries = [...new Set(favoriteKeys)].map(findFavorite).filter((entry): entry is FavoriteEntry => Boolean(entry));
+      const requested = Number(section.split(':')[1] || 0);
+      const page = Number.isSafeInteger(requested) ? Math.min(Math.max(requested, 0), Math.max(0, Math.ceil(entries.length / 10) - 1)) : 0;
+      const keyboard = entries.slice(page * 10, page * 10 + 10).map(entry => [{ text: `${entry.emoji} ${entry.title}`, callback_data: `hub:favdetail:${entry.key}` }]);
+      const nav = favoriteNav(page, entries.length, 'favorites'); if (nav.length) keyboard.push(nav);
+      keyboard.push([{text: '➕ إضافة ألعاب', callback_data: 'hub:favcatalog'}], back);
+      return {text: entries.length ? '⭐ *ألعابك المفضلة*\nاختار لعبة حتى تفتحها أو تشيلها.' : '⭐ *ألعابك المفضلة*\nبعد ما مضيف ألعاب. اضغط إضافة ألعاب واختار اللي تحبها.', keyboard};
+    }
+    if (section === 'favcatalog') {
+      if (!viewer) return { text: 'المفضلة الشخصية متاحة بالخاص فقط.', keyboard: [back] };
+      return {text:'➕ *إضافة ألعاب للمفضلة*\nاختار نوع الألعاب:', keyboard: [
+        ...(['measure','games','solo','interactive'] as FavoriteGroup[]).map(group => [{text: FAVORITE_GROUP_LABELS[group], callback_data: `hub:favgroup:${group}:0`}]),
+        [{text:'⭐ مفضّلتي',callback_data:'hub:favorites'}]
+      ]};
+    }
+    if (section.startsWith('favgroup:')) {
+      if (!viewer) return { text: 'المفضلة الشخصية متاحة بالخاص فقط.', keyboard: [back] };
+      const [, rawGroup, rawPage] = section.split(':');
+      if (!Object.prototype.hasOwnProperty.call(FAVORITE_GROUP_LABELS, rawGroup)) return {text:'القسم غير موجود.', keyboard:[back]};
+      const group = rawGroup as FavoriteGroup;
+      const entries = FAVORITE_CATALOG.filter(entry => entry.group === group);
+      const requested = Number(rawPage || 0);
+      const page = Number.isSafeInteger(requested) ? Math.min(Math.max(requested, 0), Math.max(0, Math.ceil(entries.length / 10) - 1)) : 0;
+      const keyboard = entries.slice(page * 10, page * 10 + 10).map(entry => [{text:`${favoriteKeys.includes(entry.key) ? '⭐ ' : ''}${entry.emoji} ${entry.title}`, callback_data:`hub:favdetail:${entry.key}`}]);
+      const nav = favoriteNav(page, entries.length, `favgroup:${group}`); if (nav.length) keyboard.push(nav);
+      keyboard.push([{text:'🔙 أقسام الألعاب', callback_data:'hub:favcatalog'}]);
+      return {text:`*${FAVORITE_GROUP_LABELS[group]}*\nاختار اللعبة حتى تضيفها أو تفتحها.`,keyboard};
+    }
+    if (section.startsWith('favdetail:')) {
+      if (!viewer) return {text:'المفضلة الشخصية متاحة بالخاص فقط.', keyboard:[back]};
+      const entry = findFavorite(section.slice('favdetail:'.length));
+      if (!entry) return {text:'ما لكيت هاي اللعبة.',keyboard:[[{text:'🔙 المفضلة',callback_data:'hub:favorites'}]]};
+      const open = entry.section ? {text:'🎮 افتح اللعبة',callback_data:`hub:${entry.section}`}
+        : entry.callback ? {text:'🎮 العب',callback_data:entry.callback}
+        : {text:'🎮 افتح اللعبة التفاعلية',web_app:{url:new URL(entry.path!, this.interactiveGamesUrl).toString()}};
+      return {text:`${entry.emoji} *${entry.title}*`,keyboard:[[open],[favoriteButton(entry.key)],[{text:'🔙 المفضلة',callback_data:'hub:favorites'},{text:'➕ ألعاب',callback_data:`hub:favgroup:${entry.group}:0`}]]};
+    }
+
     if (section === 'solo') {
       return {
         text: '*الألعاب الفردية*\nاختار اللعبة:',
@@ -7938,6 +8049,7 @@ export class TelegramBotManager {
         text: `*${Measure.MEASUREMENT_META[kind].emoji} ${Measure.MEASUREMENT_GAMES[kind]}*`,
         keyboard: [
           [inlineDestinationButton('انشر اللعبة', `measure ${kind}`, true)],
+          ...(viewer ? [[favoriteButton(`m_${kind}`)]] : []),
           [{ text: 'رجوع', callback_data: 'hub:measure' }]
         ]
       };
@@ -8179,6 +8291,8 @@ export class TelegramBotManager {
         ]);
       }
 
+      if (viewer) keyboard.push([favoriteButton(`g_${game.id}`)]);
+
       // ── آخر زر (عريض): الخروج من القسم — يرجعك خطوة ──
       keyboard.push([{ text: '🔙 الخروج من القسم', callback_data: `hub:${game.category}` }]);
 
@@ -8242,6 +8356,7 @@ export class TelegramBotManager {
       { text: '🏅 المتصدرون', callback_data: 'rank:menu' },
       { text: '✨ خدمات أخرى', callback_data: 'svc:main' }
     ]);
+    if (viewer) keyboard.push([{ text: '⭐ ألعابي المفضلة', callback_data: 'hub:favorites' }]);
     if (botUser) {
       keyboard.push([
         {
