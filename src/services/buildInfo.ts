@@ -7,13 +7,14 @@
  * القاعدة: كل PR يغيّر `BUILD_TAG`. و`/version` بالبوت و`GET /version`
  * بالـWorker يعرضونه مع وقت أول تشغيل لهذي النسخة.
  */
-export const BUILD_TAG = '2026-10-20-who-knows-replies-v95';
+export const BUILD_TAG = '2026-10-20-quiz-timer-recovery-v96';
 
 /** بصمة واجهة الألعاب، وليست نقطة دخول Worker مستقلة. */
 export const INTERACTIVE_APP_BUILD = '2026-10-20-amongus-lobby-solo-v73';
 
 /** ملخّص اللي بهذي النسخة — يظهر بـ /version حتى نتأكد إن الميزة موجودة. */
 export const BUILD_FEATURES: string[] = [
+  'تعافي مؤقتات ألعاب الأسئلة وإعادة تحديث اللوحة',
   'احتساب الرد على سؤال منو يعرف الثاني بالخاص',
   'صياغة نتائج القياس الفردية وتعليقات مختلفة لكل لاعب',
   'روابط أسماء اللاعبين بدعوات القياس ويوزر قارئ الهمسة العامة',

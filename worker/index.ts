@@ -216,6 +216,9 @@ export class BotState {
   // Serialize state writes, and remember failed writes for the next opportunity.
   private stateSaveQueue: Promise<void> = Promise.resolve();
   private stateSavePending = false;
+  // Scheduling can be requested by overlapping updates and the alarm itself.
+  // Calculate deadlines inside the queue, not before waiting for storage.
+  private alarmSyncQueue: Promise<void> = Promise.resolve();
 
   private async saveBotState(bot: TelegramBotManager): Promise<void> {
     this.stateSavePending = true;
@@ -302,6 +305,12 @@ export class BotState {
 
   /** يضبط منبّه الـ Durable Object لأقرب مؤقت لعبة أو فحص متابعة الفرق كل 10 ثوانٍ. */
   private async syncAlarm(bot: TelegramBotManager): Promise<void> {
+    const sync = this.alarmSyncQueue.then(() => this.syncAlarmNow(bot));
+    this.alarmSyncQueue = sync.catch(() => {});
+    await sync;
+  }
+
+  private async syncAlarmNow(bot: TelegramBotManager): Promise<void> {
     try {
       const deadlines: number[] = [];
       const nextQuizAt = bot.getNextQuizDeadline();

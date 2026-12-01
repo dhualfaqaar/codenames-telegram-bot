@@ -1138,6 +1138,8 @@ export class TelegramBotManager {
   /** ✊✋✌️ مباريات حجرة ورقة مقص بالقنوات (Key: chatId) */
   private rpsGames: Map<string, RPS.RPSGame> = new Map();
   private gqGames: Map<string, GG.QuizGame> = new Map();
+  // Prevent delayed Telegram edits from repainting an older quiz state last.
+  private quizPaintQueues = new WeakMap<GG.QuizGame, Promise<void>>();
   private mmGames: Map<string, GG.MMGame> = new Map();
   /** 🎵 جولات خمّن الأغنية (Key: user id) */
   private song: Map<string, Song.SongRound> = new Map();
@@ -5544,6 +5546,14 @@ export class TelegramBotManager {
     let earliest = Infinity;
     const now = Date.now();
     for (const g of this.gqGames.values()) {
+      if (this.quizPaintQueues.has(g)) {
+        earliest = Math.min(earliest, now + 1_000);
+        continue;
+      }
+      if (g.boardRetryAt !== undefined) {
+        if (g.boardRetryAt < earliest) earliest = g.boardRetryAt;
+        continue;
+      }
       if (g.status === 'playing') {
         const d = g.roundDeadline ?? (g.roundDeadline = now + GG.ROUND_MS);
         if (d < earliest) earliest = d;
@@ -5703,6 +5713,28 @@ export class TelegramBotManager {
   /** ينقل الجولات المنتهية تلقائياً للسؤال اللي بعده (بعد 15 ثانية أو بعد شاشة النتيجة القصيرة) */
   public async processQuizTimers(): Promise<void> {
     const now = Date.now();
+    for (const g of Array.from(this.gqGames.values())) {
+      try {
+        if (this.quizPaintQueues.has(g)) continue;
+        if (g.boardRetryAt !== undefined) {
+          if (now >= g.boardRetryAt) await this.paintQuiz(g);
+          continue;
+        }
+        const roundExpired = g.status === 'playing' && g.roundDeadline !== undefined && now >= g.roundDeadline;
+        const resultExpired = g.status === 'result' && g.resultDeadline !== undefined && now >= g.resultDeadline;
+        if (!roundExpired && !resultExpired) continue;
+
+        const adv = GG.quizAdvance(g);
+        if (adv.over) this.recordGroupQuizFinish(g);
+        await this.paintQuiz(g);
+      } catch (error) {
+        console.error('Quiz timer failed', g.kind, String((error as Error)?.name || 'Error'));
+        // A corrupt or temporarily failing game must not starve other timers.
+        g.boardRetryCount = (g.boardRetryCount || 0) + 1;
+        g.boardRetryAt = Date.now() + Math.min(300_000, 2_000 * 2 ** Math.min(g.boardRetryCount - 1, 8));
+      }
+    }
+
     // ⏱️ كود نيمز: تحديث لوحة العدّ كل 15 ثانية، وتمرير الدور بعد دقيقتين دون رسائل خاصة تلقائية.
     for (const game of Array.from(this.games.values())) {
       // لا نُحيي لوبي/مباراة قديمة: بعد 24 ساعة نوقفها بصمت.
@@ -5740,18 +5772,6 @@ export class TelegramBotManager {
         this.games.set(game.id, game);
         await this.updateTelegramGameBoard(game.id, game, game.messageId);
       }
-    }
-
-    for (const g of Array.from(this.gqGames.values())) {
-      const roundExpired = g.status === 'playing' && g.roundDeadline !== undefined && now >= g.roundDeadline;
-      const resultExpired = g.status === 'result' && g.resultDeadline !== undefined && now >= g.resultDeadline;
-      if (!roundExpired && !resultExpired) continue;
-
-      const adv = GG.quizAdvance(g);
-      if (adv.over) {
-        this.recordGroupQuizFinish(g);
-      }
-      await this.paintQuiz(g);
     }
 
     for (const mf of Array.from(this.mafiaGames.values())) {
@@ -6229,43 +6249,85 @@ export class TelegramBotManager {
     }
   }
 
-  /** يعيد رسم لوحة لعبة جماعية — بنفس الرسالة إن كانت عادية، أو بمعرّف الإنلاين إن كانت أصلها تحويل */
-  private async paintQuiz(game: GG.QuizGame) {
+  /** Serialize quiz board updates; failed edits remain retryable after restart. */
+  private async paintQuiz(game: GG.QuizGame): Promise<void> {
+    const previous = this.quizPaintQueues.get(game) || Promise.resolve();
+    const run = previous.catch(() => {}).then(async () => {
+      const retrying = game.boardRetryAt !== undefined;
+      const startedAt = Date.now();
+      const deadline = game.status === 'playing' ? game.roundDeadline : game.status === 'result' ? game.resultDeadline : undefined;
+      const remainingBeforeEdit = deadline === undefined ? undefined : Math.max(1_000, deadline - startedAt);
+      let delivered = false;
+      try {
+        delivered = await this.paintQuizOnce(game);
+      } catch (error) {
+        console.error('Quiz board update failed', game.kind, String((error as Error)?.name || 'Error'));
+      }
+      if (delivered) {
+        const remaining = retrying ? Math.max(1_000, game.boardRetryRemaining || 0) : remainingBeforeEdit;
+        if (remaining !== undefined) {
+          if (game.status === 'playing') game.roundDeadline = Date.now() + remaining;
+          if (game.status === 'result') game.resultDeadline = Date.now() + remaining;
+        }
+        delete game.boardRetryAt;
+        delete game.boardRetryCount;
+        delete game.boardRetryRemaining;
+      } else {
+        const now = Date.now();
+        if (!retrying) game.boardRetryRemaining = remainingBeforeEdit;
+        game.boardRetryCount = (game.boardRetryCount || 0) + 1;
+        game.boardRetryAt = now + Math.min(300_000, 2_000 * 2 ** Math.min(game.boardRetryCount - 1, 8));
+        console.warn('Quiz board delivery deferred', game.kind, game.boardRetryCount);
+      }
+      this.scheduleLocalQuizTimer();
+    });
+    this.quizPaintQueues.set(game, run);
+    try { await run; } finally {
+      if (this.quizPaintQueues.get(game) === run) this.quizPaintQueues.delete(game);
+    }
+  }
+
+  private async paintQuizOnce(game: GG.QuizGame): Promise<boolean> {
     this.rememberInlineGame(game, `gq ${game.speedMode ? 'speed ' : ''}${game.kind}`);
     const text = await this.withBotFooter(GG.renderQuiz(game), true);
     const isCarPhotoRound = game.kind === 'cars' && game.status !== 'lobby' && !game.inlineMessageId && !game.privateMatch;
     const kb = isCarPhotoRound ? [] : withReplay(GG.quizKeyboard(game), `gq ${game.speedMode ? 'speed ' : ''}${game.kind}`, game.status === 'game_over');
+    const ok = (response: any) => Boolean(response?.ok || String(response?.description || '').includes('not modified'));
     if (game.privateMatch) {
+      let allDelivered = true;
       for (const player of game.players) {
         if (player.dmMessageId) {
           const edited = await this.editMessageText(player.id, player.dmMessageId, text, kb, 'MarkdownV2');
-          if (edited?.ok || String(edited?.description || '').includes('not modified')) continue;
+          if (ok(edited)) continue;
+          // Do not duplicate messages on rate limits, network errors or transient failures.
+          if (!/message to edit not found/i.test(String(edited?.description || ''))) {
+            allDelivered = false;
+            continue;
+          }
         }
         const sent = await this.sendMessage(player.id, text, kb, 'MarkdownV2');
-        if (sent?.result?.message_id) player.dmMessageId = sent.result.message_id;
+        if (sent?.ok && sent?.result?.message_id) player.dmMessageId = sent.result.message_id;
+        else allDelivered = false;
       }
       this.gqGames.set(game.chatId, game);
-      return;
+      return allDelivered;
     }
     if (game.messageId) {
       const res = await this.editMessageText(game.chatId, game.messageId, text, kb, 'MarkdownV2');
-      if (res?.ok || String(res?.description || '').includes('not modified')) {
+      if (ok(res)) {
         if (isCarPhotoRound && !(await this.paintCarQuizPhoto(game))) {
-          await this.editMessageText(game.chatId, game.messageId, text, withReplay(GG.quizKeyboard(game), `gq ${game.speedMode ? 'speed ' : ''}${game.kind}`, game.status === 'game_over'), 'MarkdownV2');
+          const fallback = await this.editMessageText(game.chatId, game.messageId, text, withReplay(GG.quizKeyboard(game), `gq ${game.speedMode ? 'speed ' : ''}${game.kind}`, game.status === 'game_over'), 'MarkdownV2');
+          return ok(fallback);
         }
-        return;
+        return true;
       }
     }
     if (game.inlineMessageId) {
       const res = await this.editInlineMessageText(game.inlineMessageId, text, kb, 'MarkdownV2');
-      if (res?.ok || String(res?.description || '').includes('not modified')) {
-        if (isCarPhotoRound && !(await this.paintCarQuizPhoto(game))) {
-          await this.editInlineMessageText(game.inlineMessageId, text, withReplay(GG.quizKeyboard(game), `gq ${game.speedMode ? 'speed ' : ''}${game.kind}`, game.status === 'game_over'), 'MarkdownV2');
-        }
-        return;
-      }
+      if (ok(res)) return true;
     }
-    if (isCarPhotoRound) await this.paintCarQuizPhoto(game);
+    if (!game.messageId && !game.inlineMessageId) return true;
+    return false;
   }
 
   /** يعرض سؤال السيارات كصورة حقيقية مع أزرار الخيارات، ويحدّث نفس الصورة بين الجولات. */
@@ -6407,9 +6469,21 @@ export class TelegramBotManager {
       this.gqGames.set(cbChatId, game);
     }
 
-    // زر وهمي «الجولة الجاية…» — ما يسوي شي
+    // A tap on an overdue result can also wake a missed alarm.
     if (op === 'gqv') {
       await this.answerCallbackQuery(cb.id, '');
+      if (!this.quizPaintQueues.has(game) &&
+          ((game.boardRetryAt !== undefined && game.boardRetryAt <= Date.now()) ||
+           (game.boardRetryAt === undefined && game.status === 'result' && (game.resultDeadline || 0) <= Date.now()))) {
+        await this.processQuizTimers();
+      }
+      return;
+    }
+
+    // Old buttons must not answer a question that hasn't reached the board yet.
+    if ((game.boardRetryAt !== undefined || this.quizPaintQueues.has(game)) &&
+        (op === 'gqa' || op === 'gqskip' || op === 'gqs' || op === 'gqr')) {
+      await this.answerCallbackQuery(cb.id, '⏳ دا نحدّث لوحة اللعبة، جرّب بعد شوي');
       return;
     }
 

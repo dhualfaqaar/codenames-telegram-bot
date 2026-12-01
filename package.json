@@ -68,7 +68,8 @@
     "test:amongus:lobby-browser": "node scripts/check-amongus-lobby-browser.mjs",
     "test:inline": "tsx scripts/check-inline-whisper-replay.ts",
     "test:whisper-cards": "tsx scripts/check-whisper-cards.ts",
-    "test:who-knows-replies": "tsx scripts/check-who-knows-replies.ts"
+    "test:who-knows-replies": "tsx scripts/check-who-knows-replies.ts",
+    "test:quiz-timers": "tsx scripts/check-quiz-timers.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
