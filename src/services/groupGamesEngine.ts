@@ -527,6 +527,10 @@ export interface QuizGame {
   photoMessageId?: number;
   /** موعد الانتقال التلقائي بعد شاشة النتيجة القصيرة */
   resultDeadline?: number;
+  /** Pending Telegram board delivery; optional for games saved by old builds. */
+  boardRetryAt?: number;
+  boardRetryCount?: number;
+  boardRetryRemaining?: number;
   rewarded?: boolean;
   createdAt: number;
 }
