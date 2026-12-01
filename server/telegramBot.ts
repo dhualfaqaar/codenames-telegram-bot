@@ -14580,7 +14580,7 @@ export class TelegramBotManager {
       try {if(this.reminderPersist)await this.reminderPersist();}catch(e){run.status='waiting';run.nextAt=Date.now()+10000;throw e;}
       if(run.status!=='sending')return;
       let response:any; let unknown=false;
-      try {const r=await fetch(`https://api.telegram.org/bot${this.token}/sendAudio`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:run.chatId,audio:track.fileId,reply_markup:{inline_keyboard:[[{text:'⏹ إيقاف نشر القائمة',callback_data:`pl:stop:${run.id}`}]]}}),signal:AbortSignal.timeout(25000)});response=await r.json();if((response?.ok!==true&&response?.ok!==false)||(!r.ok&&response?.ok!==false))unknown=true;}catch{unknown=true;}
+      try {const r=await fetch(`https://api.telegram.org/bot${this.token}/sendAudio`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:run.chatId,audio:track.fileId,reply_markup:{inline_keyboard:[[{text:'⏹ إيقاف نشر القائمة',callback_data:`pl:stop:${run.id}`}]]}}),signal:AbortSignal.timeout(25000)});response=await r.json();if(r.status>=500||(response?.ok!==true&&response?.ok!==false)||(!r.ok&&response?.ok!==false))unknown=true;}catch{unknown=true;}
       if(run.status!=='sending')return; // A stop during an in-flight network call prevents subsequent songs.
       if(unknown) {run.status='stopped';if(this.reminderPersist)await this.reminderPersist();await this.sendMessage(run.starter,'⚠️ نتيجة إرسال الأغنية غير مؤكدة؛ أوقفت البقية حتى ما تتكرر. افحص المحادثة.');return;}
       if(!response?.ok){
