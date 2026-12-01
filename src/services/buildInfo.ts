@@ -7,14 +7,14 @@
  * القاعدة: كل PR يغيّر `BUILD_TAG`. و`/version` بالبوت و`GET /version`
  * بالـWorker يعرضونه مع وقت أول تشغيل لهذي النسخة.
  */
-export const BUILD_TAG = '2026-10-20-study-navigation-v104';
+export const BUILD_TAG = '2026-10-20-study-room-design-v105';
 
 /** بصمة واجهة الألعاب، وليست نقطة دخول Worker مستقلة. */
-export const INTERACTIVE_APP_BUILD = '2026-10-20-study-navigation-v75';
+export const INTERACTIVE_APP_BUILD = '2026-10-20-study-room-design-v76';
 
 /** ملخّص اللي بهذي النسخة — يظهر بـ /version حتى نتأكد إن الميزة موجودة. */
 export const BUILD_FEATURES: string[] = [
-  'Study With Me بواجهة مقسمة وصف مستقل ومؤقتات شخصية',
+  'Study With Me بواجهة مرتبة ومحادثة داخل الصف ومؤقتات شخصية',
   'قوائم أغاني مشتركة مجدولة',
   'قياس قوة الجذب والچذب وإيموجيات القياسات',
   'تذكيرات خاصة متكررة وسجل مواجهات ثنائية',
