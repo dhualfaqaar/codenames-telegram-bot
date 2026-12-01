@@ -5719,6 +5719,29 @@ export class TelegramBotManager {
     }
   }
 
+  /** Identify a just-closed quiz from its callback, without exposing player data. */
+  public quizResultWakeForUpdate(update: any): { chatId: string; createdAt: number; round: number; deadline: number } | null {
+    const cb = update?.callback_query;
+    const data = String(cb?.data || '');
+    if (!data.startsWith('gqa:') && !data.startsWith('gqskip:')) return null;
+    const target = data.split(':').at(-1) || '';
+    const game = this.gqGames.get(target) || (cb?.inline_message_id
+      ? Array.from(this.gqGames.values()).find(g => g.inlineMessageId === cb.inline_message_id)
+      : undefined);
+    if (!game || game.status !== 'result' || game.boardRetryAt !== undefined || game.resultDeadline === undefined) return null;
+    return { chatId: game.chatId, createdAt: game.createdAt, round: game.round, deadline: game.resultDeadline };
+  }
+
+  /** Fallback handoff for the same result only; never skip a newer round. */
+  public async processQuizResultWake(wake: { chatId: string; createdAt: number; round: number; deadline: number }): Promise<boolean> {
+    const game = this.gqGames.get(wake.chatId);
+    if (!game || game.createdAt !== wake.createdAt || game.round !== wake.round || game.status !== 'result' ||
+        game.resultDeadline !== wake.deadline || game.boardRetryAt !== undefined ||
+        this.quizPaintQueues.has(game) || Date.now() < wake.deadline) return false;
+    await this.processOneQuizTimer(game, Date.now());
+    return true;
+  }
+
   private async processOneQuizTimer(g: GG.QuizGame, now: number): Promise<void> {
     try {
       if (this.quizPaintQueues.has(g)) return;

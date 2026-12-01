@@ -17,6 +17,8 @@ export class TestBotState extends BotState {
     const url = new URL(request.url);
     const self = this;
     if (url.pathname === '/setup' || url.pathname === '/setup-inline') {
+      if (url.searchParams.get('handoff') === '1') delete self.scheduleQuizResultHandoff;
+      else self.scheduleQuizResultHandoff = () => {};
       const bot = await self.getBot();
       bot.avatarDeliveredV2 = true; bot.commandsSyncVer = 3;
       const isInline = url.pathname === '/setup-inline';

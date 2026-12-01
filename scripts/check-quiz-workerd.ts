@@ -116,5 +116,30 @@ try {
   assert.equal(retrySnap.game.round, 2);
   await mf.dispose(); mf = new Miniflare(options);
   assert.equal((await get('/snapshot')).game.round, 2, 'retry persisted transition across restart');
-  console.log('Real workerd Durable Object alarm, failed-save retry, restart, cron and Telegram callbacks passed (Telegram mocked).');
+  // An independent result handoff progresses even if the durable alarm was
+  // lost after the result was displayed, without a user tap or cron.
+  const handoff = await get('/setup?handoff=1');
+  await press(11, 111, `gqa:${handoff.correctIdx}:dialects:normal:-1001234`);
+  await press(12, 222, `gqa:${handoff.correctIdx}:dialects:normal:-1001234`);
+  const result = await get('/snapshot');
+  assert.equal(result.game.status, 'result');
+  const handoffAttempts = result.alarmAttempts;
+  await get('/forget-alarm');
+  // No polling/requests to keep the object awake during the result pause.
+  await new Promise(resolve => setTimeout(resolve, 3000));
+  const handoffSnap = await get('/snapshot');
+  assert.equal(handoffSnap.alarmAttempts, handoffAttempts, 'no alarm or manual tap triggered the handoff');
+  assert.equal(handoffSnap.game.round, 2, JSON.stringify(handoffSnap));
+  assert.equal(handoffSnap.game.status, 'playing');
+  await mf.dispose(); mf = new Miniflare(options);
+  assert.equal((await get('/snapshot')).game.round, 2, 'handoff persisted across restart');
+  // The alarm and fallback racing for the same result must not skip a round.
+  const raced = await get('/setup?handoff=1');
+  await press(13, 111, `gqa:${raced.correctIdx}:dialects:normal:-1001234`);
+  await press(14, 222, `gqa:${raced.correctIdx}:dialects:normal:-1001234`);
+  await new Promise(resolve => setTimeout(resolve, 3000));
+  assert.equal((await get('/snapshot')).game.round, 2);
+  await new Promise(resolve => setTimeout(resolve, 1200));
+  assert.equal((await get('/snapshot')).game.round, 2, 'alarm and handoff must not double advance');
+  console.log('Real workerd Durable Object alarm, failed-save retry, restart, cron, lost-alarm handoff and Telegram callbacks passed (Telegram mocked).');
 } finally { await mf.dispose(); await rm(disk, { recursive: true, force: true }); }

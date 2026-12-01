@@ -336,6 +336,22 @@ export class BotState {
     }
   }
 
+  /** Short independent handoff while the webhook is still active. The durable
+   * alarm remains the fallback if this object restarts before the timer fires. */
+  private scheduleQuizResultHandoff(bot: TelegramBotManager, update: unknown): void {
+    if (typeof this.state.waitUntil !== 'function') return;
+    const wake = bot.quizResultWakeForUpdate(update);
+    if (!wake) return;
+    const work = (async () => {
+      const delay = Math.max(0, wake.deadline - Date.now() + 25);
+      await new Promise(resolve => setTimeout(resolve, delay));
+      if (!(await bot.processQuizResultWake(wake))) return;
+      await this.saveBotState(bot);
+      await this.syncAlarm(bot);
+    })().catch(error => logRuntimeFailure('BOT_QUIZ_RESULT_HANDOFF_FAILED', error, this.env));
+    this.state.waitUntil(work);
+  }
+
   async alarm(): Promise<void> {
     const bot = await this.getBot();
     // Compare serialized snapshots, not mutable object references, before persisting.
@@ -514,6 +530,7 @@ export class BotState {
       console.error('Failed to persist state:', e);
     }
 
+    this.scheduleQuizResultHandoff(bot, update);
     await this.syncAlarm(bot);
 
     return new Response('ok');

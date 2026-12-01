@@ -109,6 +109,28 @@ try {
   await wake.handleGroupQuizCb(callback, 'gqv:dialects:normal:-1009876');
   assert.equal(old.round, 2);
 
+  // The short handoff is tied to the exact result, and cannot skip a new round
+  // when the real alarm or a manual wake already processed it.
+  const hb = bot(), hg = game('dialects'); hb.gqGames.set(hg.chatId, hg);
+  hb.editMessageText = async () => ok;
+  const update = { callback_query: { data: `gqa:0:dialects:normal:${hg.chatId}` } };
+  assert.equal(hb.quizResultWakeForUpdate(update), null);
+  finish(hg);
+  const token = hb.quizResultWakeForUpdate(update);
+  assert(token);
+  assert.equal(await hb.processQuizResultWake(token), false); // never before result deadline
+  now = token.deadline;
+  assert.equal(await hb.processQuizResultWake(token), true);
+  assert.equal(hg.round, 2);
+  assert.equal(await hb.processQuizResultWake(token), false); // competing alarm/wakeup
+  assert.equal(hg.round, 2);
+  const stale = game('dialects'); stale.createdAt = token.createdAt + 1; finish(stale);
+  hb.gqGames.set(stale.chatId, stale);
+  assert.equal(await hb.processQuizResultWake(token), false); // replaced game
+  const inl = game('dialects', 'gq_i_abc'); delete inl.messageId; inl.inlineMessageId = 'test-inline';
+  hb.gqGames.set(inl.chatId, inl); finish(inl);
+  assert.equal(hb.quizResultWakeForUpdate({ callback_query: { data: 'gqa:0:dialects:normal:auto', inline_message_id: 'test-inline' } }).chatId, inl.chatId);
+
   // A slow successful delivery must not consume the next question's 15 seconds.
   const slow = bot(), sg = game('dialects'); slow.gqGames.set(sg.chatId, sg);
   slow.editMessageText = async () => { now += 20_000; return ok; };
