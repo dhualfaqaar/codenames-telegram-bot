@@ -35,7 +35,9 @@ export const MEASUREMENT_GAMES = {
   honesty: 'قياس الصراحة',
   lying: 'قياس الچذب',
   attraction: 'قياس قوة الجذب',
-  shyness: 'قياس الخجل'
+  shyness: 'قياس الخجل',
+  beauty: 'قياس الجمال',
+  arrogance: 'قياس التكبر'
 } as const;
 
 export type MeasurementKind = keyof typeof MEASUREMENT_GAMES;
@@ -78,7 +80,9 @@ export const MEASUREMENT_META: Record<MeasurementKind, { emoji: string; label: s
   honesty: { emoji: '🗣️', label: 'الصراحة', mode: 'individual' },
   lying: { emoji: '🤥', label: 'الچذب', mode: 'individual' },
   attraction: { emoji: '🧲', label: 'قوة الجذب', mode: 'shared' },
-  shyness: { emoji: '😊', label: 'الخجل', mode: 'individual' }
+  shyness: { emoji: '😊', label: 'الخجل', mode: 'individual' },
+  beauty: { emoji: '✨', label: 'الجمال', mode: 'individual' },
+  arrogance: { emoji: '😎', label: 'التكبر', mode: 'individual' }
 };
 
 export interface MeasurementGame {

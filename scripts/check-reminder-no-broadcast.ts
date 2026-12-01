@@ -1,0 +1,48 @@
+import assert from 'node:assert/strict';
+import { TelegramBotManager } from '../server/telegramBot';
+
+// Old state simulates previously enabled summaries, including expired and retried ones.
+const previous: any = new TelegramBotManager('TEST:TOKEN', '111', true).exportState();
+previous.users = Array.from({length: 1000}, (_, i) => [String(i + 1000), {id:String(i + 1000),name:'شخص',started:true}]);
+previous.reminderSettings = Array.from({length:1000}, (_,i) => [String(i+1000), {zone:i === 0 ? 'Europe/London' : 'Asia/Baghdad',summary:true,summaryAt:Date.now()-60000,retryAt:Date.now()-1000}]);
+const bot: any = new TelegramBotManager('TEST:TOKEN','111',true);
+bot.importState(previous);
+const sent: Array<{uid:string,text:string,keyboard?:any[][]}> = []; const answers: string[] = [];
+bot.sendMessage = async (uid: string,text: string,keyboard?:any[][]) => {sent.push({uid,text,keyboard});return {ok:true,result:{message_id:1}}};
+bot.answerCallbackQuery = async (_id: string,text: string) => {answers.push(text);return {ok:true}};
+assert.equal(bot.reminderSettings.get('1000').zone,'Europe/London');
+assert.equal(bot.reminderSettings.get('1000').summary,undefined);
+assert.equal(bot.getNextReminderDeadline(),null,'legacy summaries cannot schedule alarms');
+await bot.processReminders();
+assert.equal(sent.length,0,'neither empty nor enabled legacy summaries send any message to any user');
+const oldButton = {id:'cb',from:{id:1000,first_name:'مستخدم'},message:{message_id:1,chat:{id:1000,type:'private'}}};
+await bot.handleReminderCallback(oldButton,'rem:summary'); await bot.handleReminderCallback(oldButton,'rem:summary');
+assert(answers.every(x => /إلغاء ملخص الصباح/.test(x)));
+assert.equal(sent.length,0,'old buttons must only show a callback alert');
+assert.equal(bot.getNextReminderDeadline(),null);
+await bot.reminderHome('1000');
+assert(!sent.at(-1)?.text.includes('ملخص'));
+assert(!sent.at(-1)?.keyboard?.flat().some((button:any) => button.callback_data === 'rem:summary' || /ملخص/.test(button.text))); 
+// Mixed upgrade: the old settings are retired without changing saved reminders or zones.
+const mixed = structuredClone(previous);
+const due = Date.now() + 86_400_000;
+mixed.reminders = [['future', {id:'future',owner:'1000',title:'تذكير محفوظ',description:'وصف',zone:'Europe/London',dueAt:due,days:[1,3],hour:18,minute:30,repeatMinutes:15,important:true,paused:false,done:false}]];
+const migrated: any = new TelegramBotManager('TEST:TOKEN','111',true); migrated.importState(mixed);
+assert.deepEqual(migrated.exportState().reminders, mixed.reminders);
+assert.equal(migrated.getNextReminderDeadline(), due, 'legacy summaries must not supersede the saved reminder deadline');
+assert.equal(migrated.reminderSettings.get('1000').zone,'Europe/London');
+const state = bot.exportState();
+assert(state.reminderSettings.every(([,setting]:any) => setting.zone && !('summary' in setting) && !('summaryAt' in setting)));
+const restarted: any = new TelegramBotManager('TEST:TOKEN','111',true); restarted.importState(state);
+restarted.sendMessage = bot.sendMessage;
+sent.length=0;
+await restarted.processReminders(); assert.equal(sent.length,0,'restart must not resurrect old summaries');
+const now=Date.now();
+restarted.reminders.set('owned', {id:'owned',owner:'1000',title:'مذاكرتي',description:'',zone:'Europe/London',dueAt:now+60000,days:[],hour:0,minute:0,repeatMinutes:0,important:false,paused:false,done:false});
+restarted.reminders.set('paused', {id:'paused',owner:'1001',title:'متوقف',description:'',zone:'Asia/Baghdad',dueAt:now-1000,days:[],hour:0,minute:0,repeatMinutes:0,important:false,paused:true,done:false});
+await restarted.processReminders(); assert.equal(sent.length,0,'future and paused reminders are not sent');
+restarted.reminders.get('owned').dueAt=Date.now()-1;
+await restarted.processReminders();
+assert.equal(sent.length,1); assert.equal(sent[0].uid,'1000'); assert.match(sent[0].text,/مذاكرتي/);
+await restarted.processReminders(); assert.equal(sent.length,1,'a completed one-off is not resent');
+console.log('No broadcasts: 1000 legacy summary settings, stale buttons, restart, due-only delivery, pause and owner isolation passed (Telegram mocked).');
