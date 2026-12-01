@@ -30,6 +30,25 @@ export class TestBotState extends BotState {
       await self.saveBotState(bot); await self.syncAlarm(bot);
       return Response.json({ correctIdx: g.correctIdx });
     }
+    if (url.pathname === '/favorites-setup-old') {
+      const bot=await self.getBot();
+      bot.avatarDeliveredV2=true; bot.commandsSyncVer=3;
+      const u=bot.ensureUser(111,'قديم'); u.started=true;
+      bot.reminders.set('keep', {id:'keep',owner:'111',title:'دراسة',description:'',zone:'Asia/Baghdad',dueAt:Date.now()+86400000,days:[],hour:12,minute:0,repeatMinutes:0,important:false,paused:false,done:false});
+      await self.state.storage.put('books:seed:next-at', Date.now()+3600000);
+      await self.saveBotState(bot);
+      return Response.json({ok:true});
+    }
+    if (url.pathname === '/favorites-press') {
+      const bot=await self.getBot();
+      const user=Number(url.searchParams.get('user')||'111'), section=url.searchParams.get('section')||'favorites';
+      await bot.handleGamesMenu({id:'favorite-callback',from:{id:user,first_name:'مستخدم'},message:{message_id:7,chat:{id:user,type:'private'}}},section);
+      return Response.json({ok:true});
+    }
+    if (url.pathname === '/favorites-snapshot') {
+      const bot=await self.getBot();
+      return Response.json({first:bot.users.get('111'),second:bot.users.get('222'),reminder:bot.reminders.get('keep')});
+    }
     if (url.pathname === '/setup-legacy-summaries') {
       const bot = await self.getBot(); const old = bot.exportState();
       old.reminderSettings = Array.from({length:500}, (_,i) => [String(i+1000), {zone:'Asia/Baghdad',summary:true,summaryAt:Date.now()-1000}]);

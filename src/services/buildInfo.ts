@@ -7,13 +7,15 @@
  * القاعدة: كل PR يغيّر `BUILD_TAG`. و`/version` بالبوت و`GET /version`
  * بالـWorker يعرضونه مع وقت أول تشغيل لهذي النسخة.
  */
-export const BUILD_TAG = '2026-10-20-reminder-measurement-v107';
+export const BUILD_TAG = '2026-10-20-favorites-measurements-v108';
 
 /** بصمة واجهة الألعاب، وليست نقطة دخول Worker مستقلة. */
 export const INTERACTIVE_APP_BUILD = '2026-10-20-study-room-design-v76';
 
 /** ملخّص اللي بهذي النسخة — يظهر بـ /version حتى نتأكد إن الميزة موجودة. */
 export const BUILD_FEATURES: string[] = [
+  'مفضلة شخصية للألعاب والقياسات والألعاب التفاعلية',
+  'ردود قياس فكاهية ومعدل السادس والفهاوة والحموضة',
   'تعليقات قياس جديدة وإضافة قياس الجمال والتكبر',
   'إلغاء ملخص التذكيرات والاكتفاء بالتذكيرات المنشأة',
   'Study With Me بواجهة مرتبة ومحادثة داخل الصف ومؤقتات شخصية',

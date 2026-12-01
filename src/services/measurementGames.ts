@@ -12,7 +12,7 @@ export const MEASUREMENT_GAMES = {
   luck: 'قياس الحظ',
   patience: 'قياس الصبر',
   intelligence: 'قياس الذكاء',
-  average: 'قياس نسبة المعدل',
+  average: 'قياس معدل السادس',
   arabic: 'قياس العربي',
   english: 'قياس الإنكليزي',
   biology: 'قياس الأحياء',
@@ -37,7 +37,9 @@ export const MEASUREMENT_GAMES = {
   attraction: 'قياس قوة الجذب',
   shyness: 'قياس الخجل',
   beauty: 'قياس الجمال',
-  arrogance: 'قياس التكبر'
+  arrogance: 'قياس التكبر',
+  fahawa: 'قياس الفهاوة',
+  sourness: 'قياس الحموضة'
 } as const;
 
 export type MeasurementKind = keyof typeof MEASUREMENT_GAMES;
@@ -57,7 +59,7 @@ export const MEASUREMENT_META: Record<MeasurementKind, { emoji: string; label: s
   luck: { emoji: '🍀', label: 'الحظ', mode: 'individual' },
   patience: { emoji: '⏳', label: 'الصبر', mode: 'individual' },
   intelligence: { emoji: '🧠', label: 'الذكاء', mode: 'individual' },
-  average: { emoji: '💯', label: 'المعدل', mode: 'individual' },
+  average: { emoji: '💯', label: 'معدل السادس', mode: 'individual' },
   arabic: { emoji: '📚', label: 'العربي', mode: 'individual' },
   english: { emoji: '🔤', label: 'الإنكليزي', mode: 'individual' },
   biology: { emoji: '🧬', label: 'الأحياء', mode: 'individual' },
@@ -82,7 +84,9 @@ export const MEASUREMENT_META: Record<MeasurementKind, { emoji: string; label: s
   attraction: { emoji: '🧲', label: 'قوة الجذب', mode: 'shared' },
   shyness: { emoji: '😊', label: 'الخجل', mode: 'individual' },
   beauty: { emoji: '✨', label: 'الجمال', mode: 'individual' },
-  arrogance: { emoji: '😎', label: 'التكبر', mode: 'individual' }
+  arrogance: { emoji: '😎', label: 'التكبر', mode: 'individual' },
+  fahawa: { emoji: '😶', label: 'الفهاوة', mode: 'individual' },
+  sourness: { emoji: '🍋', label: 'الحموضة', mode: 'individual' }
 };
 
 export interface MeasurementGame {
