@@ -1,0 +1,24 @@
+# Yout: FAK Labs audio fallback
+
+The selected YouTube ID is the only video passed to the public FAK Labs
+[developer API](https://github.com/faizanahmadkhichi/youtube-download-api-docs).
+The bot requests MP3 and downloads the documented signed `/dl` response only
+when both returned video IDs and format match. It does not send Telegram IDs,
+chat IDs, bot tokens, or search terms to that API. Users' selected YouTube video
+IDs are shared with the provider, as with the existing external sources.
+
+The signed URL must be HTTPS on the documented origin, and redirects are
+rejected. JSON, stream time and size are bounded; incomplete, oversized, HTML,
+and structurally invalid MP3 files are rejected. Structural checks cannot prove
+the audio decodes or that the provider actually returned the selected song.
+
+The per-isolate limiter is below the API's documented fair-use limits, allows
+one request at a time, and backs off after HTTP 429. Other clients may share the
+outbound IP and isolates/restarts do not share limiter state, so these local
+limits do not guarantee the provider's aggregate per-IP allowance. Never retry
+through an alternate account, key or host to bypass a provider's limits.
+
+`npm run test:yout` exercises the adapter and its Worker path using generated
+MP3 audio, a mocked provider, and mocked Telegram. It does not prove the API
+works for any real video or from Cloudflare. `/youttest <YouTube URL>` in the
+owner's private chat reports this stage, but does not upload or decode audio.
