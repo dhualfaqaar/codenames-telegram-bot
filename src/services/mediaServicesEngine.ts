@@ -1027,7 +1027,7 @@ async function extractViaYouTubeEmbedPage(
       const adaptive: any[] = player?.streamingData?.adaptiveFormats || [];
       const candidates =
         mode === 'audio'
-          ? adaptive.filter(f => String(f.mimeType || '').startsWith('audio/') && f.url)
+          ? adaptive.filter(f => String(f.mimeType || '').startsWith('audio/mp4') && f.url)
           : [...muxed.filter(f => f.itag === 18 && f.url), ...muxed.filter(f => f.url)];
       for (const format of candidates.slice(0, 3)) {
         const verified = await tryFetchMediaBytes(String(format.url), { 'User-Agent': BROWSER_UA }, 10_000);
@@ -1099,8 +1099,7 @@ async function extractViaYouTubeNative(
       if (mode === 'audio') {
         const audio =
           adaptive.find(f => f.itag === 140 && f.url) ||
-          adaptive.find(f => String(f.mimeType || '').startsWith('audio/mp4') && f.url) ||
-          adaptive.find(f => String(f.mimeType || '').startsWith('audio/') && f.url);
+          adaptive.find(f => String(f.mimeType || '').startsWith('audio/mp4') && f.url);
         if (audio?.url) {
           const verified = await tryFetchMediaBytes(String(audio.url), { 'User-Agent': profile.ua }, 2000);
           if (verified) {
@@ -1194,8 +1193,7 @@ async function extractViaYouTubeNative(
       if (mode === 'audio') {
         const aStreams: any[] = pData?.audioStreams || [];
         const bestA =
-          aStreams.find(s => String(s.mimeType || '').includes('mp4') && s.url) ||
-          aStreams.find(s => s.url);
+          aStreams.find(s => String(s.mimeType || '').includes('mp4') && s.url);
         if (bestA?.url) {
           const verified = await tryFetchMediaBytes(String(bestA.url), { 'User-Agent': BROWSER_UA }, 20_000);
           if (verified) {
@@ -1234,7 +1232,7 @@ async function extractViaYouTubeNative(
         const adaptive: any[] = data?.adaptiveFormats || [];
         const a =
           adaptive.find(x => String(x.itag) === '140' && x.url) ||
-          adaptive.find(x => String(x.type || '').startsWith('audio/') && x.url);
+          adaptive.find(x => String(x.type || '').startsWith('audio/mp4') && x.url);
         if (a?.url) {
           const proxied = `${node}/latest_version?id=${videoId}&itag=${a.itag || 140}&local=true`;
           const verified =
@@ -1467,6 +1465,106 @@ export async function searchSongs(query: string, limit = 5): Promise<SongSearchH
   ]);
 
   return rankSongHits(q, [...ytHits, ...scHits, ...svHits, ...htHits], limit);
+}
+
+/** Strict YouTube URL detection for the yout command. Never accept IDs from
+ * unrelated hosts, and retain ID case. A malformed URL is not a search query. */
+export function parseYoutQuery(query: string): {kind:'text'; text:string} | {kind:'video'; id:string} | {kind:'invalid-link'} {
+  const text = String(query || '').trim();
+  const bare = text.match(/(?:^|\s)((?:www\.|m\.|music\.)?(?:youtube\.com|youtu\.be)\/[^\s<>"'`]+)/i)?.[1];
+  const raw = extractFirstUrl(text) || (bare ? `https://${bare.replace(/[),.;!?\]}]+$/, '')}` : null);
+  if (!raw) return /(?:https?:\/\/|(?:youtu\.be|youtube\.com)\/)/i.test(text) ? {kind:'invalid-link'} : {kind:'text', text};
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return {kind:'invalid-link'};
+    const host = url.hostname.toLowerCase();
+    let id = '';
+    if (host === 'youtu.be' || host === 'www.youtu.be') id = url.pathname.split('/')[1] || '';
+    else if (['youtube.com','www.youtube.com','m.youtube.com','music.youtube.com','youtube-nocookie.com','www.youtube-nocookie.com'].includes(host)) {
+      const segments = url.pathname.split('/').filter(Boolean);
+      id = segments[0] === 'watch' ? (url.searchParams.get('v') || '') : ['shorts','embed','live','v'].includes(segments[0]) ? (segments[1] || '') : '';
+    }
+    return /^[A-Za-z0-9_-]{11}$/.test(id) ? {kind:'video',id} : {kind:'invalid-link'};
+  } catch { return {kind:'invalid-link'}; }
+}
+
+/** oEmbed is only used for a label; never use its title to select a different video. */
+export async function youtVideoHit(id: string): Promise<SongSearchHit> {
+  if (!/^[A-Za-z0-9_-]{11}$/.test(id)) throw new Error('invalid YouTube ID');
+  let title = 'الفيديو المحدد من يوتيوب', artist = 'YouTube';
+  try {
+    const res = await boundedFetch(`https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${id}`)}&format=json`, {}, 3500);
+    if (res.ok) { const info:any = await res.json(); title = cleanSongTitle(String(info.title || title)).slice(0,200) || title; artist = String(info.author_name || artist).slice(0,120); }
+  } catch { /* preserve the exact ID even when metadata is unavailable */ }
+  return {videoId:`yt:${id}`, title, artist, duration:'', thumbnail:`https://i.ytimg.com/vi/${id}/hqdefault.jpg`};
+}
+
+/** Unofficial web music search; no user data, keys, or paid subscription.
+ * Walk the response tree because YouTube changes its surrounding shelves. */
+export function parseYouTubeMusicSearch(json: unknown, limit = 25): SongSearchHit[] {
+  const hits: SongSearchHit[] = [], seen = new Set<string>();
+  const visit = (node: any, depth: number) => {
+    if (!node || depth > 30 || hits.length >= limit || typeof node !== 'object') return;
+    if (Array.isArray(node)) { for (const value of node) visit(value, depth + 1); return; }
+    const item = node.musicResponsiveListItemRenderer;
+    if (item) {
+      const columns = Array.isArray(item.flexColumns) ? item.flexColumns : [];
+      const runs = (index:number) => columns[index]?.musicResponsiveListItemFlexColumnRenderer?.text?.runs || [];
+      const titleRuns = runs(0);
+      const id = item?.playlistItemData?.videoId || item?.navigationEndpoint?.watchEndpoint?.videoId || titleRuns.find((r:any) => r?.navigationEndpoint?.watchEndpoint?.videoId)?.navigationEndpoint?.watchEndpoint?.videoId;
+      const title = titleRuns.map((r:any) => r.text || '').join('').trim();
+      const details = runs(1);
+      const artist = details.find((r:any) => r?.navigationEndpoint?.browseEndpoint?.browseEndpointContextSupportedConfigs?.browseEndpointContextMusicConfig?.pageType === 'MUSIC_PAGE_TYPE_ARTIST')?.text || details.map((r:any)=>String(r.text || '')).join('').split('•').map((x:string)=>x.trim()).find((x:string)=>x && !/^(song|single|album|اغنية|أغنية)$/i.test(x)) || 'YouTube Music';
+      const text = details.map((r:any)=>String(r.text || '')).join('');
+      const duration = text.match(/\b\d{1,2}:\d{2}(?::\d{2})?\b/)?.[0] || '';
+      if (/^[A-Za-z0-9_-]{11}$/.test(String(id || '')) && title && !seen.has(String(id))) {
+        seen.add(String(id)); hits.push({videoId:`yt:${id}`, title:cleanSongTitle(title), artist:String(artist).slice(0,120), duration, thumbnail:`https://i.ytimg.com/vi/${id}/hqdefault.jpg`});
+      }
+    }
+    for (const value of Object.values(node)) visit(value, depth + 1);
+  };
+  visit(json, 0); return hits;
+}
+async function searchYouTubeMusic(query:string, limit:number): Promise<SongSearchHit[]> {
+  try {
+    const response = await boundedFetch('https://music.youtube.com/youtubei/v1/search?prettyPrint=false', {
+      method:'POST', headers:{'Content-Type':'application/json','User-Agent':BROWSER_UA},
+      body:JSON.stringify({context:{client:{clientName:'WEB_REMIX',clientVersion:'1.20250224.01.00',hl:'ar',gl:'IQ'}},query})
+    }, 6000);
+    return response.ok ? parseYouTubeMusicSearch(await response.json(), limit) : [];
+  } catch { return []; }
+}
+
+/** Web search engines may associate lyrics with a song even when the words do
+ * not appear in the title. Keep provider-ranked results as explicitly suggested
+ * candidates, never silently assert the first one is the original. */
+export async function searchYoutSongs(query:string, limit=5): Promise<SongSearchHit[]> {
+  const q = query.trim(); if (!q) return [];
+  const [music, youtube] = await Promise.all([
+    searchYouTubeMusic(q, 20), searchYouTubeSongs(q, 25).catch(() => [])
+  ]);
+  const candidates = [...music, ...youtube];
+  const ranked = rankSongHits(q, candidates, limit);
+  const seen = new Set(ranked.map(h=>h.videoId));
+  for (const hit of candidates) {
+    if (ranked.length >= limit) break;
+    if (!seen.has(hit.videoId)) { ranked.push(hit); seen.add(hit.videoId); }
+  }
+  return ranked.slice(0,limit);
+}
+
+/** Strictly resolve the chosen YouTube ID. Alternative providers may deliver
+ * the same ID; other songs or recordings are never substituted by title. */
+export async function resolveExactYouTubeAudio(hit:SongSearchHit):Promise<ResolvedAudioPayload | null> {
+  const id = hit.videoId.startsWith('yt:') ? hit.videoId.slice(3) : '';
+  if (!/^[A-Za-z0-9_-]{11}$/.test(id)) return null;
+  const native = await extractViaYouTubeNative(id, 'audio');
+  if (native?.bytes) return {url:native.url,bytes:native.bytes,headers:{'User-Agent':native.ua},ext:'m4a'};
+  const save = await extractViaSavetubeCloud(id,'audio');
+  if (save?.bytes) return {url:save.url,bytes:save.bytes,ext:'m4a',headers:{'User-Agent':BROWSER_UA}};
+  const ocean = await extractViaOceanSaverCloud(id,'audio');
+  if (ocean?.bytes) return {url:ocean.url,bytes:ocean.bytes,ext:'m4a',headers:{'User-Agent':BROWSER_UA}};
+  return null;
 }
 
 /** استخراج الصوت الكامل لأي نتيجة بحث (يفحص البايتات الثنائية الحقيقية عبر 6 محركات مستقلة 100%) */

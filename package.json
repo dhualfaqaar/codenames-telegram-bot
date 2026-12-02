@@ -77,7 +77,8 @@
     "test:quiz-workerd": "tsx scripts/check-quiz-workerd.ts",
     "test:new-services": "tsx scripts/check-new-services.ts",
     "test:reminder-workerd": "tsx scripts/check-reminder-workerd.ts",
-    "test:reminder-no-broadcast": "tsx scripts/check-reminder-no-broadcast.ts"
+    "test:reminder-no-broadcast": "tsx scripts/check-reminder-no-broadcast.ts",
+    "test:yout": "tsx scripts/check-yout.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
