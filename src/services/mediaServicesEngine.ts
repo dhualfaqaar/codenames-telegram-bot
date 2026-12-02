@@ -333,14 +333,16 @@ interface ProbedMediaResult {
 async function probeMediaStreamOrBytes(
   url: string,
   headers?: Record<string, string>,
-  minBytes = 1500
+  minBytes = 1500,
+  redirect: RequestRedirect = 'follow',
+  onStatus?: (status:number, headers:Headers) => void
 ): Promise<ProbedMediaResult | null> {
   const MAX_TG_BYTES = 49 * 1024 * 1024;
   try {
     // A 20MB video is not a JSON call: give the bytes their own deadline, or a
     // perfectly healthy CDN looks "dead" just because it is slow.
     const r = await boundedFetch(url, {
-      redirect: 'follow',
+      redirect,
       // Keep the deadline active while the body is being read too.
       signal: AbortSignal.timeout(MEDIA_STREAM_TIMEOUT_MS),
       headers: {
@@ -348,6 +350,7 @@ async function probeMediaStreamOrBytes(
         ...(headers || {})
       }
     }, MEDIA_STREAM_TIMEOUT_MS);
+    onStatus?.(r.status,r.headers);
     if (!r.ok) {
       await r.body?.cancel().catch(() => undefined);
       return null;
@@ -1638,6 +1641,72 @@ export type YoutDeliveryDecision = 'sent' | 'next' | 'stop';
 export type YoutDeliveryOutcome = 'sent' | 'unavailable' | 'rejected' | 'uncertain';
 export type YoutStage = {provider:string; result:'no-audio' | YoutDeliveryDecision; ms:number; details:string[]};
 
+/** Public FAK Labs developer API. Requests are best effort, and shared-IP
+ * limits may be hit sooner; never keep retrying 429. No user or Telegram data
+ * is sent, only the exact selected public YouTube URL. */
+const YOUT_FAK_ORIGIN = 'https://yt-dl-api.faizankhichi.me';
+let fakAttempts:number[] = [];
+let fakBusy = false;
+let fakCooldownUntil = 0;
+function fakBackoff(headers:Headers):void {
+  const value=headers.get('retry-after') || '';
+  const seconds=Number(value);
+  const until=Number.isFinite(seconds) && seconds>0 ? seconds*1000 : Math.max(0,Date.parse(value)-Date.now()) || 60_000;
+  // Never retry before the provider's requested delay, even if it is long.
+  fakCooldownUntil=Math.max(fakCooldownUntil,Math.min(Number.MAX_SAFE_INTEGER,Date.now()+Math.max(60_000,until)));
+}
+
+async function extractViaFakAudio(videoId:string, detail:YoutDetail):Promise<ResolvedAudioPayload | null> {
+  const now=Date.now();
+  fakAttempts=fakAttempts.filter(at => at > now - 3_600_000 && at <= now);
+  // Below the documented fair-use limit (60/min and 300/hour). The Worker IP
+  // may be shared with other clients, so 429 always overrides this local limit.
+  if (fakBusy || now < fakCooldownUntil || fakAttempts.length >= 240 ||
+      fakAttempts.filter(at => at > now-60_000).length >= 48) {
+    detail('fair-use cooldown'); return null;
+  }
+  fakBusy=true; fakAttempts.push(now);
+  try {
+    const request=new URL('/', YOUT_FAK_ORIGIN);
+    request.searchParams.set('url',`https://www.youtube.com/watch?v=${videoId}`);
+    request.searchParams.set('format','mp3'); request.searchParams.set('quality','128');
+    const response=await boundedFetch(request, {redirect:'manual', signal:AbortSignal.timeout(15_000), headers:{Accept:'application/json','User-Agent':BROWSER_UA}}, 15_000);
+    detail(`api HTTP ${response.status}`);
+    if (response.status===429) fakBackoff(response.headers);
+    if (!response.ok || !response.body || Number(response.headers.get('content-length') || 0)>32_768) {
+      await response.body?.cancel().catch(()=>undefined); return null;
+    }
+    const reader=response.body.getReader(); const chunks:Uint8Array[]=[]; let length=0;
+    while (true) {
+      const part=await reader.read(); if (part.done) break;
+      length+=part.value.length;
+      if (length>32_768) { await reader.cancel().catch(()=>undefined); return null; }
+      chunks.push(part.value);
+    }
+    const body=JSON.parse(new TextDecoder().decode(concatUint8Arrays(chunks)));
+    if (body?.success!==true || body.videoId!==videoId || body.format!=='mp3' || typeof body.downloadUrl!=='string') {
+      detail('invalid metadata or video mismatch'); return null;
+    }
+    const url=new URL(body.downloadUrl);
+    // Only the provider's documented signed file endpoint is allowed; never
+    // follow a redirect to an arbitrary address from an untrusted response.
+    if (url.origin!==YOUT_FAK_ORIGIN || url.username || url.password || url.pathname!=='/dl' ||
+        url.searchParams.getAll('v').length!==1 || url.searchParams.get('v')!==videoId ||
+        url.searchParams.getAll('f').length!==1 || url.searchParams.get('f')!=='mp3' ||
+        url.searchParams.getAll('k').length!==1 || url.searchParams.get('k')!=='dl') {
+      detail('unsafe or mismatched download link'); return null;
+    }
+    const probed=await probeMediaStreamOrBytes(url.toString(), {'User-Agent':BROWSER_UA}, 2000, 'manual', (status,headers) => {
+      detail(`file HTTP ${status}`);
+      if (status===429) fakBackoff(headers);
+    });
+    if (!probed?.bytes || youtAudioFormat(probed.bytes)!=='mp3') { detail('invalid or incomplete MP3'); return null; }
+    return {url:url.toString(),bytes:probed.bytes,ext:'mp3'};
+  } catch {
+    detail('network-or-parse-error'); return null;
+  } finally { fakBusy=false; }
+}
+
 /** Each attempt uses the same YouTube ID. Stop after uncertain Telegram results:
  * a timeout may have delivered already, so retrying could duplicate the song. */
 export async function deliverExactYouTubeAudio(
@@ -1652,6 +1721,7 @@ export async function deliverExactYouTubeAudio(
       const result = await extractViaYouTubeNative(id, 'audio', isYoutUploadableAudio, Date.now() + 12_000, false, detail);
       return result?.bytes ? {url:result.url,bytes:result.bytes,headers:{'User-Agent':result.ua},ext:'m4a'} : null;
     }},
+    {name:'fak-audio', run: async detail => extractViaFakAudio(id, detail)},
     {name:'piped', run: async (detail): Promise<ResolvedAudioPayload | null> => {
       const result = await extractViaPiped(id, 'audio', isYoutUploadableAudio, Date.now() + 8_000, detail);
       return result?.bytes ? {url:result.url,bytes:result.bytes,headers:{'User-Agent':result.ua},ext:'m4a'} : null;
