@@ -1880,7 +1880,7 @@ export function renderArenaText(game: ArenaGame): string {
 
   if (game.status === 'arming') {
     lines.push(SEP);
-    lines.push(`🏜️ *استعد… يدك قرب المسدس\\!*`);
+    lines.push(`🏜️ *استعد يدك قرب المسدس\\!*`);
     lines.push(`⚠️ *إيّاك أن تطلق النار قبل ظهور إشارة الانطلاق\\!*`);
     lines.push(SEP);
     lines.push(game.players.map((p, i) => scoreLine(i + 1, p.name, p.score)).join('\n'));

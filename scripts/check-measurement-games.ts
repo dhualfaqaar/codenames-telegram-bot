@@ -64,6 +64,18 @@ for (const kind of Object.keys(MEASUREMENT_GAMES) as Array<keyof typeof MEASUREM
     assert(choices.filter(text => /\p{Extended_Pictographic}/u.test(text)).length <= (kind === 'dignity' && low === 50 ? 2 : 1), 'emoji should be used sparingly');
   }
 }
+// Preserve the latest approved attraction and shyness copy verbatim, at all band boundaries.
+const approvedAttractionAndShyness = {
+  attraction: [["واحد يفتح سالفة والثاني يختفي", "تدز هلا ويرد عليك بعد يومين", "تسولف وياه وينشغل بموبايله", "من تدخل الگعدة محد ينتبه", "حتى السلام يجيك متأخر", "تدور واحد يعبرك وكلها لابستك"], ["من تدخل يسلمون عليك ويكملون سوالفهم", "أكو ناس تباوع عليك بس تستحي تحچي", "مرة يردون بسرعة ومرة ينسون", "تسولف وياهم ويضحكون على سوالفك", "من تغيب يسألون وين رحت", "واحد يريد يسولف وياك ومستحي يبادر"], ["شني ولك مغاطيز النساء", "عمي النسوان كاتلات روحهن عليك", "عمي على كيفك خلي رجليك بالكاع", "هنت الله بينا", "شمسويلهم ولك كلهم يباوعون عليك", "ولك خلي شوية جذب لغيرك"]],
+  shyness: [["ولك خلي غيرك يحچي", "تدخل بالسوالف بدون مقدمات", "ولك انطي مجال لغيرك", "أول واحد يفتح السالفة", "تدخل بكل سالفة وتصير صاحبها", "تحچي والكل يسمع غصب"], ["شوي خجل وشوية لطلطة", "بالبداية ساكت وبعدين شيسكتك", "تستحي بالبداية وبعدين تتلطلط", "من أحد يحرجك تخجل وباقي الوقت لطلطة", "تستحي تسأل بس إذا بديت ما تقصر بالحچي", "من ترتاح تبدي السوالف"], ["يمهفدوة شون يخجل", "من يسلمون عليك ترد بصوت ما ينسمع", "تعرف الجواب وتخجل تجاوب", "تسلم وتهرب بسرعة", "كلمة حلوة وحدة وتخجل", "ولك عيونك اربعشرين ساعة بالكاع شني مضيع شي"]],
+} as const;
+for (const kind of ['attraction','shyness'] as const) {
+  for (const [band, values] of [[0,49],[50,79],[80,100]].entries()) {
+    for (const value of values) assert.deepEqual(
+      Array.from({length:6},(_,i)=>randomMeasurementComment(kind,value,()=>(i+.5)/6)), approvedAttractionAndShyness[kind][band]);
+  }
+}
+
 // Preserve every user-approved dignity line verbatim, at the right boundaries.
 const approvedDignity = [
  ['والكرامة؟ سجليها غياب','گلت مستحيل أرجع ورجعت','بلك وفك البلوك بنفس الدقيقة','دگ للمرة العاشرة يمكن يرد','الكرامة؟ بعدين نحچي بيها','منو يحتاج كرامة أصلاً'],
@@ -86,6 +98,7 @@ assert.equal(randomMeasurementComment('sourness',100,()=>0),'ولك شكد حا�
 // Keep the explicitly approved and rejected phrases covered when editing copy.
 const allComments = Object.keys(MEASUREMENT_GAMES).flatMap(kind => [0, 50, 80].flatMap(value =>
   Array.from({length: 6}, (_, i) => randomMeasurementComment(kind as keyof typeof MEASUREMENT_GAMES, value, () => (i + .5) / 6))));
+assert(allComments.every(line => !/[….]{1,}/u.test(line)), 'measurement comments must not use ellipsis or dots mid-sentence');
 for (const rejected of ['شنو كل هذا', 'خطوة خطوة عمي', 'عود مو عبالك', 'خلص موالكم', 'جان عبالي', 'هسه هذا حب لو معرفة', 'لهلدرجة ناسيه', 'فدوة هلكد تحبون', 'الربع', 'مو بطّال', 'عاشت إيدك عالحل', 'أستاذنا الكبير', 'تتهاوشون', 'الله يديم المحبة']) {
   assert(allComments.every(line => !line.includes(rejected)), `rejected copy must not return: ${rejected}`);
 }
@@ -125,9 +138,9 @@ assert.equal(randomMeasurementComment('friendship', 80, () => 0), 'ترى الخ
 assert.equal(randomMeasurementComment('friendship', 80, () => 0.2), 'أخوي الزود وحزام الظهر');
 const samples = (kind: keyof typeof MEASUREMENT_GAMES, value: number) => Array.from({length:6}, (_,i) => randomMeasurementComment(kind, value, () => (i + .5) / 6));
 assert(samples('lying', 100).some(s => /القصة|الأعذار|نايم/.test(s)), 'lying is about fibbing, not attraction');
-assert(samples('attraction', 100).some(s => /نظرات|ابتسم|انسجام|جذب/.test(s)), 'attraction is distinct from lying');
+assert(samples('attraction', 100).includes('شني ولك مغاطيز النساء'), 'attraction is distinct from lying');
 assert(samples('study_delay', 100).includes('الدراسة كلها على باچر'));
-assert(samples('study_delay', 100).includes('أبدي من السبت… أي سبت؟'));
+assert(samples('study_delay', 100).includes('أبدي من السبت أي سبت؟'));
 for (const kind of Object.keys(MEASUREMENT_GAMES) as Array<keyof typeof MEASUREMENT_GAMES>) {
   assert.equal(new Set([0,50,80].flatMap(value => samples(kind, value))).size,18, `${kind} bands must contain distinct lines`);
 }
