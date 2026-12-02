@@ -1656,7 +1656,7 @@ function fakBackoff(headers:Headers):void {
   fakCooldownUntil=Math.max(fakCooldownUntil,Math.min(Number.MAX_SAFE_INTEGER,Date.now()+Math.max(60_000,until)));
 }
 
-async function extractViaFakAudio(videoId:string, detail:YoutDetail):Promise<ResolvedAudioPayload | null> {
+export async function extractViaFakAudio(videoId:string, detail:YoutDetail):Promise<ResolvedAudioPayload | null> {
   const now=Date.now();
   fakAttempts=fakAttempts.filter(at => at > now - 3_600_000 && at <= now);
   // Below the documented fair-use limit (60/min and 300/hour). The Worker IP
