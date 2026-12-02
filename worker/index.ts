@@ -7,7 +7,6 @@
  * so the bot stays online 24/7 with no server that can sleep.
  */
 import { TelegramBotManager } from '../server/telegramBot';
-import { extractViaFakAudio } from '../src/services/mediaServicesEngine';
 import { PartitionedBotState } from '../src/services/partitionedBotState';
 import { SUDOKU_MINI_APP_HTML } from '../src/services/sudokuMiniApp';
 import { interactiveGamesMiniAppHtml } from '../src/services/interactiveGamesMiniApp';
@@ -412,19 +411,6 @@ export class BotState {
 
   async fetch(request: Request): Promise<Response> {
     const pathname = new URL(request.url).pathname;
-    // Temporary preview-only, fixed-video probe, limited to one execution in
-    // this isolated preview Durable Object. Removed before any production merge.
-    if (pathname === '/preview-yout-fixed-probe' && this.env.PREVIEW_MODE === 'true') {
-      const key='preview:yout:fixed-probe:v1';
-      const previous=await this.state.storage.get(key);
-      if (previous) return Response.json(previous, {headers:{'Cache-Control':'no-store'}});
-      await this.state.storage.put(key, {state:'running'});
-      const details:string[]=[];
-      const payload=await extractViaFakAudio('TR3Vdo5etCQ', d=>details.push(d));
-      const report={state:'complete', details, bytes:payload?.bytes?.byteLength || 0, format:payload?.ext || null};
-      await this.state.storage.put(key, report);
-      return Response.json(report, {headers:{'Cache-Control':'no-store'}});
-    }
     // فحص/إصلاح وصلة تيليجرام من داخل الـDurable Object: مكان البوت الفعلي
     // يوصل api.telegram.org، بينما بعض مواقع الـWorker الطرفية محجوبة عنها.
     if (pathname === '/webhook-selfcheck') {
@@ -658,9 +644,6 @@ export default {
 
     const id = env.BOT_STATE.idFromName('main');
     const stub = env.BOT_STATE.get(id);
-    if (requestUrl.pathname === '/__preview-yout-fixed-probe' && request.method === 'GET' && env.PREVIEW_MODE === 'true') {
-      return stub.fetch('https://bot.internal/preview-yout-fixed-probe');
-    }
     if (requestUrl.pathname === '/api/study') {
       if (request.method !== 'GET' && request.method !== 'POST') return Response.json({error:'method not allowed'}, {status:405});
       const authorization = request.headers.get('Authorization') || '';
