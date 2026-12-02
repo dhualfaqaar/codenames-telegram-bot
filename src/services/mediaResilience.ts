@@ -244,7 +244,7 @@ export async function boundedFetch(
   });
   try {
     const response = await Promise.race([
-      fetch(url, { ...init, ...(controller ? { signal: controller.signal } : {}) }),
+      fetch(url, { ...init, ...(controller ? { signal: init.signal ? AbortSignal.any([controller.signal, init.signal]) : controller.signal } : {}) }),
       deadline
     ]);
     // 5xx / 429 mean the mirror is unhealthy, not that the link is wrong.

@@ -5,6 +5,8 @@
  *   3) 📥 التحميل المباشر من السوشيال ميديا (تيك توك، إنستغرام، بنترست، يوتيوب) بدون وسطاء محجوبين
  */
 
+import { sniffAudioContainer } from './audioFormats';
+
 import {
   boundedFetch,
   withTimeout,
@@ -339,6 +341,8 @@ async function probeMediaStreamOrBytes(
     // perfectly healthy CDN looks "dead" just because it is slow.
     const r = await boundedFetch(url, {
       redirect: 'follow',
+      // Keep the deadline active while the body is being read too.
+      signal: AbortSignal.timeout(MEDIA_STREAM_TIMEOUT_MS),
       headers: {
         'User-Agent': BROWSER_UA,
         ...(headers || {})
@@ -356,6 +360,16 @@ async function probeMediaStreamOrBytes(
 
     const finalUrl = r.url || url;
     const declaredLen = parseInt(r.headers.get('content-length') || '0', 10);
+    // A successful partial response isn't a complete song. Never send it.
+    let expectedRangeLength = 0;
+    if (r.status === 206) {
+      const range = (r.headers.get('content-range') || '').match(/^bytes (\d+)-(\d+)\/(\d+)$/i);
+      if (!range || Number(range[1]) !== 0 || Number(range[2]) + 1 !== Number(range[3])) {
+        await r.body?.cancel().catch(() => undefined); return null;
+      }
+      expectedRangeLength = Number(range[3]);
+    }
+    const expectedLength = (r.headers.get('content-encoding') || 'identity') === 'identity' ? declaredLen : 0;
 
     // إذا أعلن الخادم مسبقاً أن الحجم أكبر من 49MB: نفحص أول بايتات فقط ثم نغلق الاتصال فوراً دون استهلاك الذاكرة!
     if (declaredLen > MAX_TG_BYTES && r.body) {
@@ -374,7 +388,7 @@ async function probeMediaStreamOrBytes(
 
     if (!r.body) {
       const buf = new Uint8Array(await r.arrayBuffer());
-      if (buf.byteLength < minBytes) return null;
+      if (buf.byteLength < minBytes || (expectedLength > 0 && buf.byteLength !== expectedLength) || (expectedRangeLength > 0 && buf.byteLength !== expectedRangeLength)) return null;
       if (buf[0] === 0x3c && (buf[1] === 0x21 || buf[1] === 0x68 || buf[1] === 0x48)) return null;
       if (buf.byteLength > MAX_TG_BYTES) {
         return {
@@ -412,7 +426,7 @@ async function probeMediaStreamOrBytes(
       }
     }
 
-    if (total < minBytes) return null;
+    if (total < minBytes || (expectedLength > 0 && total !== expectedLength) || (expectedRangeLength > 0 && total !== expectedRangeLength)) return null;
     const merged = concatUint8Arrays(parts);
     parts.length = 0;
     return { directUrl: finalUrl, bytes: merged, oversized: false };
@@ -761,7 +775,9 @@ interface CloudExtractResult {
 async function extractViaSavetubeCloud(
   videoId: string,
   mode: 'video' | 'audio',
-  customQualities?: string[]
+  customQualities?: string[],
+  acceptAudio?: (bytes: Uint8Array) => boolean,
+  deadline = Infinity
 ): Promise<CloudExtractResult | null> {
   const ytUrl = `https://www.youtube.com/watch?v=${videoId}`;
   const keyHex = 'C5D58EF67A7584E4A29F6C35BBC4EB12';
@@ -786,6 +802,7 @@ async function extractViaSavetubeCloud(
   let bestOversized: CloudExtractResult | null = null;
 
   for (const cdn of cdns.slice(0, 3)) {
+    if (Date.now() >= deadline) break;
     try {
       const infoRes = await boundedFetch(`https://${cdn}/v2/info`, {
         method: 'POST',
@@ -817,6 +834,7 @@ async function extractViaSavetubeCloud(
       // ترتيب تنازلي ذكي: إذا كانت 360p أكبر من 49MB نحفظ رابطها المباشر الكامل ونفحص 240p ثم 144p لرفع نسخة تعمل داخل تيليجرام أيضاً!
       const qualities = customQualities || (mode === 'audio' ? ['128'] : ['360', '240', '144']);
       for (const q of qualities) {
+        if (Date.now() >= deadline) break;
         const dlRes = await boundedFetch(`https://${cdn}/download`, {
           method: 'POST',
           headers: {
@@ -837,7 +855,7 @@ async function extractViaSavetubeCloud(
         const fileUrl = dlJson?.data?.downloadUrl;
         if (fileUrl && String(fileUrl).startsWith('http')) {
           const probed = await probeMediaStreamOrBytes(String(fileUrl), { 'User-Agent': BROWSER_UA }, 8_000);
-          if (probed?.bytes) {
+          if (probed?.bytes && (mode !== 'audio' || !acceptAudio || acceptAudio(probed.bytes))) {
             return {
               url: probed.directUrl,
               bytes: probed.bytes,
@@ -870,7 +888,9 @@ async function extractViaSavetubeCloud(
 async function extractViaOceanSaverCloud(
   videoId: string,
   mode: 'video' | 'audio',
-  preferredFormat?: string
+  preferredFormat?: string,
+  acceptAudio?: (bytes: Uint8Array) => boolean,
+  deadline = Infinity
 ): Promise<CloudExtractResult | null> {
   try {
     const ytUrl = `https://www.youtube.com/watch?v=${videoId}`;
@@ -890,7 +910,7 @@ async function extractViaOceanSaverCloud(
     const jobId = j?.id;
     if (!jobId) return null;
 
-    for (let poll = 0; poll < 9; poll++) {
+    for (let poll = 0; poll < 9 && Date.now() < deadline; poll++) {
       await new Promise(res => setTimeout(res, poll === 0 ? 500 : 900));
       const pr = await boundedFetch(`https://p.oceansaver.in/ajax/progress.php?id=${encodeURIComponent(String(jobId))}`, {
         headers: { 'User-Agent': BROWSER_UA, Accept: 'application/json' }
@@ -899,7 +919,7 @@ async function extractViaOceanSaverCloud(
       const pj: any = await pr.json();
       if (pj?.download_url && String(pj.download_url).startsWith('http')) {
         const probed = await probeMediaStreamOrBytes(String(pj.download_url), { 'User-Agent': BROWSER_UA }, 8_000);
-        if (probed?.bytes) {
+        if (probed?.bytes && (mode !== 'audio' || !acceptAudio || acceptAudio(probed.bytes))) {
           return {
             url: probed.directUrl,
             bytes: probed.bytes,
@@ -1008,9 +1028,12 @@ function extractPlayerResponseFromHtml(html: string): any | null {
  */
 async function extractViaYouTubeEmbedPage(
   videoId: string,
-  mode: 'audio' | 'video'
+  mode: 'audio' | 'video',
+  acceptAudio?: (bytes: Uint8Array) => boolean,
+  deadline = Infinity
 ): Promise<{ url: string; bytes?: Uint8Array; ua: string; ext: 'm4a' | 'mp4' } | null> {
   for (const pageUrl of [`https://www.youtube.com/embed/${videoId}`, `https://www.youtube.com/watch?v=${videoId}`]) {
+    if (Date.now() >= deadline) break;
     try {
       const res = await boundedFetch(pageUrl, {
         headers: {
@@ -1030,8 +1053,9 @@ async function extractViaYouTubeEmbedPage(
           ? adaptive.filter(f => String(f.mimeType || '').startsWith('audio/mp4') && f.url)
           : [...muxed.filter(f => f.itag === 18 && f.url), ...muxed.filter(f => f.url)];
       for (const format of candidates.slice(0, 3)) {
+        if (Date.now() >= deadline) break;
         const verified = await tryFetchMediaBytes(String(format.url), { 'User-Agent': BROWSER_UA }, 10_000);
-        if (verified) {
+        if (verified && (mode !== 'audio' || !acceptAudio || acceptAudio(verified))) {
           return { url: String(format.url), bytes: verified, ua: BROWSER_UA, ext: mode === 'audio' ? 'm4a' : 'mp4' };
         }
       }
@@ -1045,11 +1069,14 @@ async function extractViaYouTubeEmbedPage(
 /** استخراج دفق الصوت أو الفيديو من YouTube Innertube مع إرفاق الـ User-Agent المطابق تماماً لتجنب خطأ 403 */
 async function extractViaYouTubeNative(
   videoId: string,
-  mode: 'audio' | 'video'
+  mode: 'audio' | 'video',
+  acceptAudio?: (bytes: Uint8Array) => boolean,
+  deadline = Infinity
 ): Promise<{ url: string; bytes?: Uint8Array; ua: string; ext: 'm4a' | 'mp4' } | null> {
   const visitorData = await getYouTubeVisitorData();
 
   for (const profile of YT_NATIVE_CLIENTS) {
+    if (Date.now() >= deadline) break;
     try {
       const clientObj: Record<string, any> = {
         clientName: profile.name,
@@ -1097,12 +1124,12 @@ async function extractViaYouTubeNative(
       const muxed: any[] = pJson?.streamingData?.formats || [];
 
       if (mode === 'audio') {
-        const audio =
-          adaptive.find(f => f.itag === 140 && f.url) ||
-          adaptive.find(f => String(f.mimeType || '').startsWith('audio/mp4') && f.url);
-        if (audio?.url) {
+        const candidates = adaptive.filter(f => f.url && (f.itag === 140 || String(f.mimeType || '').startsWith('audio/mp4')))
+          .sort((a, b) => Number(b.itag === 140) - Number(a.itag === 140));
+        for (const audio of candidates.slice(0, 3)) {
+          if (Date.now() >= deadline) break;
           const verified = await tryFetchMediaBytes(String(audio.url), { 'User-Agent': profile.ua }, 2000);
-          if (verified) {
+          if (verified && (!acceptAudio || acceptAudio(verified))) {
             return { url: String(audio.url), bytes: verified, ua: profile.ua, ext: 'm4a' };
           }
         }
@@ -1173,7 +1200,7 @@ async function extractViaYouTubeNative(
   }
 
   // صفحة التضمين العامة — بدون وسيط خارجي (قد تنجح وقت يفشل نداء innertube)
-  const embedPage = await extractViaYouTubeEmbedPage(videoId, mode);
+  const embedPage = await extractViaYouTubeEmbedPage(videoId, mode, acceptAudio, deadline);
   if (embedPage?.bytes) return embedPage;
 
   // بدائل Piped الموزّعة (تمرّر الصوت الحقيقي عبر بروكسيات خارج داتاسنتر Cloudflare مع فحص البايتات الفعلي!)
@@ -1184,6 +1211,7 @@ async function extractViaYouTubeNative(
     'https://pipedapi.ducks.party'
   ];
   for (const pNode of pipedNodes) {
+    if (Date.now() >= deadline) break;
     try {
       const pRes = await boundedFetch(`${pNode}/streams/${encodeURIComponent(videoId)}`, {
         headers: { 'User-Agent': BROWSER_UA, Accept: 'application/json' }
@@ -1196,7 +1224,7 @@ async function extractViaYouTubeNative(
           aStreams.find(s => String(s.mimeType || '').includes('mp4') && s.url);
         if (bestA?.url) {
           const verified = await tryFetchMediaBytes(String(bestA.url), { 'User-Agent': BROWSER_UA }, 20_000);
-          if (verified) {
+          if (verified && (!acceptAudio || acceptAudio(verified))) {
             return { url: String(bestA.url), bytes: verified, ua: BROWSER_UA, ext: 'm4a' };
           }
         }
@@ -1222,6 +1250,7 @@ async function extractViaYouTubeNative(
     'https://yt.chocolatemoo53.com'
   ];
   for (const node of invidiousNodes) {
+    if (Date.now() >= deadline) break;
     try {
       const apiRes = await boundedFetch(`${node}/api/v1/videos/${videoId}`, {
         headers: { 'User-Agent': BROWSER_UA }
@@ -1235,11 +1264,12 @@ async function extractViaYouTubeNative(
           adaptive.find(x => String(x.type || '').startsWith('audio/mp4') && x.url);
         if (a?.url) {
           const proxied = `${node}/latest_version?id=${videoId}&itag=${a.itag || 140}&local=true`;
-          const verified =
-            (await tryFetchMediaBytes(proxied, { 'User-Agent': BROWSER_UA }, 20_000)) ||
-            (await tryFetchMediaBytes(String(a.url), { 'User-Agent': BROWSER_UA }, 20_000));
-          if (verified) {
-            return { url: proxied, bytes: verified, ua: BROWSER_UA, ext: 'm4a' };
+          for (const url of [proxied, String(a.url)]) {
+            if (Date.now() >= deadline) break;
+            const verified = await tryFetchMediaBytes(url, { 'User-Agent': BROWSER_UA }, 20_000);
+            if (verified && (!acceptAudio || acceptAudio(verified))) {
+              return { url, bytes: verified, ua: BROWSER_UA, ext: 'm4a' };
+            }
           }
         }
       } else {
@@ -1553,18 +1583,69 @@ export async function searchYoutSongs(query:string, limit=5): Promise<SongSearch
   return ranked.slice(0,limit);
 }
 
-/** Strictly resolve the chosen YouTube ID. Alternative providers may deliver
- * the same ID; other songs or recordings are never substituted by title. */
-export async function resolveExactYouTubeAudio(hit:SongSearchHit):Promise<ResolvedAudioPayload | null> {
+/** Only formats Telegram's sendAudio accepts; labels from mirrors aren't reliable. */
+export function isYoutUploadableAudio(bytes: Uint8Array | undefined): boolean {
+  if (!bytes || bytes.byteLength < 1000 || bytes.byteLength > 49 * 1024 * 1024) return false;
+  const format = sniffAudioContainer(bytes);
+  return format === 'mp3' || format === 'm4a';
+}
+export type YoutDeliveryDecision = 'sent' | 'next' | 'stop';
+export type YoutDeliveryOutcome = 'sent' | 'unavailable' | 'rejected' | 'uncertain';
+
+/** Each attempt uses the same YouTube ID. Stop after uncertain Telegram results:
+ * a timeout may have delivered already, so retrying could duplicate the song. */
+export async function deliverExactYouTubeAudio(
+  hit: SongSearchHit,
+  deliver: (payload: ResolvedAudioPayload) => Promise<YoutDeliveryDecision>
+): Promise<YoutDeliveryOutcome> {
   const id = hit.videoId.startsWith('yt:') ? hit.videoId.slice(3) : '';
-  if (!/^[A-Za-z0-9_-]{11}$/.test(id)) return null;
-  const native = await extractViaYouTubeNative(id, 'audio');
-  if (native?.bytes) return {url:native.url,bytes:native.bytes,headers:{'User-Agent':native.ua},ext:'m4a'};
-  const save = await extractViaSavetubeCloud(id,'audio');
-  if (save?.bytes) return {url:save.url,bytes:save.bytes,ext:'m4a',headers:{'User-Agent':BROWSER_UA}};
-  const ocean = await extractViaOceanSaverCloud(id,'audio');
-  if (ocean?.bytes) return {url:ocean.url,bytes:ocean.bytes,ext:'m4a',headers:{'User-Agent':BROWSER_UA}};
-  return null;
+  if (!/^[A-Za-z0-9_-]{11}$/.test(id)) return 'unavailable';
+  const providers: Array<{name:string; run:()=>Promise<ResolvedAudioPayload | null>}> = [
+    {name:'native', run: async (): Promise<ResolvedAudioPayload | null> => {
+      const result = await extractViaYouTubeNative(id, 'audio', isYoutUploadableAudio, Date.now() + 12_000);
+      return result?.bytes ? {url:result.url,bytes:result.bytes,headers:{'User-Agent':result.ua},ext:'m4a'} : null;
+    }},
+    {name:'savetube', run: async (): Promise<ResolvedAudioPayload | null> => {
+      const result = await extractViaSavetubeCloud(id, 'audio', undefined, isYoutUploadableAudio, Date.now() + 12_000);
+      return result?.bytes ? {url:result.url,bytes:result.bytes,headers:{'User-Agent':BROWSER_UA},ext:'m4a'} : null;
+    }},
+    {name:'oceansaver', run: async (): Promise<ResolvedAudioPayload | null> => {
+      const result = await extractViaOceanSaverCloud(id, 'audio', undefined, isYoutUploadableAudio, Date.now() + 14_000);
+      return result?.bytes ? {url:result.url,bytes:result.bytes,headers:{'User-Agent':BROWSER_UA},ext:'m4a'} : null;
+    }}
+  ];
+  let rejected = false;
+  const stages: string[] = [];
+  const finish = (outcome: YoutDeliveryOutcome): YoutDeliveryOutcome => {
+    if (outcome !== 'sent') console.warn('YOUT_DELIVERY_FAILED', outcome, stages.join(','));
+    return outcome;
+  };
+  for (const provider of providers) {
+    const payload = await provider.run().catch(() => null);
+    if (!payload || !isYoutUploadableAudio(payload.bytes)) { stages.push(`${provider.name}:no-audio`); continue; }
+    const result = await deliver(payload).catch(() => 'stop' as const);
+    stages.push(`${provider.name}:${result}`);
+    if (result === 'sent') return 'sent';
+    if (result === 'stop') return finish('uncertain');
+    rejected = true;
+  }
+  return finish(rejected ? 'rejected' : 'unavailable');
+}
+
+/** Compatibility helper for callers that only want the first valid candidate. */
+export async function resolveExactYouTubeAudio(hit: SongSearchHit): Promise<ResolvedAudioPayload | null> {
+  let candidate: ResolvedAudioPayload | null = null;
+  await deliverExactYouTubeAudio(hit, async payload => { candidate = payload; return 'sent'; });
+  return candidate;
+}
+
+/** Resolve an older non-YouTube selection without searching for a similar song. */
+export async function resolveSelectedLegacySong(hit: SongSearchHit): Promise<ResolvedAudioPayload | null> {
+  if (hit.videoId.startsWith('sc:')) return resolveSoundCloudAudio(hit.videoId.slice(3));
+  if (!hit.directAudioUrl) return null;
+  const bytes = await tryFetchMediaBytes(hit.directAudioUrl, { 'User-Agent': BROWSER_UA }, 2000);
+  if (!isYoutUploadableAudio(bytes || undefined)) return null;
+  return {bytes: bytes!, url: hit.directAudioUrl, ext: hit.directExt || 'mp3', headers: {'User-Agent': BROWSER_UA}};
 }
 
 /** استخراج الصوت الكامل لأي نتيجة بحث (يفحص البايتات الثنائية الحقيقية عبر 6 محركات مستقلة 100%) */

@@ -56,7 +56,7 @@ try {
   rejectSend=true; sentAudio=undefined; const before = calls.filter(x=>x.url.endsWith('/sendAudio')).length;
   await bot.handleCallbackQuery(callback);
   assert.equal(calls.filter(x=>x.url.endsWith('/sendAudio')).length,before+1);
-  assert(edits.at(-1)[2].includes('تعذّر تجهيز أو إرسال النسخة المختارة'));
+  assert(edits.at(-1)[2].includes('ما تأكدت من نتيجته'));
   assert.equal(deleted,1);
   // Invalid/oversize bytes cannot be sent under a false format label.
   const mp3 = new Uint8Array(2000); mp3.set([73,68,51]); rejectSend=false;
@@ -66,7 +66,7 @@ try {
   assert.equal(await bot.sendAudioPayload('7',{bytes:new Uint8Array(49*1024*1024+1),ext:'mp3'},'title','artist'),false);
   providersFail=true; calls=[]; sentAudio=undefined;
   await bot.handleCallbackQuery(callback);
-  assert.equal(sentAudio,undefined); assert(edits.at(-1)[2].includes('النسخة المختارة'));
+  assert.equal(sentAudio,undefined); assert(edits.at(-1)[2].includes('المختارة'));
   assert(!calls.some(x=>/soundcloud|saavn|hearthis/i.test(x.url)));
 } finally {globalThis.fetch=originalFetch;}
 console.log('Yout links, music lyrics suggestions, exact ID, media formats, failures and Telegram delivery passed (mocked providers and Telegram).');
