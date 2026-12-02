@@ -335,9 +335,10 @@ async function probeMediaStreamOrBytes(
   headers?: Record<string, string>,
   minBytes = 1500,
   redirect: RequestRedirect = 'follow',
-  onStatus?: (status:number, headers:Headers) => void
+  onStatus?: (status:number, headers:Headers) => void,
+  maxBytes = 49 * 1024 * 1024
 ): Promise<ProbedMediaResult | null> {
-  const MAX_TG_BYTES = 49 * 1024 * 1024;
+  const MAX_TG_BYTES = maxBytes;
   try {
     // A 20MB video is not a JSON call: give the bytes their own deadline, or a
     // perfectly healthy CDN looks "dead" just because it is slow.
@@ -476,7 +477,7 @@ let cachedScClientId: { id: string; exp: number } | null = null;
 let cachedVisitorData: { id: string; exp: number } | null = null;
 
 /** استخراج client_id حي وتلقائي من مشغّل SoundCloud المدمج العام (w.soundcloud.com/player بدون أي حظر WAF على Cloudflare Workers!) + النسخة المحمولة والويب */
-async function getSoundCloudClientId(): Promise<string | null> {
+async function getSoundCloudClientId(signal?: AbortSignal): Promise<string | null> {
   if (cachedScClientId && cachedScClientId.exp > Date.now()) {
     return cachedScClientId.id;
   }
@@ -488,7 +489,7 @@ async function getSoundCloudClientId(): Promise<string | null> {
           'User-Agent': BROWSER_UA,
           Origin: 'https://w.soundcloud.com',
           Referer: 'https://w.soundcloud.com/'
-        }
+        }, signal
       });
       return r.ok;
     } catch {
@@ -504,13 +505,14 @@ async function getSoundCloudClientId(): Promise<string | null> {
   ];
 
   for (const pageUrl of pageTargets) {
+    if (signal?.aborted) return null;
     try {
       const resp = await boundedFetch(pageUrl, {
         headers: {
           'User-Agent': BROWSER_UA,
           Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
           'Accept-Language': 'en-US,en;q=0.9,ar;q=0.8'
-        }
+        }, signal
       });
       if (!resp.ok) continue;
       const html = await resp.text();
@@ -528,8 +530,9 @@ async function getSoundCloudClientId(): Promise<string | null> {
       const scripts =
         html.match(/https:\/\/(?:widget|a-v2|m)\.sndcdn\.com\/[^\s"'<>]+\.js/g) || [];
       for (const scriptUrl of scripts.slice(-8).reverse()) {
+        if (signal?.aborted) return null;
         try {
-          const sResp = await boundedFetch(scriptUrl, { headers: { 'User-Agent': BROWSER_UA } });
+          const sResp = await boundedFetch(scriptUrl, { headers: { 'User-Agent': BROWSER_UA }, signal });
           if (!sResp.ok) continue;
           const js = await sResp.text();
           const candidates = Array.from(
@@ -561,8 +564,8 @@ function cleanSongTitle(raw: string): string {
 }
 
 /** البحث في SoundCloud عن الأغاني الكاملة حصراً (استبعاد المقاطع الترويجية القصيرة SNIP) */
-async function searchSoundCloudSongs(query: string, limit = 5): Promise<SongSearchHit[]> {
-  const clientId = await getSoundCloudClientId();
+async function searchSoundCloudSongs(query: string, limit = 5, signal?: AbortSignal): Promise<SongSearchHit[]> {
+  const clientId = await getSoundCloudClientId(signal);
   if (!clientId) return [];
   try {
     const url =
@@ -573,7 +576,7 @@ async function searchSoundCloudSongs(query: string, limit = 5): Promise<SongSear
         'User-Agent': BROWSER_UA,
         Origin: 'https://soundcloud.com',
         Referer: 'https://soundcloud.com/'
-      }
+      }, signal
     });
     if (res.status === 401 || res.status === 403) {
       cachedScClientId = null;
@@ -617,8 +620,22 @@ async function searchSoundCloudSongs(query: string, limit = 5): Promise<SongSear
   }
 }
 
+/** Third-party responses are untrusted. Never fetch arbitrary internal hosts
+ * or follow their redirects in the explicit-source selection path. */
+function trustedYoutSourceUrl(raw:unknown, source:'sc'|'sv'|'ht'):boolean {
+  if (typeof raw !== 'string') return false;
+  try {
+    const u=new URL(raw), host=u.hostname.toLowerCase();
+    if (u.protocol !== 'https:' || u.username || u.password || (u.port && u.port !== '443')) return false;
+    if (source === 'sc') return host === 'api-v2.soundcloud.com' || host === 'sndcdn.com' || host.endsWith('.sndcdn.com');
+    if (source === 'sv') return host === 'saavncdn.com' || host.endsWith('.saavncdn.com') || host === 'jiosaavn.com' || host.endsWith('.jiosaavn.com');
+    return host === 'hearthis.app' || host.endsWith('.hearthis.app') || host === 'hearthis.at' || host.endsWith('.hearthis.at');
+  } catch { return false; }
+}
+
 /** سحب ملف MP3 كامل ونقي 100% من SoundCloud (يدعم كلاً من Progressive MP3 وتجميع شرائح HLS MP3 من AWS CloudFront) */
-async function resolveSoundCloudAudio(trackId: string): Promise<ResolvedAudioPayload | null> {
+async function resolveSoundCloudAudio(trackId: string, strict = false): Promise<ResolvedAudioPayload | null> {
+  if (strict && !/^\d+$/.test(trackId)) return null;
   const clientId = await getSoundCloudClientId();
   if (!clientId) return null;
 
@@ -630,11 +647,12 @@ async function resolveSoundCloudAudio(trackId: string): Promise<ResolvedAudioPay
           'User-Agent': BROWSER_UA,
           Origin: 'https://soundcloud.com',
           Referer: 'https://soundcloud.com/'
-        }
+        }, ...(strict ? {redirect:'manual' as const} : {})
       }
     );
     if (!infoRes.ok) return null;
     const track: any = await infoRes.json();
+    if (strict && (String(track?.policy || '').toUpperCase() === 'SNIP' || String(track?.id || '') !== trackId)) return null;
     const transcodings: any[] = track?.media?.transcodings || [];
 
     // 1) الأولوية للرابط المباشر Progressive MP3 مع فحص البايتات الفعلي بالذاكرة
@@ -643,16 +661,18 @@ async function resolveSoundCloudAudio(trackId: string): Promise<ResolvedAudioPay
         t => t?.format?.protocol === 'progressive' && String(t?.format?.mime_type || '').includes('mpeg')
       ) || transcodings.find(t => t?.format?.protocol === 'progressive');
 
-    if (progMp3?.url) {
+    if (progMp3?.url && (!strict || trustedYoutSourceUrl(progMp3.url, 'sc'))) {
       const sRes = await boundedFetch(
         `${progMp3.url}${progMp3.url.includes('?') ? '&' : '?'}client_id=${encodeURIComponent(clientId)}`,
-        { headers: { 'User-Agent': BROWSER_UA } }
+        { headers: { 'User-Agent': BROWSER_UA }, ...(strict ? {redirect:'manual' as const} : {}) }
       );
       if (sRes.ok) {
         const sj: any = await sRes.json();
-        if (sj?.url) {
-          const verifiedProg = await tryFetchMediaBytes(String(sj.url), { 'User-Agent': BROWSER_UA }, 20_000);
-          if (verifiedProg) {
+        if (sj?.url && (!strict || trustedYoutSourceUrl(sj.url, 'sc'))) {
+          const verifiedProg = strict
+            ? (await probeMediaStreamOrBytes(String(sj.url), { 'User-Agent': BROWSER_UA }, 2000, 'manual'))?.bytes || null
+            : await tryFetchMediaBytes(String(sj.url), { 'User-Agent': BROWSER_UA }, 20_000);
+          if (verifiedProg && (!strict || isYoutUploadableAudio(verifiedProg))) {
             return { bytes: verifiedProg, url: String(sj.url), ext: 'mp3', headers: { 'User-Agent': BROWSER_UA } };
           }
         }
@@ -673,17 +693,17 @@ async function resolveSoundCloudAudio(trackId: string): Promise<ResolvedAudioPay
     ];
 
     for (const hlsEntry of hlsCandidates) {
-      if (!hlsEntry?.url) continue;
+      if (!hlsEntry?.url || (strict && !trustedYoutSourceUrl(hlsEntry.url, 'sc'))) continue;
       const mimeStr = String(hlsEntry?.format?.mime_type || '').toLowerCase();
       const sRes = await boundedFetch(
         `${hlsEntry.url}${hlsEntry.url.includes('?') ? '&' : '?'}client_id=${encodeURIComponent(clientId)}`,
-        { headers: { 'User-Agent': BROWSER_UA } }
+        { headers: { 'User-Agent': BROWSER_UA }, ...(strict ? {redirect:'manual' as const} : {}) }
       );
       if (!sRes.ok) continue;
       const sj: any = await sRes.json();
-      if (!sj?.url) continue;
+      if (!sj?.url || (strict && !trustedYoutSourceUrl(sj.url, 'sc'))) continue;
 
-      const m3uRes = await boundedFetch(String(sj.url), { headers: { 'User-Agent': BROWSER_UA } });
+      const m3uRes = await boundedFetch(String(sj.url), { headers: { 'User-Agent': BROWSER_UA }, ...(strict ? {redirect:'manual' as const} : {}) });
       if (!m3uRes.ok) continue;
       const m3uText = await m3uRes.text();
 
@@ -701,23 +721,33 @@ async function resolveSoundCloudAudio(trackId: string): Promise<ResolvedAudioPay
         .filter(l => l && !l.startsWith('#'))
         .map(l => (l.startsWith('http') ? l : new URL(l, String(sj.url)).toString()));
 
+      // The legacy path used to silently slice long playlists. Never send a
+      // partial selected track, a live/encrypted playlist, or a range segment.
+      if (strict && (!/#EXT-X-ENDLIST(?:\s|$)/.test(m3uText) || /#EXT-X-(?:KEY|BYTERANGE|DISCONTINUITY)(?::|\s|$)/.test(m3uText) || mediaSegs.length > (initUrl ? 38 : 39))) continue;
       if (mediaSegs.length > 0) {
         const allUrls = initUrl ? [initUrl, ...mediaSegs.slice(0, 38)] : mediaSegs.slice(0, 39);
         const chunks: Uint8Array[] = [];
-        const batchSize = 10;
+        if (strict && allUrls.some(u => !trustedYoutSourceUrl(u, 'sc'))) continue;
+        const batchSize = strict ? 4 : 10;
         for (let i = 0; i < allUrls.length; i += batchSize) {
           const batch = allUrls.slice(i, i + batchSize);
           const buffers = await Promise.all(
             batch.map(async u => {
+              if (strict) {
+                const segment = await probeMediaStreamOrBytes(u, { 'User-Agent': BROWSER_UA }, 1, 'manual', undefined, 2 * 1024 * 1024);
+                if (!segment?.bytes) throw new Error('seg_failed');
+                return segment.bytes;
+              }
               const r = await boundedFetch(u, { headers: { 'User-Agent': BROWSER_UA } });
               if (!r.ok) throw new Error('seg_failed');
               return new Uint8Array(await r.arrayBuffer());
             })
           );
           chunks.push(...buffers);
+          if (strict && chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0) > 49 * 1024 * 1024) return null;
         }
         const merged = concatUint8Arrays(chunks);
-        if (merged.byteLength > 20_000) {
+        if (merged.byteLength > 20_000 && (!strict || isYoutUploadableAudio(merged))) {
           const ext: 'mp3' | 'm4a' = initUrl || mimeStr.includes('mp4') ? 'm4a' : 'mp3';
           return { bytes: merged, ext };
         }
@@ -1455,14 +1485,15 @@ async function searchYouTubeSongs(query: string, limit = 5): Promise<SongSearchH
 }
 
 /** محرك JioSaavn العالمي للأغاني الكاملة بجودة 320kbps مباشرة من Akamai CDN (بدون أي حظر على Cloudflare Workers!) */
-async function searchSaavnSongs(query: string, limit = 5): Promise<SongSearchHit[]> {
+async function searchSaavnSongs(query: string, limit = 5, signal?: AbortSignal): Promise<SongSearchHit[]> {
   const endpoints = [
     `https://saavn.dev/api/search/songs?query=${encodeURIComponent(query)}&limit=${limit}`,
     `https://jiosaavn-api-privatecvc2.vercel.app/search/songs?query=${encodeURIComponent(query)}&limit=${limit}`
   ];
   for (const ep of endpoints) {
     try {
-      const r = await boundedFetch(ep, { headers: { 'User-Agent': BROWSER_UA, Accept: 'application/json' } });
+      if (signal?.aborted) return [];
+      const r = await boundedFetch(ep, { headers: { 'User-Agent': BROWSER_UA, Accept: 'application/json' }, signal });
       if (!r.ok) continue;
       const j: any = await r.json();
       const results: any[] = j?.data?.results || j?.results || [];
@@ -1501,18 +1532,18 @@ async function searchSaavnSongs(query: string, limit = 5): Promise<SongSearchHit
 }
 
 /** محرك Hearthis.at العام المفتوح للبث الصوتي المباشر بصيغة MP3 كاملة بدون أي حظر IP */
-async function searchHearthisSongs(query: string, limit = 4): Promise<SongSearchHit[]> {
+async function searchHearthisSongs(query: string, limit = 4, signal?: AbortSignal, downloadsOnly = false): Promise<SongSearchHit[]> {
   try {
     const r = await boundedFetch(
       `https://api-v2.hearthis.at/search/?t=${encodeURIComponent(query)}&page=1&count=${limit}`,
-      { headers: { 'User-Agent': BROWSER_UA, Accept: 'application/json' } }
+      { headers: { 'User-Agent': BROWSER_UA, Accept: 'application/json' }, signal }
     );
     if (!r.ok) return [];
     const arr: any[] = await r.json();
     if (!Array.isArray(arr)) return [];
     const out: SongSearchHit[] = [];
     for (const item of arr) {
-      const streamUrl = item?.stream_url || item?.download_url;
+      const streamUrl = downloadsOnly ? (String(item?.downloadable) === '1' ? item?.download_url : '') : item?.stream_url || item?.download_url;
       const durSec = Number(item?.duration || 0);
       if (!streamUrl || !String(streamUrl).startsWith('http') || durSec < 25 || durSec > 25 * 60) continue;
       out.push({
@@ -1631,6 +1662,28 @@ export async function searchYoutSongs(query:string, limit=5): Promise<SongSearch
     if (!seen.has(hit.videoId)) { ranked.push(hit); seen.add(hit.videoId); }
   }
   return ranked.slice(0,limit);
+}
+
+/** Text searches may additionally offer explicitly identified tracks from the
+ * older free sources. These are choices, never substitutes for a YouTube ID.
+ * Keep the original five YouTube suggestions and append at most three matches. */
+export async function searchYoutChoices(query:string, limit=5): Promise<SongSearchHit[]> {
+  const q=query.trim(); if (!q) return [];
+  const signal=AbortSignal.timeout(6000);
+  const [youtube, sc, saavn, hearthis] = await Promise.all([
+    searchYoutSongs(q, limit),
+    searchSoundCloudSongs(q, 5, signal).catch(() => []),
+    searchSaavnSongs(q, 3, signal).catch(() => []),
+    searchHearthisSongs(q, 3, signal, true).catch(() => [])
+  ]);
+  const alternatives=rankSongHits(q, [...sc, ...saavn.filter(h => trustedYoutSourceUrl(h.directAudioUrl, 'sv')), ...hearthis.filter(h => trustedYoutSourceUrl(h.directAudioUrl, 'ht'))], 3);
+  return [...youtube, ...alternatives];
+}
+
+export function youtChoiceLabel(hit:SongSearchHit):string {
+  const source=hit.videoId.startsWith('sc:') ? 'SoundCloud' : hit.videoId.startsWith('sv:') ? 'JioSaavn' : hit.videoId.startsWith('ht:') ? 'hearthis.at' : '';
+  const label=hit.artist && hit.artist !== 'YouTube' && hit.artist !== 'YouTube Music' && !hit.title.includes(hit.artist) ? `${hit.title} — ${hit.artist}` : hit.title;
+  return `[${source || 'يوتيوب'}] ${label}`.slice(0, 90);
 }
 
 /** Only formats Telegram's sendAudio accepts; labels from mirrors aren't reliable. */
@@ -1773,9 +1826,10 @@ export async function resolveExactYouTubeAudio(hit: SongSearchHit): Promise<Reso
 
 /** Resolve an older non-YouTube selection without searching for a similar song. */
 export async function resolveSelectedLegacySong(hit: SongSearchHit): Promise<ResolvedAudioPayload | null> {
-  if (hit.videoId.startsWith('sc:')) return resolveSoundCloudAudio(hit.videoId.slice(3));
-  if (!hit.directAudioUrl) return null;
-  const bytes = await tryFetchMediaBytes(hit.directAudioUrl, { 'User-Agent': BROWSER_UA }, 2000);
+  if (hit.videoId.startsWith('sc:')) return resolveSoundCloudAudio(hit.videoId.slice(3), true);
+  const source = hit.videoId.startsWith('sv:') ? 'sv' : hit.videoId.startsWith('ht:') ? 'ht' : null;
+  if (!source || !trustedYoutSourceUrl(hit.directAudioUrl, source)) return null;
+  const bytes = (await probeMediaStreamOrBytes(hit.directAudioUrl!, { 'User-Agent': BROWSER_UA }, 2000, 'manual'))?.bytes || null;
   if (!isYoutUploadableAudio(bytes || undefined)) return null;
   return {bytes: bytes!, url: hit.directAudioUrl, ext: hit.directExt || 'mp3', headers: {'User-Agent': BROWSER_UA}};
 }

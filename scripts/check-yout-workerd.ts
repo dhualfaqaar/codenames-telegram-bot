@@ -13,6 +13,14 @@ let fallback=false, redirectFile=false;
 const mp3=new Uint8Array(readFileSync('scripts/fixtures/yout-tone.mp3'));
 const options:ConstructorParameters<typeof Miniflare>[0]={modules:true,script:bundle.outputFiles[0].text,compatibilityDate:'2025-09-23',compatibilityFlags:['nodejs_compat'],durableObjects:{TEST_BOT:{className:'TestBotState',useSQLite:true}},durableObjectsPersist:disk,bindings:{TELEGRAM_BOT_TOKEN:'123:TEST',OWNER_ID:'111'},outboundService:async(req:Request)=>{
  const url=new URL(req.url);
+ if (url.hostname==='music.youtube.com' && url.pathname==='/youtubei/v1/search') return Response.json({contents:[{musicResponsiveListItemRenderer:{playlistItemData:{videoId:id},flexColumns:[{musicResponsiveListItemFlexColumnRenderer:{text:{runs:[{text:'No Doubt Dont Speak'}]}}}]}}]});
+ if (url.hostname==='www.youtube.com' && url.pathname==='/youtubei/v1/search') return Response.json({contents:{twoColumnSearchResultsRenderer:{primaryContents:{sectionListRenderer:{contents:[]}}}}});
+ if (url.hostname==='w.soundcloud.com') return new Response('{"client_id":"abcdefghijklmnopqrstuvwxyz123456"}');
+ if (url.hostname==='api-v2.soundcloud.com' && url.pathname==='/tracks/293') return Response.json({id:293});
+ if (url.hostname==='api-v2.soundcloud.com' && url.pathname==='/search/tracks') return Response.json({collection:[{id:999,title:'No Doubt Dont Speak',policy:'ALLOW',duration:210000,user:{username:'Uploader'},media:{transcodings:[{url:'https://api-v2.soundcloud.com/media/test',format:{protocol:'progressive',mime_type:'audio/mpeg'}}]}}]});
+ if (url.hostname==='api-v2.soundcloud.com' && url.pathname==='/tracks/999') return Response.json({id:999,policy:'ALLOW',media:{transcodings:[{url:'https://api-v2.soundcloud.com/media/test',format:{protocol:'progressive',mime_type:'audio/mpeg'}}]}});
+ if (url.hostname==='api-v2.soundcloud.com' && url.pathname==='/media/test') return Response.json({url:'https://cf-media.sndcdn.com/song.mp3'});
+ if (url.hostname==='cf-media.sndcdn.com') return new Response(mp3 as unknown as BodyInit,{headers:{'content-type':'audio/mpeg'}});
  if (url.hostname==='www.youtube.com' && url.pathname==='/oembed') return Response.json({title:'العنوان',author_name:'الفنان'});
  if (url.pathname==='/youtubei/v1/player') {
    const request:any=await req.json(); assert.equal(request.videoId,id);
@@ -70,5 +78,15 @@ try {
  assert.equal(events.filter(e=>e.method==='sendAudio').length,2,'redirect response is not an audio file');
  assert(!events.some(e=>e.method==='unsafe-fetch'),'Worker must not follow a redirect to another host');
 
- console.log('Yout Worker SQLite DO: channel link, exact video, partial-stream recovery and multipart Telegram delivery passed (mocked).');
+ const textSearch=await mf.dispatchFetch('https://local.test/update',{method:'POST',body:JSON.stringify({update_id:1007,channel_post:{message_id:7,date:1,chat:{id:-1001234,type:'channel'},text:'يوت No Doubt Dont Speak'}})});
+ assert.equal(textSearch.status,200);
+ const sourceMessage=events.filter(e=>e.method==='sendMessage' && e.body.text?.includes('خيارات مستقلة')).at(-1);
+ const sourceButton=sourceMessage?.body.reply_markup.inline_keyboard.flat().find((b:any)=>b.text.startsWith('[SoundCloud]'));
+ assert(sourceButton, 'text search presents explicit SoundCloud choice');
+ const alternativePress=await mf.dispatchFetch('https://local.test/update',{method:'POST',body:JSON.stringify({update_id:1008,callback_query:{id:'sc-press',data:sourceButton.callback_data,from:{id:111,first_name:'مستخدم',is_bot:false},message:{message_id:77,date:1,chat:{id:-1001234,type:'channel'}}}})});
+ assert.equal(alternativePress.status,200);
+ const selectedUploads=events.filter(e=>e.method==='sendAudio');
+ assert.equal(selectedUploads.length,3);
+ assert.deepEqual(selectedUploads[2],{method:'sendAudio',chat:'-1001234',type:'audio/mpeg',size:mp3.length,bytes:Array.from(mp3)});
+ console.log('Yout Worker SQLite DO: channel link, exact video, explicit free-source choice and multipart Telegram delivery passed (mocked).');
 } finally {await mf.dispose();await rm(disk,{recursive:true,force:true});}

@@ -8955,7 +8955,7 @@ export class TelegramBotManager {
         } else {
           // Old saved SoundCloud buttons still resolve their original track.
           const payload = await MS.resolveSelectedLegacySong(hit);
-          const decision = payload ? await this.sendAudioPayloadDecision(chatId, payload, hit.title, hit.artist) : null;
+          const decision = payload ? await this.sendAudioPayloadDecision(chatId, payload, hit.title, hit.artist, true) : null;
           outcome = decision === 'sent' ? 'sent' : decision === 'next' ? 'rejected' : decision === 'stop' ? 'uncertain' : 'unavailable';
         }
         if (outcome === 'sent') {
@@ -8966,7 +8966,7 @@ export class TelegramBotManager {
             : outcome === 'rejected'
               ? '⚠️ تيليگرام رفض ملفات النسخة المختارة اللي لكيتها. جرّب بعد شوي أو اختار نسخة ثانية.'
               : '⚠️ تيليگرام رفض الإرسال أو ما تأكدت من نتيجته. شوف المحادثة قبل ما تعيد المحاولة.';
-          const keyboard = list.map((h, i) => [{ text: (h.artist && h.artist !== 'YouTube' && h.artist !== 'YouTube Music' && !h.title.includes(h.artist) ? `${h.title} — ${h.artist}` : h.title).slice(0, 90), callback_data: `yts:${searchKey}:${i}` }]);
+          const keyboard = list.map((h, i) => [{ text: MS.youtChoiceLabel(h), callback_data: `yts:${searchKey}:${i}` }]);
           if (messageId) await this.editMessageText(chatId, messageId, text, keyboard);
           else await this.sendMessage(chatId, text, keyboard);
         }
@@ -11548,7 +11548,7 @@ export class TelegramBotManager {
     if (request.kind === 'invalid-link') {
       await this.sendMessage(chatId, '⚠️ هذا الرابط مو رابط فيديو يوتيوب صالح. دز رابط الفيديو أو اكتب اسم الأغنية.'); return;
     }
-    const hits = request.kind === 'video' ? [await MS.youtVideoHit(request.id)] : await MS.searchYoutSongs(request.text, 5);
+    const hits = request.kind === 'video' ? [await MS.youtVideoHit(request.id)] : await MS.searchYoutChoices(request.text, 5);
     if (!hits.length) {
       await this.sendMessage(chatId, `⚠️ ما لكيت نتائج مطابقة لـ «${this.mdSafe(query)}» — جرّب كتابة اسم الأغنية أو الفنان بوضوح.`);
       return;
@@ -11559,7 +11559,7 @@ export class TelegramBotManager {
 
     const kb = hits.map((h, i) => [
       {
-        text: (h.artist && h.artist !== 'YouTube' && h.artist !== 'YouTube Music' && !h.title.includes(h.artist) ? `${h.title} — ${h.artist}` : h.title).slice(0, 90),
+        text: MS.youtChoiceLabel(h),
         callback_data: `yts:${searchKey}:${i}`
       }
     ]);
@@ -11568,7 +11568,7 @@ export class TelegramBotManager {
       chat_id: chatId,
       text: request.kind === 'video'
         ? `🎶 *الفيديو المحدد:* ${this.mdSafe(hits[0].title)}\nاضغط حتى أرسل صوته:`
-        : `🎶 *نتائج البحث عن:* «${this.mdSafe(query)}»\nاختار النسخة؛ بعض نتائج الكلمات تكون اقتراحات:`,
+        : `🎶 *نتائج البحث عن:* «${this.mdSafe(query)}»\nاختار النسخة؛ النتائج من المصادر الثانية خيارات مستقلة، وبعض نتائج الكلمات اقتراحات:`,
       parse_mode: 'Markdown',
       reply_markup: { inline_keyboard: kb }
     };

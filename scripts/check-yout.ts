@@ -45,7 +45,7 @@ try {
   assert(!calls.some(x=>x.url.includes('/search')), 'URL is not searched as text');
   assert.equal(message.reply_parameters.message_id,123);
   assert.equal(message.reply_markup.inline_keyboard.length,1);
-  assert.equal(message.reply_markup.inline_keyboard[0][0].text,'عنوان الفيديو — الفنان');
+  assert.equal(message.reply_markup.inline_keyboard[0][0].text,'[يوتيوب] عنوان الفيديو — الفنان');
   assert.equal(bot.songSearches.values().next().value[0].videoId,`yt:${id}`);
   const callback = {id:'cb',data:message.reply_markup.inline_keyboard[0][0].callback_data,from:{id:42,first_name:'a'},message:{message_id:9,chat:{id:-100,type:'channel'}}};
   await bot.handleCallbackQuery(callback);
