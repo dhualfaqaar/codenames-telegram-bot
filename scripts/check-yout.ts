@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { TelegramBotManager } from '../server/telegramBot';
 import { parseYoutQuery, parseYouTubeMusicSearch, searchYoutSongs } from '../src/services/mediaServicesEngine';
@@ -17,7 +18,7 @@ assert.deepEqual(parseYouTubeMusicSearch({contents:[musicItem,musicItem]}).map(h
 
 const originalFetch = globalThis.fetch;
 let calls:{url:string, init?:RequestInit}[] = [], message:any, sentAudio:FormData|undefined, rejectSend = false, providersFail = false;
-const audio = new Uint8Array(22000); audio.set([0,0,0,24,0x66,0x74,0x79,0x70]);
+const audio = new Uint8Array(readFileSync('scripts/fixtures/yout-tone.m4a'));
 globalThis.fetch = async (input:any, init?:RequestInit) => {
   const url = String(input); calls.push({url,init});
   if (url.includes('music.youtube.com/youtubei/v1/search')) return Response.json({contents:[musicItem]});
