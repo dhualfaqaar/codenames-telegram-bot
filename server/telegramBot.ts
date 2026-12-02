@@ -1259,6 +1259,7 @@ export class TelegramBotManager {
   private avatarDeliveredV2: boolean = false;
   private pendingVocalSep: Set<string> = new Set();
   private songSearches: Map<string, MS.SongSearchHit[]> = new Map();
+  private youtDeliveries = new Set<string>();
   private commandsSyncVer: number = 0;
   /** هل البيئة الخارجية (Cloudflare Durable Object Alarm) تدير المؤقت؟ */
   private externalScheduler: boolean = false;
@@ -8910,30 +8911,40 @@ export class TelegramBotManager {
         return;
       }
 
-      await this.answerCallbackQuery(cb.id, '🎶 جاري تجهيز الأغنية...');
-      if (messageId) {
-        await this.editMessageText(chatId, messageId, `⏳ جاري إرسال الأغنية: *${this.mdSafe(hit.title)}* ...`);
+      const lockKey = `${chatId}:${messageId || searchKey}`;
+      if (this.youtDeliveries.has(lockKey)) {
+        await this.answerCallbackQuery(cb.id, '⏳ الأغنية ديتم تجهيزها، انتظر شوي.'); return;
       }
-
-      // A YouTube selection is identified by video ID, not just a similar title.
-      // Older SoundCloud search buttons continue to work as before.
-      const audioPayload = hit.videoId.startsWith('yt:')
-        ? await MS.resolveExactYouTubeAudio(hit)
-        : await MS.resolveSongAudioPayload(hit);
-      const sentOk = audioPayload ? await this.sendAudioPayload(chatId, audioPayload, hit.title, hit.artist) : false;
-
-
-      if (sentOk) {
-        if (messageId) {
-          await this.deleteMessage(chatId, messageId);
+      this.youtDeliveries.add(lockKey);
+      let acquired = false;
+      try {
+        await this.answerCallbackQuery(cb.id, '🎶 جاري تجهيز الأغنية...');
+        if (messageId) await this.editMessageText(chatId, messageId, `⏳ جاري إرسال الأغنية: *${this.mdSafe(hit.title)}* ...`);
+        await this.acquireDownloadSlot(); acquired = true;
+        let outcome: MS.YoutDeliveryOutcome;
+        if (hit.videoId.startsWith('yt:')) {
+          outcome = await MS.deliverExactYouTubeAudio(hit, payload => this.sendAudioPayloadDecision(chatId, payload, hit.title, hit.artist));
+        } else {
+          // Old saved SoundCloud buttons still resolve their original track.
+          const payload = await MS.resolveSelectedLegacySong(hit);
+          const decision = payload ? await this.sendAudioPayloadDecision(chatId, payload, hit.title, hit.artist) : null;
+          outcome = decision === 'sent' ? 'sent' : decision === 'next' ? 'rejected' : decision === 'stop' ? 'uncertain' : 'unavailable';
         }
-      } else if (messageId) {
-        await this.editMessageText(
-          chatId,
-          messageId,
-          '⚠️ تعذّر تجهيز أو إرسال النسخة المختارة حالياً؛ ممكن المصدر غير متاح أو الملف كبير. جرّب مرة ثانية أو اختار نتيجة ثانية.',
-          list.map((h, i) => [{ text: (h.artist && h.artist !== 'YouTube' && h.artist !== 'YouTube Music' && !h.title.includes(h.artist) ? `${h.title} — ${h.artist}` : h.title).slice(0, 90), callback_data: `yts:${searchKey}:${i}` }])
-        );
+        if (outcome === 'sent') {
+          if (messageId) await this.deleteMessage(chatId, messageId);
+        } else {
+          const text = outcome === 'unavailable'
+            ? '⚠️ ما گدرت أجهّز ملف صالح للنسخة المختارة من المصادر المتاحة هسه. جرّب بعد شوي أو اختار نسخة ثانية.'
+            : outcome === 'rejected'
+              ? '⚠️ تيليگرام رفض ملفات النسخة المختارة اللي لكيتها. جرّب بعد شوي أو اختار نسخة ثانية.'
+              : '⚠️ تيليگرام رفض الإرسال أو ما تأكدت من نتيجته. شوف المحادثة قبل ما تعيد المحاولة.';
+          const keyboard = list.map((h, i) => [{ text: (h.artist && h.artist !== 'YouTube' && h.artist !== 'YouTube Music' && !h.title.includes(h.artist) ? `${h.title} — ${h.artist}` : h.title).slice(0, 90), callback_data: `yts:${searchKey}:${i}` }]);
+          if (messageId) await this.editMessageText(chatId, messageId, text, keyboard);
+          else await this.sendMessage(chatId, text, keyboard);
+        }
+      } finally {
+        if (acquired) this.releaseDownloadSlot();
+        this.youtDeliveries.delete(lockKey);
       }
       return;
     }
@@ -11550,7 +11561,13 @@ export class TelegramBotManager {
     title: string,
     performer: string
   ): Promise<boolean> {
-    if (!this.token) return false;
+    return (await this.sendAudioPayloadDecision(chatId, payload, title, performer)) === 'sent';
+  }
+
+  private async sendAudioPayloadDecision(
+    chatId: string, payload: MS.ResolvedAudioPayload, title: string, performer: string
+  ): Promise<MS.YoutDeliveryDecision> {
+    if (!this.token) return 'stop';
     const quote = await this.getSongBotQuote();
 
     // Only download the selected media with bounded time and memory.
@@ -11561,28 +11578,38 @@ export class TelegramBotManager {
         const type = (response.headers.get('content-type') || '').toLowerCase();
         const max = 49 * 1024 * 1024;
         if (!response.ok || type.includes('text/html') || type.includes('application/json') || Number(response.headers.get('content-length') || 0) > max || !response.body) {
-          await response.body?.cancel().catch(() => undefined); return false;
+          await response.body?.cancel().catch(() => undefined); return 'next';
         }
+        let expectedRangeLength = 0;
+        if (response.status === 206) {
+          const range = (response.headers.get('content-range') || '').match(/^bytes (\d+)-(\d+)\/(\d+)$/i);
+          if (!range || Number(range[1]) !== 0 || Number(range[2]) + 1 !== Number(range[3])) {
+            await response.body.cancel().catch(() => undefined); return 'next';
+          }
+          expectedRangeLength = Number(range[3]);
+        }
+        const declared = (response.headers.get('content-encoding') || 'identity') === 'identity' ? Number(response.headers.get('content-length') || 0) : 0;
         const chunks: Uint8Array[] = []; let total = 0;
         const reader = response.body.getReader();
         while (true) {
           const part = await reader.read(); if (part.done) break;
           total += part.value.byteLength;
-          if (total > max) { await reader.cancel().catch(() => undefined); return false; }
+          if (total > max) { await reader.cancel().catch(() => undefined); return 'next'; }
           chunks.push(part.value);
         }
+        if ((declared > 0 && total !== declared) || (expectedRangeLength > 0 && total !== expectedRangeLength)) return 'next';
         bytes = new Uint8Array(total); let offset = 0;
         for (const chunk of chunks) { bytes.set(chunk,offset); offset += chunk.byteLength; }
-      } catch { return false; }
+      } catch { return 'next'; }
     }
-    if (!bytes || bytes.byteLength < 1000 || bytes.byteLength > 49 * 1024 * 1024) return false;
+    if (!bytes || bytes.byteLength < 1000 || bytes.byteLength > 49 * 1024 * 1024) return 'next';
     // Avoid HTML error pages even if a provider mislabels the content type.
-    if (bytes[0] === 0x3c && [0x21,0x68,0x48].includes(bytes[1])) return false;
+    if (bytes[0] === 0x3c && [0x21,0x68,0x48].includes(bytes[1])) return 'next';
     // Providers sometimes label MP3 as M4A (or return a WebM/HTML error).
     // Telegram's sendAudio supports MP3 and M4A, not arbitrary containers.
     const isMp4 = bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70;
     const isMp3 = (bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) || (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0);
-    if (!isMp4 && !isMp3) return false;
+    if (!isMp4 && !isMp3) return 'next';
     const mime = isMp4 ? 'audio/mp4' : 'audio/mpeg';
     const fileName = `audio_${Date.now()}.${isMp4 ? 'm4a' : 'mp3'}`;
     try {
@@ -11590,9 +11617,23 @@ export class TelegramBotManager {
       form.append('chat_id', chatId); form.append('title', title); form.append('performer', performer);
       if (quote) { form.append('caption',quote.caption); form.append('caption_entities',JSON.stringify(quote.caption_entities)); }
       form.append('audio',new Blob([bytes as unknown as ArrayBuffer],{type:mime}),fileName);
-      const response = await fetch(`https://api.telegram.org/bot${this.token}/sendAudio`, {method:'POST', body:form, signal:AbortSignal.timeout(45_000)});
-      const result:any = await response.json(); return Boolean(result?.ok);
-    } catch { return false; }
+      const upload = async () => {
+        const response = await fetch(`https://api.telegram.org/bot${this.token}/sendAudio`, {method:'POST', body:form, signal:AbortSignal.timeout(45_000)});
+        return await response.json() as any;
+      };
+      let result = await upload();
+      // Telegram explicitly rejected the request, so one short flood-wait retry
+      // is safe; network errors and 5xx are ambiguous and are never retried.
+      const wait = Number(result?.parameters?.retry_after || 0);
+      if (!result?.ok && result?.error_code === 429 && wait > 0 && wait <= 4) {
+        await new Promise(resolve => setTimeout(resolve, wait * 1000));
+        result = await upload();
+      }
+      if (result?.ok) return 'sent';
+      const description = String(result?.description || '');
+      if (result?.error_code === 400 && /wrong file|invalid (?:file|audio)|audio (?:file|content).*(?:invalid|empty)|failed to (?:process|decode).*audio/i.test(description)) return 'next';
+      return 'stop';
+    } catch { return 'stop'; }
   }
 
   /** إرسال فيديو أو صورة (مع حماية كاملة للذاكرة) */
