@@ -2738,6 +2738,34 @@ export class TelegramBotManager {
       return;
     }
 
+    // Owner-only, private diagnostic: run the exact yout audio pipeline without
+    // uploading a song. Per-invocation stages contain no title, URL or user ID.
+    if (/^\/youttest(?:@\w+)?(?:\s|$)/i.test(text)) {
+      if (!sender || !this.isOwner(sender.id) || message.chat.type !== 'private') return;
+      const query = text.replace(/^\/youttest(?:@\w+)?\s*/i, '').trim();
+      const parsed = MS.parseYoutQuery(query);
+      if (parsed.kind !== 'video') {
+        await this.sendMessage(chatId, 'دز /youttest وبعده رابط فيديو يوتيوب.'); return;
+      }
+      await this.sendMessage(chatId, '🧪 دا أفحص تجهيز الصوت من نفس الفيديو، هذا الفحص ما يرسل الأغنية.');
+      await this.acquireDownloadSlot();
+      try {
+        const hit:MS.SongSearchHit = {videoId:`yt:${parsed.id}`,title:'',artist:'',duration:'',thumbnail:''};
+        const stages:MS.YoutStage[] = [];
+        let format = ''; let size = 0;
+        const result = await MS.deliverExactYouTubeAudio(hit, async payload => {
+          const bytes=payload.bytes!;
+          format = bytes[4]===0x66 && bytes[5]===0x74 && bytes[6]===0x79 && bytes[7]===0x70 ? 'M4A' : 'MP3';
+          size = bytes.byteLength;
+          return 'sent'; // Diagnostic only: no Telegram upload happens here.
+        }, stage => stages.push(stage));
+        const rows = stages.map(stage => `${stage.provider}: ${stage.result === 'sent' ? 'ملف اجتاز الفحص' : 'ما جهّز ملف صالح'} (${(stage.ms/1000).toFixed(1)} ثانية)${stage.details.length ? `\n  ${stage.details.map(d => this.mdSafe(d)).join('، ')}` : ''}`);
+        const summary = result === 'sent' ? `✅ تجهّز ملف ${format} بحجم ${(size/1024/1024).toFixed(2)} MB. الفحص ما يثبت نجاح الإرسال أو التشغيل.` : '❌ ما تجهّز ملف صالح من المصادر بهالمحاولة.';
+        await this.sendMessage(chatId, `🧪 فحص يوت\n${rows.join('\n')}\n${summary}`);
+      } finally { this.releaseDownloadSlot(); }
+      return;
+    }
+
     // 🧪 /dltest <رابط> — تشخيص كامل: كل نداء شبكة، رمزه، وزمنه.
     const isDlTest = /^\/dltest(?:@\w+)?(?:\s|$)/i.test(text);
     if (isDlTest) {
@@ -8923,7 +8951,7 @@ export class TelegramBotManager {
         await this.acquireDownloadSlot(); acquired = true;
         let outcome: MS.YoutDeliveryOutcome;
         if (hit.videoId.startsWith('yt:')) {
-          outcome = await MS.deliverExactYouTubeAudio(hit, payload => this.sendAudioPayloadDecision(chatId, payload, hit.title, hit.artist));
+          outcome = await MS.deliverExactYouTubeAudio(hit, payload => this.sendAudioPayloadDecision(chatId, payload, hit.title, hit.artist, true));
         } else {
           // Old saved SoundCloud buttons still resolve their original track.
           const payload = await MS.resolveSelectedLegacySong(hit);
@@ -11565,7 +11593,7 @@ export class TelegramBotManager {
   }
 
   private async sendAudioPayloadDecision(
-    chatId: string, payload: MS.ResolvedAudioPayload, title: string, performer: string
+    chatId: string, payload: MS.ResolvedAudioPayload, title: string, performer: string, requireYoutValidation = false
   ): Promise<MS.YoutDeliveryDecision> {
     if (!this.token) return 'stop';
     const quote = await this.getSongBotQuote();
@@ -11602,7 +11630,7 @@ export class TelegramBotManager {
         for (const chunk of chunks) { bytes.set(chunk,offset); offset += chunk.byteLength; }
       } catch { return 'next'; }
     }
-    if (!bytes || bytes.byteLength < 1000 || bytes.byteLength > 49 * 1024 * 1024) return 'next';
+    if (!bytes || bytes.byteLength < 1000 || bytes.byteLength > 49 * 1024 * 1024 || (requireYoutValidation && !MS.isYoutUploadableAudio(bytes))) return 'next';
     // Avoid HTML error pages even if a provider mislabels the content type.
     if (bytes[0] === 0x3c && [0x21,0x68,0x48].includes(bytes[1])) return 'next';
     // Providers sometimes label MP3 as M4A (or return a WebM/HTML error).
