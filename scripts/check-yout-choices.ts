@@ -1,0 +1,78 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { TelegramBotManager } from '../server/telegramBot';
+import { searchYoutChoices, resolveSelectedLegacySong, youtChoiceLabel } from '../src/services/mediaServicesEngine';
+
+const originalFetch=globalThis.fetch;
+const mp3=new Uint8Array(readFileSync('scripts/fixtures/yout-tone.mp3'));
+const videoId='TR3Vdo5etCQ';
+const cid='abcdefghijklmnopqrstuvwxyz123456';
+let requests:string[]=[], sent:any, uploadCount=0, edit:any, playlist='';
+let mode:'progressive'|'hls'|'redirect'|'wrong-id'|'snip'='progressive';
+const yt={musicResponsiveListItemRenderer:{playlistItemData:{videoId},flexColumns:[
+  {musicResponsiveListItemFlexColumnRenderer:{text:{runs:[{text:'No Doubt Dont Speak'}]}}},
+  {musicResponsiveListItemFlexColumnRenderer:{text:{runs:[{text:'No Doubt'}]}}}
+]}};
+const track={id:999, title:'No Doubt Dont Speak', policy:'ALLOW', duration:210000, user:{username:'Original'}, media:{transcodings:[{url:'https://api-v2.soundcloud.com/media/track/progressive',format:{protocol:'progressive',mime_type:'audio/mpeg'}}]}};
+globalThis.fetch=async (input:any,init?:RequestInit)=>{
+  const url=String(input);requests.push(url);
+  if(url.includes('music.youtube.com/youtubei/v1/search')) return Response.json({contents:[yt]});
+  if(url.includes('youtube.com/youtubei/v1/search')) return Response.json({contents:{twoColumnSearchResultsRenderer:{primaryContents:{sectionListRenderer:{contents:[]}}}}});
+  if(url.includes('youtube.com/results?')) return new Response('',{status:404});
+  if(url.startsWith('https://w.soundcloud.com/player/')) return new Response(`{"client_id":"${cid}"}`);
+  if(url.startsWith('https://api-v2.soundcloud.com/tracks/293?')) return Response.json({id:293});
+  if(url.startsWith('https://api-v2.soundcloud.com/search/tracks?')) return Response.json({collection:[track,{...track,id:777,policy:'SNIP'}]});
+  if(url.startsWith('https://api-v2.soundcloud.com/tracks/999?')) return Response.json({...track,id:mode==='wrong-id'?111:999,policy:mode==='snip'?'SNIP':'ALLOW',media:{transcodings:mode==='hls'?[{url:'https://api-v2.soundcloud.com/media/track/hls',format:{protocol:'hls',mime_type:'audio/mpeg'}}]:track.media.transcodings}});
+  if(url.startsWith('https://api-v2.soundcloud.com/media/track/progressive?')) return Response.json({url:mode==='redirect'?'https://cf-media.sndcdn.com/redirect':'https://cf-media.sndcdn.com/song.mp3'});
+  if(url.startsWith('https://api-v2.soundcloud.com/media/track/hls?')) return Response.json({url:'https://cf-media.sndcdn.com/list.m3u8'});
+  if(url==='https://cf-media.sndcdn.com/list.m3u8') return new Response(playlist);
+  if(url==='https://cf-media.sndcdn.com/segment.mp3') return new Response(mp3 as unknown as BodyInit);
+  if(url==='https://cf-media.sndcdn.com/song.mp3') return new Response(mp3 as unknown as BodyInit,{headers:{'content-type':'audio/mpeg'}});
+  if(url==='https://cf-media.sndcdn.com/redirect') {assert.equal(init?.redirect,'manual'); return new Response(null,{status:302,headers:{location:'https://bad.example/steal'}});}
+  if(url.startsWith('https://api-v2.hearthis.at/search/')) return Response.json([
+    {id:'11',title:'No Doubt Dont Speak blocked',duration:200,downloadable:'0',stream_url:'https://hearthis.app/a/listen/',user:{username:'x'}},
+    {id:'22',title:'No Doubt Dont Speak Remix',duration:200,downloadable:'1',download_url:'https://hearthis.app/a/download/',user:{username:'Remix'}}
+  ]);
+  if(url.startsWith('https://saavn.dev/')) return Response.json({data:{results:[{id:'33',name:'No Doubt Dont Speak',duration:200,artists:{primary:[{name:'artist'}]},downloadUrl:[{url:'https://aac.saavncdn.com/song.mp4'}]},{id:'44',name:'No Doubt Dont Speak',duration:200,downloadUrl:[{url:'https://bad.example/song'}]}]}});
+  if(url.startsWith('https://aac.saavncdn.com/song.mp4')) return new Response(mp3 as unknown as BodyInit);
+  if(url.startsWith('https://api.telegram.org') && url.endsWith('/sendMessage')) {sent=JSON.parse(String(init?.body));return Response.json({ok:true,result:{message_id:1}});}
+  if(url.startsWith('https://api.telegram.org') && url.endsWith('/sendAudio')) {uploadCount++;assert.equal((init?.body as FormData).get('chat_id'),'-100');return Response.json({ok:true,result:{message_id:2}});}
+  return new Response('',{status:404});
+};
+try {
+  const choices=await searchYoutChoices('No Doubt Dont Speak');
+  assert.equal(choices[0].videoId,`yt:${videoId}`);
+  assert(choices.some(x=>x.videoId==='sc:999'));
+  assert(choices.some(x=>x.videoId==='sv:33'));
+  assert(choices.some(x=>x.videoId==='ht:22'));
+  assert(!choices.some(x=>['ht:11','sc:777','sv:44'].includes(x.videoId)));
+  assert(choices.every(x=>/^\[(يوتيوب|SoundCloud|JioSaavn|hearthis.at)\]/.test(youtChoiceLabel(x))));
+  const bot:any=new TelegramBotManager('TEST:TOKEN');
+  bot.answerCallbackQuery=async()=>({ok:true}); bot.editMessageText=async(...args:any[])=>{edit=args;}; bot.deleteMessage=async()=>{}; bot.getSongBotQuote=async()=>null;
+  await bot.handleYoutSongSearch('-100','No Doubt Dont Speak');
+  assert(sent.text.includes('خيارات مستقلة'));
+  const buttons=sent.reply_markup.inline_keyboard.map((row:any)=>row[0]);
+  assert(buttons.some((x:any)=>x.text.startsWith('[SoundCloud]')));
+  const selected=buttons.find((x:any)=>x.text.startsWith('[SoundCloud]'));
+  requests=[];
+  await bot.handleCallbackQuery({id:'c',data:selected.callback_data,from:{id:1,first_name:'a'},message:{message_id:2,chat:{id:-100,type:'channel'}}});
+  assert.equal(uploadCount,1);
+  assert(!requests.some(u=>/youtube|saavn|hearthis|\/search\//i.test(u)), 'selected SoundCloud must never search or substitute');
+  const hit=choices.find(x=>x.videoId==='sc:999')!;
+  mode='redirect';requests=[];
+  assert.equal(await resolveSelectedLegacySong(hit),null);
+  assert(!requests.some(u=>u.includes('bad.example')));
+  mode='wrong-id';assert.equal(await resolveSelectedLegacySong(hit),null);
+  mode='snip';assert.equal(await resolveSelectedLegacySong(hit),null);
+  mode='hls';
+  playlist='#EXTM3U\n'+Array(40).fill('#EXTINF:5,\nsegment.mp3').join('\n')+'\n#EXT-X-ENDLIST'; requests=[];
+  assert.equal(await resolveSelectedLegacySong(hit),null);
+  assert(!requests.some(u=>u.endsWith('segment.mp3')),'long playlist must not be truncated and uploaded');
+  playlist='#EXTM3U\n#EXTINF:5,\nsegment.mp3\n';assert.equal(await resolveSelectedLegacySong(hit),null,'live/unfinished playlists are rejected');
+  playlist='#EXTM3U\n#EXT-X-KEY:METHOD=AES-128\n#EXTINF:5,\nsegment.mp3\n#EXT-X-ENDLIST';assert.equal(await resolveSelectedLegacySong(hit),null);
+  playlist='#EXTM3U\n#EXTINF:5,\nsegment.mp3\n#EXTINF:5,\nsegment.mp3\n#EXT-X-ENDLIST';
+  assert((await resolveSelectedLegacySong(hit))?.bytes,'complete small HLS playlist accepted');
+  const bad={...hit,videoId:'sv:1',directAudioUrl:'https://127.0.0.1/admin'}; requests=[];
+  assert.equal(await resolveSelectedLegacySong(bad),null);assert.equal(requests.length,0);
+  console.log('Explicit source choices: exact selected track, source labels, SNIP, no silent fallback, redirects, unsafe URLs and complete HLS (mocked).');
+} finally {globalThis.fetch=originalFetch;}
