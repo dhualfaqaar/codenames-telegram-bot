@@ -6,40 +6,44 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - name: Probe documented public KnightBot API
+      - name: Test exact video and bounded audio retrieval
         run: |
           python3 - <<'PY'
-          import json, urllib.request, urllib.parse, urllib.error, builtins
-          def print(*args, **kwargs):
-              builtins.print('::notice::' + ' '.join(map(str, args)), flush=True)
-          base='https://knightbotapi.stream/api/download/ytaudio'
-          for video in ('0QlCVnE-4YI', 'lqyQnk028IA'):
-              params=urllib.parse.urlencode({'apikey':'knight','url':'https://www.youtube.com/watch?v='+video})
-              req=urllib.request.Request(base+'?'+params,headers={'Accept':'application/json'})
+          import json, urllib.request, urllib.parse, urllib.error, subprocess, os
+          video='0QlCVnE-4YI'; base='https://knightbotapi.stream'; watch='https://www.youtube.com/watch?v='+video
+          ua='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+          def notice(msg): print('::notice::'+msg,flush=True)
+          params=urllib.parse.urlencode({'apikey':'knight','url':watch})
+          try:
+              req=urllib.request.Request(base+'/api/download/ytaudio?'+params,headers={'Accept':'application/json','User-Agent':ua})
+              with urllib.request.urlopen(req,timeout=45) as response: data=json.loads(response.read(32768))
+              r=data.get('result') or {}; source=str(r.get('url','')); link=str(r.get('download',''))
+              notice('api success='+str(data.get('success'))+' source_id_matches='+str(video in source))
+              p=urllib.parse.urlsplit(urllib.parse.urljoin(base,link))
+              if p.scheme!='https' or p.hostname!='knightbotapi.stream' or not p.path.startswith('/files/') or p.query or p.username or p.password:
+                  notice('unsafe download URL, refused'); raise SystemExit(0)
+              class NoRedirect(urllib.request.HTTPRedirectHandler):
+                  def redirect_request(self,*args,**kwargs): return None
+              opener=urllib.request.build_opener(NoRedirect())
+              req=urllib.request.Request(p.geturl(),headers={'User-Agent':ua, 'Accept':'audio/mpeg,application/octet-stream'})
               try:
-                  with urllib.request.urlopen(req,timeout=45) as res:
-                      status=res.status; raw=res.read(65537)
+                  with opener.open(req,timeout=45) as response:
+                      notice('file HTTP '+str(response.status)+' content-type='+str(response.headers.get('Content-Type'))+' length='+str(response.headers.get('Content-Length')))
+                      path='/tmp/audio-probe.mp3'; n=0
+                      with open(path,'wb') as f:
+                          while True:
+                              b=response.read(65536)
+                              if not b: break
+                              n+=len(b)
+                              if n>20*1024*1024: notice('file exceeds 20 MiB'); raise SystemExit(0)
+                              f.write(b)
+                      notice('received bytes='+str(n))
+                      proc=subprocess.run(['ffmpeg','-v','error','-xerror','-i',path,'-f','null','-'],capture_output=True,timeout=35)
+                      notice('ffmpeg decode exit='+str(proc.returncode))
+                      os.remove(path)
               except urllib.error.HTTPError as e:
-                  status=e.code; raw=e.read(65537)
-              except Exception as e:
-                  print(video,'network',type(e).__name__,flush=True); continue
-              try:
-                  data=json.loads(raw)
-                  result=data.get('result') or {}
-                  print(video,'status',status,'success',data.get('success'),'keys',list(result.keys()) if isinstance(result,dict) else type(result).__name__,'error',str(data.get('error',''))[:120],flush=True)
-                  if isinstance(result,dict):
-                      for k,v in result.items():
-                          if k in ('id','videoId','video_id','title','duration','format','type'): print('field',k,repr(v)[:160],flush=True)
-                      u=result.get('download')
-                      if isinstance(u,str):
-                          u=urllib.parse.urljoin('https://knightbotapi.stream/',u); parsed=urllib.parse.urlsplit(u)
-                          print('download host',parsed.hostname,'path_prefix',parsed.path[:60],flush=True)
-                          if parsed.scheme=='https' and parsed.hostname=='knightbotapi.stream' and parsed.path.startswith('/files/'):
-                              try:
-                                  with urllib.request.urlopen(urllib.request.Request(u,headers={'Range':'bytes=0-63'}),timeout=30) as media:
-                                      chunk=media.read(64)
-                                      print('media',media.status,'type',media.headers.get('Content-Type'),'len',media.headers.get('Content-Length'),'first',chunk[:12].hex(),flush=True)
-                              except Exception as e: print('media error',type(e).__name__,getattr(e,'code',''),flush=True)
-              except Exception:
-                  print(video,'status',status,'non-json or invalid',flush=True)
+                  b=e.read(3000).decode('utf8','replace').lower()
+                  notice('file HTTP '+str(e.code)+' body category='+('cloudflare' if 'cloudflare' in b else 'html' if '<html' in b else 'json' if b.startswith('{') else 'other'))
+          except urllib.error.HTTPError as e: notice('api HTTP '+str(e.code))
+          except Exception as e: notice('error '+type(e).__name__)
           PY
