@@ -78,3 +78,24 @@ the quoted form); it does not establish Cloudflare search availability. Test
 fixtures simulate these responses and group upload; they do not prove the live
 search, selected ID, audio decodability or Telegram delivery. The selected
 video ID remains unchanged and other sources remain separate explicit choices.
+
+After v119, the user confirmed that the first result for the reported lyric
+search sent successfully in the group, but said the other options failed.
+Their IDs and provider-stage errors were not supplied, so the cause remains
+unknown. A local regression test now exercises the first three buttons and
+confirms each is resolved by its own video ID with mocked providers and
+Telegram; it is not a live result or proof that those videos are available.
+A separate YouTube web-page lookup listed `vL9L_8uUR5Q` as another result;
+it is not proof that the production bot offered that same video or that its
+FAK download can be extracted. The FAK metadata returned a signed MP4 link
+for that ID outside Cloudflare, but the file request returned HTTP 500.
+
+The owner then ran `/youttest` for `vL9L_8uUR5Q` and reported FAK HTTP 200
+and MP4 extraction from 7,344,514 bytes. This demonstrates only preparation
+for that video at that time, not a group upload or the actual failed choice.
+
+For diagnosis, a failed group selection made by the owner now sends the owner
+a private, bounded report of that exact selected YouTube ID, provider stages
+and Telegram status, if available. It does not record other users' selections,
+chat IDs, titles, signed URLs or audio, nor repeat the upload. This diagnostic
+is not itself a fix. Tests use mocked Telegram/providers and workerd.

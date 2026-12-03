@@ -14,10 +14,11 @@ let scenario: 'invalid-first' | 'partial' | 'truncated' | 'bad-media' | 'permiss
 let calls: string[] = [], uploads = 0, playerCalls = 0;
 let releaseUpload: (()=>void) | undefined, uploadStarted: (()=>void) | undefined;
 let started = new Promise<void>(resolve => {uploadStarted = resolve;});
-const bot:any = new TelegramBotManager('TEST:TOKEN');
+const bot:any = new TelegramBotManager('TEST:TOKEN','42');
 bot.getSongBotQuote = async () => null;
 bot.answerCallbackQuery = async () => ({ok:true});
-const edits:any[]=[]; let deleted=0;
+const edits:any[]=[], reports:any[]=[]; let deleted=0;
+bot.sendMessage=async (...args:any[])=>{reports.push(args);return {ok:true};};
 bot.editMessageText = async (...args:any[]) => {edits.push(args); return {ok:true};};
 bot.deleteMessage = async()=>{deleted++;};
 bot.songSearches.set('case', [{videoId:`yt:${id}`,title:'ناديت لك لا تبتعد',artist:'فنان',duration:'',thumbnail:''}]);
@@ -120,7 +121,12 @@ try {
     assert.equal(uploads,1,`${which} should try a second MP4 candidate`);
     assert(calls.includes('https://cdn.example/bad') && calls.includes('https://cdn.example/good'));
   }
+  reports.length=0;
   await run('reported-outage');
+  assert.equal(reports.length,1);
+  assert.equal(reports[0][0],'42'); assert(reports[0][1].includes(`YouTube ID: ${id}`));
+  assert(reports[0][1].includes('native: no-audio') && reports[0][1].includes('fak-audio: no-audio'));
+  assert(!reports[0][1].includes('-100')); assert(!reports[0][1].includes('https://'));
   assert.equal(uploads,0,'no fabricated audio when the reported providers are blocked');
   assert(edits.at(-1)[2].includes('ما گدرت أجهّز'), 'the user sees the preparation failure');
   assert(!calls.some(u=>/soundcloud|saavn|hearthis/i.test(u)), 'never substitute another video or song');
@@ -128,9 +134,14 @@ try {
   assert.equal(uploads,2,'explicit file rejection may use a second provider');
   assert(calls.some(u=>u.startsWith('https://p.oceansaver.in/ajax/download.php')));
   assert(!calls.some(u=>/soundcloud|saavn|hearthis/i.test(u)));
-  await run('permission'); assert.equal(uploads,1); assert(!calls.some(u=>u.includes('oceansaver'))); assert(edits.at(-1)[2].includes('رفض الإرسال'));
-  await run('network'); assert.equal(uploads,1); assert(!calls.some(u=>u.includes('oceansaver'))); assert(edits.at(-1)[2].includes('ما تأكدت'));
-  await run('flood'); assert.equal(uploads,2); assert(!calls.some(u=>u.includes('oceansaver')));
+  reports.length=0; await run('permission'); assert(reports[0][1].includes('Telegram: sendAudio 403')); assert.equal(uploads,1); assert(!calls.some(u=>u.includes('oceansaver'))); assert(edits.at(-1)[2].includes('رفض الإرسال'));
+  reports.length=0; await run('network'); assert(reports[0][1].includes('sendAudio network-or-parse-error')); assert.equal(uploads,1); assert(!calls.some(u=>u.includes('oceansaver'))); assert(edits.at(-1)[2].includes('ما تأكدت'));
+  reports.length=0; await run('flood'); assert.equal(reports.length,0,'successful uploads do not produce a diagnostic DM'); assert.equal(uploads,2); assert(!calls.some(u=>u.includes('oceansaver')));
+  scenario='reported-outage';reports.length=0;
+  await bot.handleCallbackQuery({...cb,from:{id:43,first_name:'a'}});
+  assert.equal(reports.length,0,'never report another user’s selection');
+  await bot.handleCallbackQuery({...cb,message:{message_id:9,chat:{id:42,type:'private'}}});
+  assert.equal(reports.length,0,'no automatic diagnostic for private selections');
   scenario='concurrent'; calls=[]; uploads=0;
   const first=bot.handleCallbackQuery(cb); await started;
   await bot.handleCallbackQuery({...cb,id:'two'});

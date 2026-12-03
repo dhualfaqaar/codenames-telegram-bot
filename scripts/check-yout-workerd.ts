@@ -80,6 +80,10 @@ try {
  assert.equal(thirdPress.status,200);
  assert.equal(events.filter(e=>e.method==='sendAudio').length,2,'redirect response is not an audio file');
  assert(!events.some(e=>e.method==='unsafe-fetch'),'Worker must not follow a redirect to another host');
+ const failureReport=events.find(e=>e.method==='sendMessage' && e.body.chat_id==='111' && e.body.text?.includes('فحص اختيارك الفاشل'));
+ assert(failureReport, 'owner gets a private report after their failed group selection');
+ assert(failureReport.body.text.includes(`YouTube ID: ${id}`) && failureReport.body.text.includes('fak-audio: no-audio'));
+ assert(!failureReport.body.text.includes('-1001234') && !failureReport.body.text.includes('https://'));
 
  const textSearch=await mf.dispatchFetch('https://local.test/update',{method:'POST',body:JSON.stringify({update_id:1007,channel_post:{message_id:7,date:1,chat:{id:-1001234,type:'channel'},text:'يوت No Doubt Dont Speak'}})});
  assert.equal(textSearch.status,200);
