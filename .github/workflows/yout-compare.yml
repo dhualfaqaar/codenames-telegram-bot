@@ -9,6 +9,8 @@ jobs:
   compare:
     runs-on: ubuntu-latest
     timeout-minutes: 7
+    outputs:
+      report: ${{ steps.probe.outputs.report }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -24,4 +26,13 @@ jobs:
           cp src/services/mediaServicesEngine.ts src/services/probeCurrent.ts
           printf '\nexport { extractViaYouTubeNative as compareNative };\n' >> src/services/probeHistorical.ts
           printf '\nexport { extractViaYouTubeNative as compareNative };\n' >> src/services/probeCurrent.ts
-      - run: npx tsx scripts/yout-compare-probe.ts
+      - id: probe
+        run: |
+          npx tsx scripts/yout-compare-probe.ts | tee /tmp/probe-output.txt
+          node -e "const fs=require('fs');const lines=fs.readFileSync('/tmp/probe-output.txt','utf8').split('\n').filter(x=>x.startsWith('{')).map(x=>JSON.parse(x));const report=lines.map(x=>[x.label,x.kind,x.bytes||0,x.format||'none',x.decode||'none',(x.players||[]).map(p=>p.client+':'+p.status+':'+p.playability+':'+p.candidates).join(',')].join('/')).join('|');fs.appendFileSync(process.env.GITHUB_OUTPUT,'report='+report+'\n')"
+  report:
+    needs: compare
+    runs-on: ubuntu-latest
+    name: "Result ${{ needs.compare.outputs.report }}"
+    steps:
+      - run: echo 'GitHub network comparison only; no Cloudflare or Telegram test.'
