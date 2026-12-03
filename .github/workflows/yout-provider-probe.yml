@@ -6,10 +6,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
+      - name: Install decoder for validation
+        run: python3 -m pip install --quiet imageio-ffmpeg
       - name: Test exact video and bounded audio retrieval
         run: |
           python3 - <<'PY'
-          import json, urllib.request, urllib.parse, urllib.error, subprocess, os
+          import json, urllib.request, urllib.parse, urllib.error, subprocess, os, imageio_ffmpeg
           video='0QlCVnE-4YI'; base='https://knightbotapi.stream'; watch='https://www.youtube.com/watch?v='+video
           ua='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
           def notice(msg): print('::notice::'+msg,flush=True)
@@ -38,7 +40,7 @@ jobs:
                               if n>20*1024*1024: notice('file exceeds 20 MiB'); raise SystemExit(0)
                               f.write(b)
                       notice('received bytes='+str(n))
-                      proc=subprocess.run(['ffmpeg','-v','error','-xerror','-i',path,'-f','null','-'],capture_output=True,timeout=35)
+                      proc=subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(),'-v','error','-xerror','-i',path,'-f','null','-'],capture_output=True,timeout=35)
                       notice('ffmpeg decode exit='+str(proc.returncode))
                       os.remove(path)
               except urllib.error.HTTPError as e:
