@@ -9,7 +9,9 @@ jobs:
       - name: Probe documented public KnightBot API
         run: |
           python3 - <<'PY'
-          import json, urllib.request, urllib.parse, urllib.error
+          import json, urllib.request, urllib.parse, urllib.error, builtins
+          def print(*args, **kwargs):
+              builtins.print('::notice::' + ' '.join(map(str, args)), flush=True)
           base='https://knightbotapi.stream/api/download/ytaudio'
           for video in ('0QlCVnE-4YI', 'lqyQnk028IA'):
               params=urllib.parse.urlencode({'apikey':'knight','url':'https://www.youtube.com/watch?v='+video})
