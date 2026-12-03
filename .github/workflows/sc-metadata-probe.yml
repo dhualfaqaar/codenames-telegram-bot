@@ -4,56 +4,28 @@ permissions: {}
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 2
     steps:
-      - name: Probe reported track metadata only
+      - name: Inspect public widget metadata only
         run: |
           python3 - <<'PY'
-          import json, re, urllib.parse, urllib.request, urllib.error
-          ua='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36'
-          def notice(x): print('::notice::'+str(x),flush=True)
-          class NoRedirect(urllib.request.HTTPRedirectHandler):
-              def redirect_request(self,*args,**kwargs): return None
-          opener=urllib.request.build_opener(NoRedirect())
-          def fetch(url, cap=2000000):
-              try:
-                  with opener.open(urllib.request.Request(url,headers={'User-Agent':ua,'Origin':'https://soundcloud.com','Referer':'https://soundcloud.com/'}),timeout=12) as res:
-                      return res.status,res.read(cap+1)
-              except urllib.error.HTTPError as e: return e.code,b''
+          import re, urllib.request, urllib.parse, urllib.error
+          widget='https://w.soundcloud.com/player/?url=https%3A%2F%2Fapi.soundcloud.com%2Ftracks%2F2421091956'
+          req=urllib.request.Request(widget,headers={'User-Agent':'Mozilla/5.0'})
+          def notice(s): print('::notice::'+str(s),flush=True)
           try:
-              status,page=fetch('https://w.soundcloud.com/player/?url=https%3A%2F%2Fapi.soundcloud.com%2Ftracks%2F293')
-              notice('widget HTTP '+str(status))
-              if status!=200: raise SystemExit(0)
-              text=page.decode('utf-8','replace')
-              candidates=re.findall(r'["\']client_id["\']\s*:\s*["\']([a-zA-Z0-9_-]{20,64})["\']',text)
-              scripts=re.findall(r'https://(?:widget|a-v2|m)\.sndcdn\.com/[^\s"\'<>]+\.js',text)
-              for script in list(reversed(scripts[-8:])):
-                  if candidates: break
-                  status,js=fetch(script)
-                  if status==200: candidates.extend(re.findall(r'(?:["\']?client_id["\']?\s*[:=]\s*["\']?)([a-zA-Z0-9_-]{24,48})',js.decode('utf-8','replace'))[:4])
-              if not candidates: notice('no client available'); raise SystemExit(0)
-              client=candidates[0]
-              status,raw=fetch('https://api-v2.soundcloud.com/tracks/2421091956?'+urllib.parse.urlencode({'client_id':client}),65536)
-              notice('track HTTP '+str(status))
-              if status!=200: raise SystemExit(0)
-              track=json.loads(raw)
-              notice('selected ID matches '+str(str(track.get('id'))=='2421091956')+' policy '+str(track.get('policy'))+' downloadable '+str(track.get('downloadable')))
-              trans=track.get('media',{}).get('transcodings',[])
-              notice('transcoding count '+str(len(trans)))
-              for t in trans[:5]:
-                  fmt=t.get('format',{}); u=urllib.parse.urlsplit(t.get('url',''))
-                  if u.scheme!='https' or u.hostname!='api-v2.soundcloud.com': notice('transcoding URL rejected'); continue
-                  q=urllib.parse.parse_qsl(u.query,keep_blank_values=True)+[('client_id',client)]
-                  requrl=urllib.parse.urlunsplit((u.scheme,u.netloc,u.path,urllib.parse.urlencode(q),''))
-                  status,body=fetch(requrl,65536)
-                  notice('metadata '+str(fmt.get('protocol'))+' '+str(fmt.get('mime_type'))+' HTTP '+str(status))
-                  if status!=200: continue
-                  j=json.loads(body); url=j.get('url')
-                  if not isinstance(url,str) or not url: notice('playlist URL missing or non-string'); continue
-                  p=urllib.parse.urlsplit(url)
-                  safe=p.scheme=='https' and not p.username and not p.password and (p.port in (None,443))
-                  host=p.hostname or ''
-                  category='sndcdn' if host=='sndcdn.com' or host.endswith('.sndcdn.com') else 'soundcloud' if host=='soundcloud.com' or host.endswith('.soundcloud.com') else 'other'
-                  notice('playlist URL syntax '+('safe' if safe else 'not safe')+' host category '+category)
-          except Exception as e: notice('probe error '+type(e).__name__)
+              with urllib.request.urlopen(req,timeout=15) as r:
+                  text=r.read(2000000).decode('utf8','replace'); notice('widget HTTP '+str(r.status))
+              for key in ('transcodings','progressive','hls','downloadable','client_id','playlist_url','stream_url','2421091956'):
+                  notice('contains '+key+' '+str(key in text))
+              hosts=set()
+              for match in re.findall(r'https?://[^\s"\'<>\\]+',text):
+                  try:
+                      p=urllib.parse.urlsplit(match); h=p.hostname or ''
+                      if h=='sndcdn.com' or h.endswith('.sndcdn.com'): hosts.add('sndcdn')
+                      elif h=='soundcloud.com' or h.endswith('.soundcloud.com'): hosts.add('soundcloud')
+                      else: hosts.add('other')
+                  except Exception: pass
+              notice('embedded URL host categories '+','.join(sorted(hosts)))
+          except Exception as e: notice('error '+type(e).__name__)
           PY
