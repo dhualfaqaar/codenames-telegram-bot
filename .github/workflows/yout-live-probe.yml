@@ -8,7 +8,7 @@ permissions:
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 4
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
         with:
@@ -17,4 +17,32 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci --silent
-      - run: npx tsx scripts/temporary-yout-live-probe.ts
+      - name: Run bounded probe
+        run: npx tsx scripts/temporary-yout-live-probe.ts
+      - name: SoundCloud choice returned
+        continue-on-error: true
+        run: node -e 'if(!require("/tmp/probe-results.json").sc.found)process.exit(1)'
+      - name: SoundCloud complete audio returned
+        continue-on-error: true
+        run: node -e 'if(!require("/tmp/probe-results.json").sc.bytes)process.exit(1)'
+      - name: Saavn choice returned
+        continue-on-error: true
+        run: node -e 'if(!require("/tmp/probe-results.json").sv.found)process.exit(1)'
+      - name: Saavn complete audio returned
+        continue-on-error: true
+        run: node -e 'if(!require("/tmp/probe-results.json").sv.bytes)process.exit(1)'
+      - name: Hearthis choice returned
+        continue-on-error: true
+        run: node -e 'if(!require("/tmp/probe-results.json").ht.found)process.exit(1)'
+      - name: Hearthis complete audio returned
+        continue-on-error: true
+        run: node -e 'if(!require("/tmp/probe-results.json").ht.bytes)process.exit(1)'
+      - name: Hearthis received redirect
+        continue-on-error: true
+        run: node -e 'if(!(require("/tmp/probe-results.json").ht.status||[]).some(x=>x>=300&&x<400))process.exit(1)'
+      - name: Decode any returned audio
+        continue-on-error: true
+        run: |
+          files=(/tmp/probe-sc.* /tmp/probe-sv.* /tmp/probe-ht.*)
+          for file in "${files[@]}"; do if [ -f "$file" ]; then ffmpeg -v error -i "$file" -f null -; exit $?; fi; done
+          exit 1
