@@ -15,9 +15,9 @@ jobs:
           video='0QlCVnE-4YI'; base='https://knightbotapi.stream'; watch='https://www.youtube.com/watch?v='+video
           ua='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
           def notice(msg): print('::notice::'+msg,flush=True)
-          params=urllib.parse.urlencode({'apikey':'knight','url':watch})
+          params=urllib.parse.urlencode({'url':watch})
           try:
-              req=urllib.request.Request(base+'/api/download/ytaudio?'+params,headers={'Accept':'application/json','User-Agent':ua})
+              req=urllib.request.Request(base+'/api/download/ytaudio?'+params,headers={'Accept':'application/json','User-Agent':ua,'X-API-Key':'knight'})
               with urllib.request.urlopen(req,timeout=45) as response: data=json.loads(response.read(32768))
               r=data.get('result') or {}; source=str(r.get('url','')); link=str(r.get('download',''))
               notice('api success='+str(data.get('success'))+' source_id_matches='+str(video in source))
