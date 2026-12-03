@@ -7,13 +7,14 @@
  * القاعدة: كل PR يغيّر `BUILD_TAG`. و`/version` بالبوت و`GET /version`
  * بالـWorker يعرضونه مع وقت أول تشغيل لهذي النسخة.
  */
-export const BUILD_TAG = '2026-10-20-yout-search-redirects-v116';
+export const BUILD_TAG = '2026-10-20-yout-native-timeouts-v117';
 
 /** بصمة واجهة الألعاب، وليست نقطة دخول Worker مستقلة. */
 export const INTERACTIVE_APP_BUILD = '2026-10-20-study-room-design-v76';
 
 /** ملخّص اللي بهذي النسخة — يظهر بـ /version حتى نتأكد إن الميزة موجودة. */
 export const BUILD_FEATURES: string[] = [
+  'يوت: إتاحة وقت لمحاولات يوتيوب عند بطء الطلبات الأولى',
   'يوت: تحسين ترتيب النتائج وتجربة البحث بالعبارة وتحويلات hearthis',
   'يوت: إظهار نتائج المصادر المجانية كخيارات مستقلة بلا استبدال صامت',
   'يوت: تجربة مصدر صوت إضافي لنفس الفيديو مع فحص الملف وحدود الطلبات',

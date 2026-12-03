@@ -760,14 +760,15 @@ async function resolveSoundCloudAudio(trackId: string, strict = false): Promise<
 }
 
 /** جلب visitorData حي من يوتيوب لتحاشي رفض عملاء Innertube الحديثة */
-async function getYouTubeVisitorData(): Promise<string> {
+async function getYouTubeVisitorData(timeoutMs = MEDIA_STEP_TIMEOUT_MS): Promise<string> {
   if (cachedVisitorData && cachedVisitorData.exp > Date.now()) {
     return cachedVisitorData.id;
   }
   try {
     const res = await boundedFetch('https://www.youtube.com/sw.js_data', {
-      headers: { 'User-Agent': BROWSER_UA }
-    });
+      headers: { 'User-Agent': BROWSER_UA },
+      signal: AbortSignal.timeout(timeoutMs)
+    }, timeoutMs);
     if (res.ok) {
       const txt = await res.text();
       const m = txt.match(/"(Cgt[a-zA-Z0-9_\-%=]{12,})"/);
@@ -1123,7 +1124,12 @@ async function extractViaYouTubeNative(
   includeMirrors = true,
   detail?: YoutDetail
 ): Promise<{ url: string; bytes?: Uint8Array; ua: string; ext: 'm4a' | 'mp4' } | null> {
-  const visitorData = await getYouTubeVisitorData();
+  // A slow optional visitor lookup or early client must not consume the whole
+  // Yout budget before later clients are attempted. Other media paths retain
+  // their existing per-request limits when no deadline is supplied.
+  const bounded = Number.isFinite(deadline);
+  const visitorBudget = bounded ? Math.max(1, Math.min(700, deadline - Date.now())) : MEDIA_STEP_TIMEOUT_MS;
+  const visitorData = await getYouTubeVisitorData(visitorBudget);
 
   for (const profile of YT_NATIVE_CLIENTS) {
     if (Date.now() >= deadline) break;
@@ -1153,7 +1159,9 @@ async function extractViaYouTubeNative(
                 ? '85'
                 : '101';
 
+      const playerBudget = bounded ? Math.max(1, Math.min(2200, deadline - Date.now())) : MEDIA_STEP_TIMEOUT_MS;
       const playerRes = await boundedFetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
+        signal: AbortSignal.timeout(playerBudget),
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -1167,7 +1175,7 @@ async function extractViaYouTubeNative(
           racyCheckOk: true,
           context: contextBody
         })
-      });
+      }, playerBudget);
       detail?.(`${profile.name.replaceAll("_", "-")} HTTP ${playerRes.status}`);
       if (!playerRes.ok) continue;
       const pJson: any = await playerRes.json();
@@ -1843,7 +1851,7 @@ export async function deliverExactYouTubeAudio(
   for (const provider of providers) {
     const started = Date.now();
     const details:string[] = [];
-    const payload = await provider.run(value => { if (details.length < 10) details.push(value); }).catch(() => null);
+    const payload = await provider.run(value => { if (details.length < 24) details.push(value); }).catch(() => null);
     if (!payload || !isYoutUploadableAudio(payload.bytes)) {
       stages.push(`${provider.name}:no-audio`);
       onStage?.({provider:provider.name,result:'no-audio',ms:Date.now()-started,details});

@@ -10,7 +10,7 @@ const audio = new Uint8Array(readFileSync('scripts/fixtures/yout-tone.m4a'));
 const wrong = new Uint8Array(24000); wrong.set([0x1a,0x45,0xdf,0xa3]);
 const originalFetch = globalThis.fetch;
 const realNow = Date.now; let timeOffset = 0;
-let scenario: 'invalid-first' | 'partial' | 'truncated' | 'bad-media' | 'permission' | 'network' | 'flood' | 'concurrent' | 'native-deadline' | 'reported-outage' | 'piped-second' | 'invidious-second' = 'invalid-first';
+let scenario: 'invalid-first' | 'partial' | 'truncated' | 'bad-media' | 'permission' | 'network' | 'flood' | 'concurrent' | 'native-deadline' | 'reported-outage' | 'piped-second' | 'invidious-second' | 'slow-early-clients' | 'slow-visitor' = 'invalid-first';
 let calls: string[] = [], uploads = 0, playerCalls = 0;
 let releaseUpload: (()=>void) | undefined, uploadStarted: (()=>void) | undefined;
 let started = new Promise<void>(resolve => {uploadStarted = resolve;});
@@ -36,10 +36,24 @@ globalThis.fetch = async (input:any, init?:RequestInit) => {
     if (url.includes('savetube') && init?.method==='POST') assert.equal(JSON.parse(String(init.body)).url,`https://www.youtube.com/watch?v=${id}`);
     return new Response('',{status:url.includes('youtube.com') ? 429 : url.includes('private.coffee') || url.includes('ducks.party') ? 500 : 403});
   }
+  if (scenario==='slow-visitor' && url.endsWith('/sw.js_data')) {
+    return new Promise<Response>((_resolve,reject) => {
+      if (init?.signal?.aborted) return reject(new DOMException('aborted','AbortError'));
+      const keepAlive=setTimeout(()=>reject(new Error('visitor request was not aborted')), 3000);
+      init?.signal?.addEventListener('abort',()=>{clearTimeout(keepAlive);reject(new DOMException('aborted','AbortError'));}, {once:true});
+    });
+  }
   if (url.includes('/youtubei/v1/player')) {
     playerCalls++;
     assert.equal(JSON.parse(String(init?.body)).videoId,id);
     if (scenario==='native-deadline') { timeOffset=20_000; return new Response('', {status:403}); }
+    if (scenario==='slow-early-clients' && playerCalls < 4) {
+      return new Promise<Response>((_resolve,reject) => {
+        if (init?.signal?.aborted) return reject(new DOMException('aborted','AbortError'));
+        const keepAlive=setTimeout(()=>reject(new Error('client was not aborted')), 5000);
+        init?.signal?.addEventListener('abort',()=>{clearTimeout(keepAlive);reject(new DOMException('aborted','AbortError'));}, {once:true});
+      });
+    }
     if (scenario==='piped-second' || scenario==='invidious-second') return new Response('', {status:403});
     return Response.json({streamingData:{adaptiveFormats:[
       {itag:140,mimeType:'audio/mp4',url:'https://cdn.example/bad'},
@@ -94,6 +108,13 @@ try {
     assert.equal(uploads,1,'mirror must get its own time budget after a slow native attempt');
     assert(calls.includes(`https://api.piped.private.coffee/streams/${id}`));
   } finally { Date.now=realNow; timeOffset=0; }
+  await run('slow-visitor');
+  assert.equal(playerCalls,1,'an optional stalled visitor lookup must not block the player');
+  assert.equal(uploads,1,'playback can still succeed when visitor lookup times out');
+  await run('slow-early-clients');
+  assert.equal(playerCalls,4,'slow early clients cannot starve the iOS client');
+  assert.equal(uploads,1,'later client can deliver the exact video after earlier timeouts');
+  assert(!calls.some(u=>/soundcloud|saavn|hearthis/i.test(u)),'do not substitute another recording');
   for (const which of ['piped-second','invidious-second'] as const) {
     await run(which);
     assert.equal(uploads,1,`${which} should try a second MP4 candidate`);
