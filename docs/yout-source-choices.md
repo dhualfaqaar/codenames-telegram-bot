@@ -1,6 +1,6 @@
 # Yout: explicit choices from free sources
 
-Text searches retain up to five YouTube/Music suggestions and append up to three
+The bot shows up to eight YouTube/Music suggestions and appends up to three
 relevant options from the pre-existing SoundCloud, JioSaavn and hearthis.at
 searches. Each button identifies the source and uploader or artist. Alternative
 sources are independent recordings: they are never presented as the selected
@@ -27,7 +27,7 @@ same recording is available or downloadable.
 
 ## Experimental phrase search
 
-For multiword text, the local branch additionally searches YouTube with the
+For multiword text, the bot additionally searches YouTube with the
 phrase quoted, in parallel with the existing searches. If no title and artist
 fully match, these are offered as suggestions before weak text matches; exact
 video IDs remain attached to every button. YouTube can ignore quotes or return
@@ -54,3 +54,8 @@ the content.
 `FFMPEG=/path/to/ffmpeg npx tsx scripts/check-yout-decode.ts` uses a real
 decoder to compare fixture PCM before and after mocked uploads. All provider
 and Telegram traffic is mocked; it does not validate any live delivery.
+
+For equally relevant search results, a complete short song-title match can
+rank ahead of a different longer title containing the same words. This is a
+ranking heuristic, not proof that a result is the original recording. The
+search example based on the supplied screenshot uses fabricated results.

@@ -33,3 +33,23 @@ client test verifies this control flow, not access from production or delivery.
 A shorter deadline can also reject a slow but otherwise healthy response. It is
 not a demonstrated fix for the observed upstream failures, and does not change
 how SoundCloud selections are resolved.
+
+## Experimental MP4 response handling
+
+The production diagnostic for the reported video showed the FAK API and file
+requests returning HTTP 200, followed by rejection before upload. The reason
+was not recorded, so this did **not** establish the returned file type or
+whether it was complete. A later API response advertised MP3 while its signed
+link referenced an upstream MP4; it is still not proof of what bytes arrived
+in production. A GitHub-hosted attempt returned 403 and could not inspect the
+file.
+
+When complete bytes actually pass the MP4 audio container check, the adapter
+now attempts a bounded (20 MiB maximum) no-reencoding extraction that removes
+video tracks and validates the resulting audio. It keeps the selected video ID,
+and fails closed for unsupported or malformed containers. It continues to
+reject redirects, partials and mismatched metadata. Tests compare real FFmpeg
+PCM from a synthetic MP4 with its mocked Telegram upload and run the path in
+workerd with mocked network traffic. They do not establish live availability,
+Telegram delivery, complete playback of a real song, or track identity. Larger
+MP4s and fragmented or unsupported containers are not converted.

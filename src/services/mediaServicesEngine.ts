@@ -6,6 +6,7 @@
  */
 
 import { youtAudioFormat } from './youtAudioValidation';
+import { extractMp4Audio } from './mp4Audio';
 
 import {
   boundedFetch,
@@ -1675,9 +1676,16 @@ export function rankYoutCandidates(query: string, hits: SongSearchHit[], limit =
     const coverage = tokens.length ? matched / tokens.length : 0;
     const title = normalized(hit.title);
     const alternate = versionPatterns.filter(pattern => pattern.test(title) && !pattern.test(wanted)).length;
-    return {hit, index, coverage, alternate};
+    // On a tie, "أنغام بكرة" should prefer a track actually titled "بكرة"
+    // over a different song whose title merely starts with that word.
+    const artistWords = new Set(songTokens(hit.artist));
+    const querySongWords = tokens.filter(t => !artistWords.has(t));
+    const titleWords = [...new Set(songTokens(hit.title).filter(t => !artistWords.has(t)))];
+    const exactSongTitle = querySongWords.length > 0 && querySongWords.length === titleWords.length &&
+      querySongWords.every(t => titleWords.includes(t));
+    return {hit, index, coverage, alternate, exactSongTitle};
   }).filter(x => tokens.length > 0 && x.coverage >= (tokens.length === 1 ? 1 : 0.5))
-    .sort((a,b) => b.coverage - a.coverage || a.alternate - b.alternate || Number(Boolean(b.hit.official)) - Number(Boolean(a.hit.official)) || a.index - b.index)
+    .sort((a,b) => b.coverage - a.coverage || a.alternate - b.alternate || Number(b.exactSongTitle) - Number(a.exactSongTitle) || Number(Boolean(b.hit.official)) - Number(Boolean(a.hit.official)) || a.index - b.index)
     .filter(({hit}) => { if (seen.has(hit.videoId)) return false; seen.add(hit.videoId); return true; })
     .slice(0, Math.max(0, limit)).map(x => x.hit);
 }
@@ -1716,7 +1724,7 @@ export async function searchYoutSongs(query:string, limit=5): Promise<SongSearch
 
 /** Text searches may additionally offer explicitly identified tracks from the
  * older free sources. These are choices, never substitutes for a YouTube ID.
- * Keep the original five YouTube suggestions and append at most three matches. */
+ * Keep up to the requested number of YouTube suggestions and append at most three matches. */
 export async function searchYoutChoices(query:string, limit=5): Promise<SongSearchHit[]> {
   const q=query.trim(); if (!q) return [];
   const signal=AbortSignal.timeout(6000);
@@ -1801,10 +1809,27 @@ async function extractViaFakAudio(videoId:string, detail:YoutDetail):Promise<Res
     }
     const probed=await probeMediaStreamOrBytes(url.toString(), {'User-Agent':BROWSER_UA}, 2000, 'manual', (status,headers) => {
       detail(`file HTTP ${status}`);
+      const type=(headers.get('content-type') || '').toLowerCase();
+      detail(`file content-type ${type.includes('json') ? 'json' : type.includes('html') ? 'html' : type.includes('mpeg') ? 'mpeg' : type.includes('mp4') ? 'mp4' : 'other'}`);
       if (status===429) fakBackoff(headers);
     });
-    if (!probed?.bytes || youtAudioFormat(probed.bytes)!=='mp3') { detail('invalid or incomplete MP3'); return null; }
-    return {url:url.toString(),bytes:probed.bytes,ext:'mp3'};
+    if (!probed?.bytes) { detail(probed?.oversized ? 'file over limit' : 'file body rejected'); return null; }
+    const format=youtAudioFormat(probed.bytes);
+    detail(`file bytes ${probed.bytes.length} format ${format || 'unknown'}`);
+    if (format==='mp3') return {url:url.toString(),bytes:probed.bytes,ext:'mp3'};
+    // The API has returned a signed URL whose upstream name ends in .mp4
+    // despite a requested MP3. If the *actual bytes* are a complete supported
+    // MP4, remove video tracks without re-encoding; never send video as audio.
+    // Limit the input because extraction makes a copy inside the Worker.
+    if (format==='m4a' && probed.bytes.length<=20*1024*1024) {
+      const audio=extractMp4Audio(probed.bytes);
+      if (audio && youtAudioFormat(audio)==='m4a') {
+        detail('extracted MP4 audio');
+        return {bytes:audio,ext:'m4a'};
+      }
+      detail('MP4 extraction unsupported');
+    }
+    detail('invalid or incomplete MP3'); return null;
   } catch {
     detail('network-or-parse-error'); return null;
   } finally { fakBusy=false; }
