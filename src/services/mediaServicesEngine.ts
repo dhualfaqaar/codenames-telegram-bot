@@ -1855,6 +1855,69 @@ async function extractViaFakAudio(videoId:string, detail:YoutDetail, on503?:(not
   } finally { fakBusy=false; }
 }
 
+/** KnightBot publishes a shared default key for bot integrations. The local
+ * budget is deliberately conservative but cannot coordinate across isolates or
+ * other users of the shared key. Only the selected public video URL is sent. */
+const YOUT_KNIGHT_ORIGIN = 'https://knightbotapi.stream';
+let knightAttempts:number[] = [];
+let knightBusy = false;
+let knightCooldownUntil = 0;
+function knightBackoff(headers:Headers):void {
+  const value=headers.get('retry-after') || '';
+  const seconds=Number(value);
+  const delay=Number.isFinite(seconds) && seconds>0 ? seconds*1000 : Math.max(0,Date.parse(value)-Date.now()) || 60_000;
+  knightCooldownUntil=Math.max(knightCooldownUntil,Math.min(Number.MAX_SAFE_INTEGER,Date.now()+Math.max(60_000,delay)));
+}
+async function extractViaKnightAudio(videoId:string, detail:YoutDetail):Promise<ResolvedAudioPayload | null> {
+  const now=Date.now();
+  knightAttempts=knightAttempts.filter(at=>at>now-86_400_000 && at<=now);
+  if (knightBusy || now<knightCooldownUntil || knightAttempts.length>=600 ||
+      knightAttempts.filter(at=>at>now-3_600_000).length>=100 ||
+      knightAttempts.filter(at=>at>now-60_000).length>=10) {
+    detail('fair-use cooldown'); return null;
+  }
+  knightBusy=true; knightAttempts.push(now);
+  try {
+    const request=new URL('/api/download/ytaudio',YOUT_KNIGHT_ORIGIN);
+    request.searchParams.set('url',`https://www.youtube.com/watch?v=${videoId}`);
+    const response=await boundedFetch(request,{redirect:'manual',signal:AbortSignal.timeout(30_000),headers:{'X-API-Key':'knight','Accept':'application/json','User-Agent':BROWSER_UA}},30_000);
+    detail(`api HTTP ${response.status}`);
+    if (response.status===429) knightBackoff(response.headers);
+    if (!response.ok || !response.body || Number(response.headers.get('content-length') || 0)>32_768) {
+      await response.body?.cancel().catch(()=>undefined); return null;
+    }
+    const reader=response.body.getReader(), chunks:Uint8Array[]=[]; let length=0;
+    while (true) {
+      const part=await reader.read(); if (part.done) break;
+      length+=part.value.length;
+      if (length>32_768) {await reader.cancel().catch(()=>undefined); return null;}
+      chunks.push(part.value);
+    }
+    const body=JSON.parse(new TextDecoder().decode(concatUint8Arrays(chunks)));
+    const result=body?.result;
+    const sourceUrl=typeof result?.url==='string' ? new URL(result.url) : null;
+    const source=sourceUrl && sourceUrl.protocol==='https:' && !sourceUrl.username && !sourceUrl.password ? parseYoutQuery(sourceUrl.href) : null;
+    if (body?.success!==true || source?.kind!=='video' || source.id!==videoId || typeof result?.download!=='string') {
+      detail('invalid metadata or video mismatch'); return null;
+    }
+    const url=new URL(result.download,YOUT_KNIGHT_ORIGIN);
+    // The provider's documented hosted files, never arbitrary hosts or redirects.
+    if (url.origin!==YOUT_KNIGHT_ORIGIN || url.username || url.password || url.search || url.hash ||
+        !/^\/files\/[0-9]{10,20}\.mp3$/.test(url.pathname)) {
+      detail('unsafe download link'); return null;
+    }
+    const probed=await probeMediaStreamOrBytes(url.toString(),{'User-Agent':BROWSER_UA},2000,'manual',(status,headers)=>{
+      detail(`file HTTP ${status}`);
+      if (status===429) knightBackoff(headers);
+    },20*1024*1024);
+    if (!probed?.bytes) {detail(probed?.oversized ? 'file over limit' : 'file body rejected'); return null;}
+    const format=youtAudioFormat(probed.bytes);
+    detail(`file bytes ${probed.bytes.length} format ${format || 'unknown'}`);
+    return format==='mp3' ? {bytes:probed.bytes,ext:'mp3'} : null;
+  } catch {detail('network-or-parse-error'); return null;}
+  finally {knightBusy=false;}
+}
+
 /** Each attempt uses the same YouTube ID. Stop after uncertain Telegram results:
  * a timeout may have delivered already, so retrying could duplicate the song. */
 export async function deliverExactYouTubeAudio(
@@ -1871,6 +1934,7 @@ export async function deliverExactYouTubeAudio(
       return result?.bytes ? {url:result.url,bytes:result.bytes,headers:{'User-Agent':result.ua},ext:'m4a'} : null;
     }},
     {name:'fak-audio', run: async detail => extractViaFakAudio(id, detail, notBefore => { fakRetryAt=notBefore; })},
+    {name:'knight-audio', run: async detail => extractViaKnightAudio(id, detail)},
     {name:'piped', run: async (detail): Promise<ResolvedAudioPayload | null> => {
       const result = await extractViaPiped(id, 'audio', isYoutUploadableAudio, Date.now() + 8_000, detail);
       return result?.bytes ? {url:result.url,bytes:result.bytes,headers:{'User-Agent':result.ua},ext:'m4a'} : null;
