@@ -21,20 +21,20 @@ globalThis.fetch=async (input:any,init?:RequestInit)=>{
   return original(input,init);
 };
 async function run(label:string,id:string,kind:'old'|'current') {
-  telemetry=[]; const started=Date.now();
+  telemetry=[]; const started=Date.now(); const stages:any[]=[];
   try {
-    const task=kind==='old' ? old.compareNative(id,'audio',undefined,Date.now()+30_000,false) : current.compareNative(id,'audio',undefined,Date.now()+30_000,false);
-    const result:any=await Promise.race([task,new Promise((_,reject)=>setTimeout(()=>reject(new Error('deadline')),40000))]);
+    const task=kind==='old' ? old.compareNative(id,'audio') : (async()=>{let chosen:any;await current.deliverExactYouTubeAudio({videoId:`yt:${id}`,title:'test',artist:'test',duration:'',thumbnail:''},async(p:any)=>{chosen=p;return 'sent';},(stage:any)=>stages.push(stage));return chosen;})();
+    const result:any=await Promise.race([task,new Promise((_,reject)=>setTimeout(()=>reject(new Error('deadline')),120000))]);
     const bytes=result?.bytes as Uint8Array|undefined;
     let decode:'ok'|'error'|'none'='none'; let why=''; let host='none';
     try {host=new URL(result?.url).hostname;} catch { /* no source URL */ }
     if(bytes?.length) {
-      try {execFileSync('ffmpeg',['-v','error','-xerror','-i','pipe:0','-map','0:a:0','-f','null','-'],{input:bytes,timeout:30000,stdio:['pipe','ignore','pipe']});decode='ok';} catch (e:any) {decode='error';why=String(e?.code || e?.status || e?.message || 'unknown').replace(/https?:\/\/\S+/g,'[url]').replace(/[\r\n|/]+/g,' ').slice(0,100);}
+      try {execFileSync(process.env.FFMPEG_PATH || 'ffmpeg',['-v','error','-xerror','-i','pipe:0','-map','0:a:0','-f','null','-'],{input:bytes,timeout:30000,stdio:['pipe','ignore','pipe']});decode='ok';} catch (e:any) {decode='error';why=String(e?.code || e?.status || e?.message || 'unknown').replace(/https?:\/\/\S+/g,'[url]').replace(/[\r\n|/]+/g,' ').slice(0,100);}
     }
-    console.log(JSON.stringify({label,kind,ms:Date.now()-started,bytes:bytes?.length||0,format:youtAudioFormat(bytes),decode,why,host,players:telemetry}));
+    console.log(JSON.stringify({label,kind,ms:Date.now()-started,bytes:bytes?.length||0,format:youtAudioFormat(bytes),decode,why,host,stages,players:telemetry}));
   } catch(error:any) {console.log(JSON.stringify({label,kind,ms:Date.now()-started,error:String(error?.message||error).slice(0,100),players:telemetry}));}
 }
-try { console.log('FFMPEG '+String(execFileSync('ffmpeg',['-version'],{timeout:3000})).split('\n')[0]); } catch(e:any) {console.log('FFMPEG_ERROR '+String(e?.code || e?.message || 'unknown').slice(0,100));}
+try { console.log('FFMPEG '+String(execFileSync(process.env.FFMPEG_PATH || 'ffmpeg',['-version'],{timeout:3000})).split('\n')[0]); } catch(e:any) {console.log('FFMPEG_ERROR '+String(e?.code || e?.message || 'unknown').slice(0,100));}
 for(const [label,id] of [['song1','TR3Vdo5etCQ'],['song2','lqyQnk028IA']] as const) {
   await run(label,id,'old'); await run(label,id,'current');
 }
