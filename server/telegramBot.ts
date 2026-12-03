@@ -16,7 +16,7 @@ import * as MS from '../src/services/mediaServicesEngine';
 import { classifyTelegramMedia } from '../src/services/mediaKind';
 import * as ARX from '../src/services/arenaGamesEngine';
 import * as Measure from '../src/services/measurementGames';
-import { telegramUserLink, telegramUsername } from '../src/services/telegramUserHtml';
+import { escapeTelegramHtml, telegramUserLink, telegramUsername } from '../src/services/telegramUserHtml';
 import { randomMeasurementComments } from '../src/services/measurementComments';
 import * as TRN from '../src/services/tournamentEngine';
 import * as STORY from '../src/services/truthLieEngine';
@@ -1260,6 +1260,9 @@ export class TelegramBotManager {
   private pendingVocalSep: Set<string> = new Set();
   private songSearches: Map<string, MS.SongSearchHit[]> = new Map();
   private youtDeliveries = new Set<string>();
+  private youtIssueCounter = 0;
+  private youtIssueQueue: Promise<void> = Promise.resolve();
+  private readonly nextYoutIssueNumber?: () => Promise<number>;
   private commandsSyncVer: number = 0;
   /** هل البيئة الخارجية (Cloudflare Durable Object Alarm) تدير المؤقت؟ */
   private externalScheduler: boolean = false;
@@ -1277,6 +1280,7 @@ export class TelegramBotManager {
       /** تخزين Durable Object لمكتبة الكتب الكبيرة (اختياري). */
       bookStorage?: BookStorageAdapter;
       scheduleChannelImport?: () => Promise<void>;
+      nextYoutIssueNumber?: () => Promise<number>;
     } = {}
   ) {
     if (initialToken) {
@@ -1284,6 +1288,7 @@ export class TelegramBotManager {
     }
     if (ownerId) this.ownerId = String(ownerId);
     this.externalScheduler = externalScheduler;
+    this.nextYoutIssueNumber = serviceConfig.nextYoutIssueNumber;
     this.geminiApiKey = String(serviceConfig.geminiApiKey || process.env.GEMINI_API_KEY || '').trim();
     this.openSubtitlesApiKey = String(serviceConfig.openSubtitlesApiKey || process.env.OPEN_SUBTITLES_API_KEY || '').trim();
     this.openSubtitlesUserAgent = String(serviceConfig.openSubtitlesUserAgent || process.env.OPEN_SUBTITLES_USER_AGENT || 'CodenamesTelegramBot v1.0').trim();
@@ -2066,6 +2071,7 @@ export class TelegramBotManager {
       avatarDeliveredV2: this.avatarDeliveredV2,
       pendingVocalSep: Array.from(this.pendingVocalSep.values()),
       songSearches: Array.from(this.songSearches.entries()).slice(-200),
+      youtIssueCounter: this.youtIssueCounter,
       commandsSyncVer: this.commandsSyncVer,
       pendingChannelGame: Array.from(this.pendingChannelGame.entries()),
       randomMatchQueues: Array.from(this.randomMatchQueues.entries())
@@ -2148,6 +2154,7 @@ export class TelegramBotManager {
     if (typeof state.avatarDeliveredV2 === 'boolean') this.avatarDeliveredV2 = state.avatarDeliveredV2;
     if (Array.isArray(state.pendingVocalSep)) this.pendingVocalSep = new Set(state.pendingVocalSep);
     if (Array.isArray(state.songSearches)) this.songSearches = new Map(state.songSearches);
+    if (Number.isSafeInteger(state.youtIssueCounter) && state.youtIssueCounter >= 0) this.youtIssueCounter = state.youtIssueCounter;
     if (typeof state.commandsSyncVer === 'number') this.commandsSyncVer = state.commandsSyncVer;
     if (Array.isArray(state.pendingChannelGame)) this.pendingChannelGame = new Map(state.pendingChannelGame);
     if (Array.isArray(state.randomMatchQueues)) this.randomMatchQueues = new Map(state.randomMatchQueues);
@@ -8950,25 +8957,24 @@ export class TelegramBotManager {
         if (messageId) await this.editMessageText(chatId, messageId, `⏳ جاري إرسال الأغنية: *${this.mdSafe(hit.title)}* ...`);
         await this.acquireDownloadSlot(); acquired = true;
         let outcome: MS.YoutDeliveryOutcome;
-        // Capture a bounded report only for the owner's own group selection.
-        // No chat IDs, titles, provider URLs or media are saved or reported.
-        const ownerGroupDiagnostic = this.isOwner(userId) && ['group','supergroup','channel'].includes(cb.message?.chat?.type || '');
+        // Capture bounded diagnostics for the owner only, for any user's selection.
+        const ownerDiagnostic = Boolean(this.ownerId);
         const youtStages: MS.YoutStage[] = [];
         const telegramDetails: string[] = [];
         if (hit.videoId.startsWith('yt:')) {
           outcome = await MS.deliverExactYouTubeAudio(hit,
             payload => this.sendAudioPayloadDecision(chatId, payload, hit.title, hit.artist, true,
-              ownerGroupDiagnostic ? detail => { if (telegramDetails.length < 5) telegramDetails.push(detail); } : undefined),
-            ownerGroupDiagnostic ? stage => youtStages.push(stage) : undefined);
+              ownerDiagnostic ? detail => { if (telegramDetails.length < 5) telegramDetails.push(detail); } : undefined),
+            ownerDiagnostic ? stage => youtStages.push(stage) : undefined);
         } else {
           // Diagnose only this owner's own choice; no additional fetches or retries.
           const started=Date.now(), details:string[]=[];
           const payload = await MS.resolveSelectedLegacySong(hit,
-            ownerGroupDiagnostic ? detail => {if (details.length<24) details.push(detail);} : undefined);
+            ownerDiagnostic ? detail => {if (details.length<24) details.push(detail);} : undefined);
           const decision = payload ? await this.sendAudioPayloadDecision(chatId, payload, hit.title, hit.artist, true,
-            ownerGroupDiagnostic ? detail => {if (telegramDetails.length<5) telegramDetails.push(detail);} : undefined) : null;
+            ownerDiagnostic ? detail => {if (telegramDetails.length<5) telegramDetails.push(detail);} : undefined) : null;
           outcome = decision === 'sent' ? 'sent' : decision === 'next' ? 'rejected' : decision === 'stop' ? 'uncertain' : 'unavailable';
-          if (ownerGroupDiagnostic && hit.videoId.startsWith('sc:')) youtStages.push({provider:'soundcloud',result:decision || 'no-audio',ms:Date.now()-started,details});
+          if (ownerDiagnostic && hit.videoId.startsWith('sc:')) youtStages.push({provider:'soundcloud',result:decision || 'no-audio',ms:Date.now()-started,details});
         }
         if (outcome === 'sent') {
           if (messageId) await this.deleteMessage(chatId, messageId);
@@ -8981,15 +8987,23 @@ export class TelegramBotManager {
           const keyboard = list.map((h, i) => [{ text: MS.youtChoiceLabel(h), callback_data: `yts:${searchKey}:${i}` }]);
           if (messageId) await this.editMessageText(chatId, messageId, text, keyboard);
           else await this.sendMessage(chatId, text, keyboard);
-          if (ownerGroupDiagnostic) {
+          if (ownerDiagnostic) {
             const source = hit.videoId.startsWith('yt:') && /^[A-Za-z0-9_-]{11}$/.test(hit.videoId.slice(3))
               ? `YouTube ID: ${hit.videoId.slice(3)}` : hit.videoId.startsWith('sc:') && /^\d{1,20}$/.test(hit.videoId.slice(3))
                 ? `SoundCloud ID: ${hit.videoId.slice(3)}` : `المصدر: ${hit.videoId.split(':')[0]}`;
             const rows = youtStages.map(stage => `${stage.provider}: ${stage.result} (${(stage.ms/1000).toFixed(1)}s) ${stage.details.join(', ')}`);
-            const report = ['🧪 فحص اختيارك الفاشل بالكروب', source, `النتيجة: ${outcome}`,
-              ...rows, ...telegramDetails.map(detail => `Telegram: ${detail}`)].join('\n').slice(0, 3800);
-            // An owner-only private message, never a second attempt or upload.
-            await this.sendMessage(String(userId), report, undefined, '', 5000);
+            const lines=[source, `النتيجة: ${outcome}`, ...rows, ...telegramDetails.map(detail => `Telegram: ${detail}`)];
+            const owner=this.ownerId!;
+            // Serial allocation/send prevents concurrent failures reusing a number.
+            // Only a sequence number is stored; no search text, URLs or media.
+            const reportTask=this.youtIssueQueue.then(async () => {
+              const number=this.nextYoutIssueNumber ? await this.nextYoutIssueNumber() : ++this.youtIssueCounter;
+              const body=escapeTelegramHtml(lines.join('\n').slice(0,3000));
+              const actor=telegramUserLink(userId,userName);
+              await this.sendMessage(owner, `🧪 مشكلة #${number}\n👤 ${actor}\n${body}`, undefined, 'HTML', 5000);
+            });
+            this.youtIssueQueue=reportTask.catch(()=>{});
+            await reportTask.catch(()=>{console.error('YOUT_OWNER_REPORT_FAILED');});
           }
         }
       } finally {
@@ -11570,7 +11584,7 @@ export class TelegramBotManager {
     if (request.kind === 'invalid-link') {
       await this.sendMessage(chatId, '⚠️ هذا الرابط مو رابط فيديو يوتيوب صالح. دز رابط الفيديو أو اكتب اسم الأغنية.'); return;
     }
-    const hits = request.kind === 'video' ? [await MS.youtVideoHit(request.id)] : await MS.searchYoutChoices(request.text, 8);
+    const hits = request.kind === 'video' ? [await MS.youtVideoHit(request.id)] : await MS.searchYoutChoices(request.text, 6);
     if (!hits.length) {
       await this.sendMessage(chatId, `⚠️ ما ظهرت نتائج لـ «${this.mdSafe(query)}» هسه؛ ممكن البحث ما لكى نتيجة أو المصدر غير متاح.`);
       return;
@@ -11590,7 +11604,7 @@ export class TelegramBotManager {
       chat_id: chatId,
       text: request.kind === 'video'
         ? `🎶 *الفيديو المحدد:* ${this.mdSafe(hits[0].title)}\nاضغط حتى أرسل صوته:`
-        : `🎶 *نتائج البحث عن:* «${this.mdSafe(query)}»\nاختار النسخة؛ النتائج من المصادر الثانية خيارات مستقلة، وبعض نتائج الكلمات اقتراحات:`,
+        : `🎶 *نتائج البحث عن:* «${this.mdSafe(query)}»\nاختار النسخة؛ بعض نتائج الكلمات اقتراحات:`,
       parse_mode: 'Markdown',
       reply_markup: { inline_keyboard: kb }
     };

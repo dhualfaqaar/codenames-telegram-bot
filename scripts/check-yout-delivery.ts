@@ -124,7 +124,7 @@ try {
   reports.length=0;
   await run('reported-outage');
   assert.equal(reports.length,1);
-  assert.equal(reports[0][0],'42'); assert(reports[0][1].includes(`YouTube ID: ${id}`));
+  assert.equal(reports[0][0],'42'); assert(reports[0][1].includes(`YouTube ID: ${id}`) && reports[0][1].includes('مشكلة #1') && reports[0][1].includes('tg://user?id=42'));
   assert(reports[0][1].includes('native: no-audio') && reports[0][1].includes('fak-audio: no-audio'));
   assert(!reports[0][1].includes('-100')); assert(!reports[0][1].includes('https://'));
   assert.equal(uploads,0,'no fabricated audio when the reported providers are blocked');
@@ -139,9 +139,19 @@ try {
   reports.length=0; await run('flood'); assert.equal(reports.length,0,'successful uploads do not produce a diagnostic DM'); assert.equal(uploads,2); assert(!calls.some(u=>u.includes('oceansaver')));
   scenario='reported-outage';reports.length=0;
   await bot.handleCallbackQuery({...cb,from:{id:43,first_name:'a'}});
-  assert.equal(reports.length,0,'never report another user’s selection');
+  assert.equal(reports.length,1,'the owner receives failures for other users');
+  assert.equal(reports[0][0],'42');assert(reports[0][1].includes('tg://user?id=43'));
+  reports.length=0;
   await bot.handleCallbackQuery({...cb,message:{message_id:9,chat:{id:42,type:'private'}}});
-  assert.equal(reports.length,0,'no automatic diagnostic for private selections');
+  assert.equal(reports.length,1,'private failures also go to the owner');
+  bot.hasRequiredChannelMembership=async()=>true; reports.length=0;
+  await bot.handleCallbackQuery({...cb,from:{id:43,first_name:'زائر'},message:{message_id:9,chat:{id:43,type:'private'}}});
+  assert.equal(reports.length,1);assert.equal(reports[0][0],'42');assert(reports[0][1].includes('tg://user?id=43'));
+  // Two overlapping failures in different groups get distinct consecutive IDs.
+  reports.length=0;
+  await Promise.all([bot.handleCallbackQuery({...cb,from:{id:43,first_name:'a'},message:{message_id:10,chat:{id:-101,type:'group'}}}),bot.handleCallbackQuery({...cb,from:{id:44,first_name:'b'},message:{message_id:11,chat:{id:-102,type:'group'}}})]);
+  const numbers=reports.map(r=>Number(r[1].match(/مشكلة #(\d+)/)?.[1]));
+  assert.equal(numbers.length,2);assert.equal(numbers[1],numbers[0]+1);
   scenario='concurrent'; calls=[]; uploads=0;
   const first=bot.handleCallbackQuery(cb); await started;
   await bot.handleCallbackQuery({...cb,id:'two'});

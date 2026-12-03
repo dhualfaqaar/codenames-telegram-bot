@@ -283,6 +283,15 @@ export class BotState {
       openSubtitlesApiKey: this.env.OPEN_SUBTITLES_API_KEY,
       openSubtitlesUserAgent: this.env.OPEN_SUBTITLES_USER_AGENT,
       interactiveGamesUrl: interactiveGamesUrl.toString(),
+      // Atomic reservation before reporting, separate from the game snapshot.
+      nextYoutIssueNumber: async () => this.state.storage.transaction(async (txn:any) => {
+        const previous=await txn.get('yout:issue-counter');
+        if (previous !== undefined && (!Number.isSafeInteger(previous) || previous < 0)) throw new Error('invalid yout issue counter');
+        const next=(previous || 0)+1;
+        if (!Number.isSafeInteger(next)) throw new Error('yout issue counter exhausted');
+        await txn.put('yout:issue-counter',next);
+        return next;
+      }),
       // مكتبة الكتب الكبيرة تنحفظ بمفاتيح مستقلة داخل نفس الـDurable Object.
       bookStorage: this.state.storage as any
     });
