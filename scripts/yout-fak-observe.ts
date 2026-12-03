@@ -9,18 +9,19 @@ import {youtAudioFormat} from '../src/services/youtAudioValidation';
 
 const result:Record<string,unknown>={api:'not-tested',file:'not-tested'};
 const id='vcXaYHW84vs';
+const ua='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36';
 const api=new URL('https://yt-dl-api.faizankhichi.me/');
 api.searchParams.set('url',`https://www.youtube.com/watch?v=${id}`);
 api.searchParams.set('format','mp3');api.searchParams.set('quality','128');
 const dir=mkdtempSync(join(tmpdir(),'fak-audio-'));
 try {
-  const res=await fetch(api,{redirect:'manual',signal:AbortSignal.timeout(20000)});result.api=res.status;
+  const res=await fetch(api,{redirect:'manual',signal:AbortSignal.timeout(20000),headers:{'User-Agent':ua,Accept:'application/json'}});result.api=res.status;
   if(!res.ok) throw new Error('API failure');
   const data:any=await res.json();
   if(!data.success||data.videoId!==id||data.format!=='mp3') throw new Error('incorrect metadata');
   const url=new URL(data.downloadUrl);
   if(url.origin!==api.origin||url.pathname!=='/dl'||url.searchParams.get('v')!==id||url.searchParams.get('f')!=='mp3'||url.searchParams.get('k')!=='dl') throw new Error('bad URL');
-  const file=await fetch(url,{redirect:'manual',signal:AbortSignal.timeout(35000)});result.file=file.status;
+  const file=await fetch(url,{redirect:'manual',signal:AbortSignal.timeout(35000),headers:{'User-Agent':ua}});result.file=file.status;
   result.contentType=(file.headers.get('content-type')||'').slice(0,40);
   result.declared=file.headers.get('content-length')||'unknown';
   if(!file.ok||!file.body) throw new Error('file failure');
