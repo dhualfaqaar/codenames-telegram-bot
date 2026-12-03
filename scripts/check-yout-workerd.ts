@@ -5,12 +5,15 @@ import { Miniflare } from 'miniflare';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { extractMp4Audio } from '../src/services/mp4Audio';
 const bundle = await build({entryPoints:['scripts/fixtures/quiz-runtime-worker.mjs'],bundle:true,write:false,platform:'browser',format:'esm',target:'es2022',external:['node:*'],logLevel:'silent'});
 const disk=await mkdtemp(join(tmpdir(),'yout-workerd-'));
 // Same official video as the reported failing selection; all network responses remain mocked.
 const id='TR3Vdo5etCQ', events:any[]=[], audio=new Uint8Array(readFileSync('scripts/fixtures/yout-tone.m4a'));
-let fallback=false, redirectFile=false;
+let fallback=false, redirectFile=false, fakMuxed=false;
 const mp3=new Uint8Array(readFileSync('scripts/fixtures/yout-tone.mp3'));
+const muxed=new Uint8Array(readFileSync('scripts/fixtures/yout-muxed.mp4'));
+const extracted=extractMp4Audio(muxed);assert(extracted);
 const options:ConstructorParameters<typeof Miniflare>[0]={modules:true,script:bundle.outputFiles[0].text,compatibilityDate:'2025-09-23',compatibilityFlags:['nodejs_compat'],durableObjects:{TEST_BOT:{className:'TestBotState',useSQLite:true}},durableObjectsPersist:disk,bindings:{TELEGRAM_BOT_TOKEN:'123:TEST',OWNER_ID:'111'},outboundService:async(req:Request)=>{
  const url=new URL(req.url);
  if (url.hostname==='music.youtube.com' && url.pathname==='/youtubei/v1/search') return Response.json({contents:[{musicResponsiveListItemRenderer:{playlistItemData:{videoId:id},flexColumns:[{musicResponsiveListItemFlexColumnRenderer:{text:{runs:[{text:'No Doubt Dont Speak'}]}}}]}}]});
@@ -33,7 +36,7 @@ const options:ConstructorParameters<typeof Miniflare>[0]={modules:true,script:bu
      assert.equal(url.searchParams.get('url'),`https://www.youtube.com/watch?v=${id}`);
      return Response.json({success:true,videoId:id,format:'mp3',downloadUrl:`https://yt-dl-api.faizankhichi.me/dl?v=${id}&f=mp3&k=dl&sig=example`});
    }
-   if (url.pathname==='/dl') return redirectFile ? new Response(null,{status:302,headers:{location:'https://attacker.example/secret'}}) : new Response(mp3 as unknown as BodyInit,{headers:{'content-type':'audio/mpeg','content-length':String(mp3.length)}});
+   if (url.pathname==='/dl') return redirectFile ? new Response(null,{status:302,headers:{location:'https://attacker.example/secret'}}) : new Response((fakMuxed?muxed:mp3) as unknown as BodyInit,{headers:{'content-type':fakMuxed?'video/mp4':'audio/mpeg','content-length':String(fakMuxed?muxed.length:mp3.length)}});
  }
  if (url.hostname==='media.example' && url.pathname==='/bad') return new Response(audio as unknown as BodyInit,{status:206,headers:{'content-range':`bytes 0-${audio.length-1}/${audio.length*2}`}});
  if (url.hostname==='media.example' && url.pathname==='/good') return new Response(audio as unknown as BodyInit,{headers:{'content-type':'audio/mp4'}});
@@ -88,5 +91,11 @@ try {
  const selectedUploads=events.filter(e=>e.method==='sendAudio');
  assert.equal(selectedUploads.length,3);
  assert.deepEqual(selectedUploads[2],{method:'sendAudio',chat:'-1001234',type:'audio/mpeg',size:mp3.length,bytes:Array.from(mp3)});
+ redirectFile=false;fakMuxed=true;
+ const muxedPress=await mf.dispatchFetch('https://local.test/update',{method:'POST',body:JSON.stringify({update_id:1009,callback_query:{id:'muxed-press',data,from:{id:111,first_name:'مستخدم',is_bot:false},message:{message_id:77,date:1,chat:{id:-1001234,type:'channel'}}}})});
+ assert.equal(muxedPress.status,200);
+ const muxedUploads=events.filter(e=>e.method==='sendAudio');
+ assert.equal(muxedUploads.length,4,'muxed fallback uploads only extracted audio');
+ assert.deepEqual(muxedUploads[3],{method:'sendAudio',chat:'-1001234',type:'audio/mp4',size:extracted.length,bytes:Array.from(extracted)});
  console.log('Yout Worker SQLite DO: channel link, exact video, explicit free-source choice and multipart Telegram delivery passed (mocked).');
 } finally {await mf.dispose();await rm(disk,{recursive:true,force:true});}

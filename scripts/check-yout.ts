@@ -25,6 +25,11 @@ const unrelated=sample('unrelated01','أنغام - أغنية ثانية');
 assert.deepEqual(rankYoutCandidates('انغام بالمختصر',[slowed,remix,unrelated,original,original]).map(h=>h.videoId),[original.videoId,slowed.videoId,remix.videoId,unrelated.videoId]);
 assert.equal(rankYoutCandidates('انغام بالمختصر بطيء',[original,slowed,remix])[0].videoId,slowed.videoId,'requested versions remain selectable and rank first');
 assert.equal(rankYoutCandidates('انغام بالمختصر remix',[original,remix])[0].videoId,remix.videoId);
+// Fabricated titles model the screenshot; this is not a live search or proof of origin.
+const tomorrow=sample('tomorrow001','بكره');
+const tomorrowLong=sample('tomorlong01','بكره تشوف','أنغام',true);
+const tomorrowLive=sample('tomorlive01','خلي بكره - حفل','أنغام',true);
+assert.equal(rankYoutCandidates('انغام بكرة',[tomorrowLong,tomorrowLive,tomorrow])[0].videoId,tomorrow.videoId,'prefer the exact short title over another title starting with it');
 assert.deepEqual(rankYoutCandidates('كلمات لا توجد بالعناوين',[original,slowed]),[],'lyrics with no title match remain provider-ranked suggestions');
 
 const originalFetch = globalThis.fetch;

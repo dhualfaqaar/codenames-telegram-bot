@@ -11548,7 +11548,7 @@ export class TelegramBotManager {
     if (request.kind === 'invalid-link') {
       await this.sendMessage(chatId, '⚠️ هذا الرابط مو رابط فيديو يوتيوب صالح. دز رابط الفيديو أو اكتب اسم الأغنية.'); return;
     }
-    const hits = request.kind === 'video' ? [await MS.youtVideoHit(request.id)] : await MS.searchYoutChoices(request.text, 5);
+    const hits = request.kind === 'video' ? [await MS.youtVideoHit(request.id)] : await MS.searchYoutChoices(request.text, 8);
     if (!hits.length) {
       await this.sendMessage(chatId, `⚠️ ما ظهرت نتائج لـ «${this.mdSafe(query)}» هسه؛ ممكن البحث ما لكى نتيجة أو المصدر غير متاح.`);
       return;

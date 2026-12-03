@@ -42,7 +42,7 @@ app.post('/api/search',async(req,res)=>{
    if(query.kind==='video') return res.json({error:'الروابط الحقيقية تنفحص بوضع البحث الحقيقي، مو وضع الأمثلة.'});
    hits=rankYoutCandidates(query.text,exampleHits,5);
   } else {
-   hits=query.kind==='video'?[await youtVideoHit(query.id)]:await searchYoutChoices(query.text,5);
+   hits=query.kind==='video'?[await youtVideoHit(query.id)]:await searchYoutChoices(query.text,8);
   }
   if(!hits.length) return res.json({error:mode==='demo'?'ماكو مثال مطابق. اكتب «نسمة» أو «انغام بالمختصر» حتى تشوف المثال التوضيحي.':'ما ظهرت نتائج هنا. ممكن مصادر البحث محجوبة عن بيئة المعاينة؛ هذا مو إثبات إن الأغنية غير موجودة.'});
   const key=id();searches.set(key,{hits,mode,until:Date.now()+300000});

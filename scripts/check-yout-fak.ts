@@ -1,14 +1,19 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { deliverExactYouTubeAudio, type YoutStage } from '../src/services/mediaServicesEngine';
+import { extractMp4Audio } from '../src/services/mp4Audio';
 
 // Real generated MP3, but all providers and delivery are simulated.
 const mp3 = new Uint8Array(readFileSync('scripts/fixtures/yout-tone.mp3'));
+const muxed = new Uint8Array(readFileSync('scripts/fixtures/yout-muxed.mp4'));
+const extracted=extractMp4Audio(muxed); assert(extracted);
+const largeMuxed = new Uint8Array(20*1024*1024+1);largeMuxed.set(muxed);
+new DataView(largeMuxed.buffer).setUint32(muxed.length,largeMuxed.length-muxed.length);largeMuxed.set([102,114,101,101],muxed.length+4);
 const id = 'TR3Vdo5etCQ';
 const origin = 'https://yt-dl-api.faizankhichi.me';
 const hit = {videoId:`yt:${id}`, title:'', artist:'', duration:'', thumbnail:''};
 const oldFetch=globalThis.fetch;
-type Scenario='valid'|'wrong-id'|'wrong-url'|'other-host'|'redirect'|'html'|'partial'|'too-large'|'rate-limit'|'file-rate-limit';
+type Scenario='valid'|'muxed'|'bad-mp4'|'large-mp4'|'wrong-id'|'wrong-url'|'other-host'|'redirect'|'html'|'partial'|'too-large'|'rate-limit'|'file-rate-limit';
 let scenario:Scenario='valid';
 let requests:string[]=[]; let delivered=0;
 
@@ -32,12 +37,18 @@ globalThis.fetch=async(input:any, init?:RequestInit) => {
   if (scenario==='redirect') return new Response(null,{status:302,headers:{location:'https://attacker.example/secret'}});
   if (scenario==='html') return new Response('<html>oops</html>',{headers:{'content-type':'text/html'}});
   if (scenario==='partial') return new Response(mp3 as unknown as BodyInit,{status:206,headers:{'content-type':'audio/mpeg','content-range':`bytes 0-${mp3.length-1}/${mp3.length*2}`}});
+  if (scenario==='muxed') return new Response(muxed as unknown as BodyInit,{headers:{'content-type':'audio/mpeg','content-length':String(muxed.length)}});
+  if (scenario==='large-mp4') return new Response(largeMuxed as unknown as BodyInit,{headers:{'content-type':'video/mp4','content-length':String(largeMuxed.length)}});
+  if (scenario==='bad-mp4') return new Response(muxed.subarray(0,muxed.length-128) as unknown as BodyInit,{headers:{'content-type':'video/mp4'}});
   return new Response(mp3 as unknown as BodyInit,{headers:{'content-type':'audio/mpeg','content-length':String(mp3.length)}});
 };
 const run=async(which:Scenario) => {
   scenario=which; requests=[]; delivered=0; const stages:YoutStage[]=[];
   const outcome=await deliverExactYouTubeAudio(hit,async payload=>{
-    delivered++; assert.equal(payload.ext,'mp3'); assert.deepEqual(payload.bytes,mp3); return 'sent';
+    delivered++;
+    if (which==='muxed') {assert.equal(payload.ext,'m4a');assert.deepEqual(payload.bytes,extracted);}
+    else {assert.equal(payload.ext,'mp3');assert.deepEqual(payload.bytes,mp3);}
+    return 'sent';
   },s=>stages.push(s));
   return {outcome,stages};
 };
@@ -45,7 +56,10 @@ try {
   let result=await run('valid');
   assert.equal(result.outcome,'sent'); assert.equal(delivered,1);
   assert(result.stages.some(s=>s.provider==='fak-audio' && s.result==='sent'));
-  for (const name of ['wrong-id','wrong-url','other-host','redirect','html','partial','too-large'] as const) {
+  result=await run('muxed');
+  assert.equal(result.outcome,'sent');assert.equal(delivered,1);
+  assert(result.stages.some(s=>s.details.includes('extracted MP4 audio')));
+  for (const name of ['wrong-id','wrong-url','other-host','redirect','html','partial','too-large','bad-mp4','large-mp4'] as const) {
     result=await run(name); assert.equal(result.outcome,'unavailable',name); assert.equal(delivered,0,name);
     assert(!requests.some(u=>u.includes('attacker.example')),'never fetch attacker-controlled URLs');
     if (name==='wrong-id' || name==='wrong-url' || name==='other-host' || name==='too-large')
