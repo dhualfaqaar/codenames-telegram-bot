@@ -13,8 +13,8 @@ globalThis.fetch=async (input:any, init?:RequestInit)=>{
    }
  }
  if(url.hostname==='api-v2.soundcloud.com'&&url.pathname.includes('/media/')) {
-   result.mediaRequestOk ||= r.ok;result.mediaBadStatus ||= !r.ok;
-   if(r.ok) {const j:any=await r.clone().json().catch(()=>null);if(j?.url) {const host=new URL(j.url).hostname; result.cdnHostAllowed ||= host==='sndcdn.com'||host.endsWith('.sndcdn.com');}}
+   result.mediaRequestOk ||= r.ok;result.mediaBadStatus ||= !r.ok; (result.mediaStatuses ||= []).push(r.status);
+   if(r.ok) {const j:any=await r.clone().json().catch(()=>null);if(j?.url) {const host=new URL(j.url).hostname; (result.cdnHosts ||= []).push(host); result.cdnHostAllowed ||= host==='sndcdn.com'||host.endsWith('.sndcdn.com');}}
  }
  if(url.hostname.endsWith('.sndcdn.com') && r.ok && (r.headers.get('content-type')||'').includes('mpegurl')) {
    const body=await r.clone().text(); result.playlistReturned=true;result.playlistComplete=/#EXT-X-ENDLIST(?:\s|$)/.test(body);result.playlistLong=body.split(/\r?\n/).filter(l=>l.trim()&&!l.trim().startsWith('#')).length>39; result.playlistEncrypted=/#EXT-X-KEY/.test(body);result.playlistDiscontinuous=/#EXT-X-DISCONTINUITY/.test(body);
@@ -25,3 +25,5 @@ const found=await searchYoutChoices('No Doubt Dont Speak',5),hit=found.find(x=>x
 result.scFound=!!hit;
 if(hit){const p=await resolveSelectedLegacySong(hit);result.bytes=p?.bytes?.length||0;if(p?.bytes)writeFileSync(`/tmp/probe-sc.${p.ext}`,p.bytes);}
 writeFileSync('/tmp/probe-results.json',JSON.stringify(result));
+
+console.log(`::notice title=Provider diagnostics::${JSON.stringify(result)}`);
