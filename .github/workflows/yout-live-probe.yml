@@ -19,30 +19,51 @@ jobs:
       - run: npm ci --silent
       - name: Run bounded probe
         run: npx tsx scripts/temporary-yout-live-probe.ts
-      - name: SoundCloud choice returned
+      - name: scFound
         if: always()
-        run: node -e 'if(!require("/tmp/probe-results.json").sc.found)process.exit(1)'
-      - name: SoundCloud complete audio returned
+        run: node -e 'if(!require("/tmp/probe-results.json").scFound)process.exit(1)'
+      - name: trackOk
         if: always()
-        run: node -e 'if(!require("/tmp/probe-results.json").sc.bytes)process.exit(1)'
-      - name: Saavn choice returned
+        run: node -e 'if(!require("/tmp/probe-results.json").trackOk)process.exit(1)'
+      - name: hasProgressive
         if: always()
-        run: node -e 'if(!require("/tmp/probe-results.json").sv.found)process.exit(1)'
-      - name: Saavn complete audio returned
+        run: node -e 'if(!require("/tmp/probe-results.json").hasProgressive)process.exit(1)'
+      - name: hasHls
         if: always()
-        run: node -e 'if(!require("/tmp/probe-results.json").sv.bytes)process.exit(1)'
-      - name: Hearthis choice returned
+        run: node -e 'if(!require("/tmp/probe-results.json").hasHls)process.exit(1)'
+      - name: progressiveHostAllowed
         if: always()
-        run: node -e 'if(!require("/tmp/probe-results.json").ht.found)process.exit(1)'
-      - name: Hearthis complete audio returned
+        run: node -e 'if(!require("/tmp/probe-results.json").progressiveHostAllowed)process.exit(1)'
+      - name: hlsHostAllowed
         if: always()
-        run: node -e 'if(!require("/tmp/probe-results.json").ht.bytes)process.exit(1)'
-      - name: Hearthis received redirect
+        run: node -e 'if(!require("/tmp/probe-results.json").hlsHostAllowed)process.exit(1)'
+      - name: mediaRequestOk
         if: always()
-        run: node -e 'if(!(require("/tmp/probe-results.json").ht.status||[]).some(x=>x>=300&&x<400))process.exit(1)'
-      - name: Decode any returned audio
+        run: node -e 'if(!require("/tmp/probe-results.json").mediaRequestOk)process.exit(1)'
+      - name: mediaBadStatus
         if: always()
-        run: |
-          files=(/tmp/probe-sc.* /tmp/probe-sv.* /tmp/probe-ht.*)
-          for file in "${files[@]}"; do if [ -f "$file" ]; then ffmpeg -v error -i "$file" -f null -; exit $?; fi; done
-          exit 1
+        run: node -e 'if(!require("/tmp/probe-results.json").mediaBadStatus)process.exit(1)'
+      - name: cdnHostAllowed
+        if: always()
+        run: node -e 'if(!require("/tmp/probe-results.json").cdnHostAllowed)process.exit(1)'
+      - name: playlistReturned
+        if: always()
+        run: node -e 'if(!require("/tmp/probe-results.json").playlistReturned)process.exit(1)'
+      - name: playlistComplete
+        if: always()
+        run: node -e 'if(!require("/tmp/probe-results.json").playlistComplete)process.exit(1)'
+      - name: playlistLong
+        if: always()
+        run: node -e 'if(!require("/tmp/probe-results.json").playlistLong)process.exit(1)'
+      - name: playlistEncrypted
+        if: always()
+        run: node -e 'if(!require("/tmp/probe-results.json").playlistEncrypted)process.exit(1)'
+      - name: playlistDiscontinuous
+        if: always()
+        run: node -e 'if(!require("/tmp/probe-results.json").playlistDiscontinuous)process.exit(1)'
+      - name: sourceSnip
+        if: always()
+        run: node -e 'if(!require("/tmp/probe-results.json").sourceSnip)process.exit(1)'
+      - name: bytes
+        if: always()
+        run: node -e 'if(!require("/tmp/probe-results.json").bytes)process.exit(1)'
