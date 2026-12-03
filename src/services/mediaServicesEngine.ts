@@ -1443,7 +1443,7 @@ async function searchYouTubeSongs(query: string, limit = 5): Promise<SongSearchH
           'فنان';
         hits.push({
           videoId: `yt:${v.videoId}`,
-          title: cleanSongTitle(titleRaw) || titleRaw,
+          title: titleRaw.replace(/\s+/g, ' ').trim(),
           artist,
           duration,
           thumbnail: `https://i.ytimg.com/vi/${v.videoId}/hqdefault.jpg`,
@@ -1638,7 +1638,7 @@ export function parseYouTubeMusicSearch(json: unknown, limit = 25): SongSearchHi
       const text = details.map((r:any)=>String(r.text || '')).join('');
       const duration = text.match(/\b\d{1,2}:\d{2}(?::\d{2})?\b/)?.[0] || '';
       if (/^[A-Za-z0-9_-]{11}$/.test(String(id || '')) && title && !seen.has(String(id))) {
-        seen.add(String(id)); hits.push({videoId:`yt:${id}`, title:cleanSongTitle(title), artist:String(artist).slice(0,120), duration, thumbnail:`https://i.ytimg.com/vi/${id}/hqdefault.jpg`});
+        seen.add(String(id)); hits.push({videoId:`yt:${id}`, title:title.replace(/\s+/g, ' ').trim(), artist:String(artist).slice(0,120), duration, thumbnail:`https://i.ytimg.com/vi/${id}/hqdefault.jpg`});
       }
     }
     for (const value of Object.values(node)) visit(value, depth + 1);
@@ -1705,15 +1705,30 @@ export async function searchYoutSongs(query:string, limit=5): Promise<SongSearch
     searchYouTubeMusic(q, 20), searchYouTubeSongs(q, 25).catch(() => []),
     usePhraseSearch ? searchYouTubeSongs(`"${q}"`, 10).catch(() => []) : Promise.resolve([])
   ]);
-  const candidates = [...music, ...youtube];
-  const ranked = rankYoutCandidates(q, candidates, limit);
+  const candidates = [...youtube, ...music];
+  const ranked = rankYoutCandidates(q, candidates, Math.max(limit, candidates.length));
+  const matches = (t:string, w:string) => w === t || (t.length >= 4 && (w.includes(t) || t.includes(w)));
   const fullyMatchesTitle = (hit: SongSearchHit) => {
     const words = songTokens(`${hit.title} ${hit.artist}`);
-    return tokens.length > 0 && tokens.every(t => words.some(w => w === t || (t.length >= 4 && (w.includes(t) || t.includes(w)))));
+    if (!tokens.length) return false;
+    const missing=tokens.filter(t => !words.some(w => matches(t,w)));
+    if (!missing.length) return true;
+    // YouTube often spells the channel name in Latin while the search is in
+    // Arabic (e.g. Angham / أنغام). Accept as a suggestion only when the
+    // actual title matches the remaining query; this does not verify identity.
+    return tokens.length===2 && missing.length===1 && /[\u0600-\u06ff]/.test(missing[0]) &&
+      /^[\p{Script=Latin}\p{N}\s._-]+$/u.test(hit.artist) &&
+      songTokens(hit.title).some(w => tokens.some(t => t!==missing[0] && matches(t,w)));
   };
   // A full title/artist match beats the phrase lookup. If none exists, keep
   // the phrase search provider's own order before weak title matches.
-  const ordered = ranked.some(fullyMatchesTitle) ? [...ranked, ...phrase, ...candidates] : [...phrase, ...ranked, ...candidates];
+  const complete = ranked.filter(fullyMatchesTitle).sort((a,b) => {
+    const exact = (hit:SongSearchHit) => { const words=songTokens(hit.title); return tokens.some(t=>words.length===1 && matches(t,words[0])); };
+    return Number(exact(b))-Number(exact(a));
+  });
+  // Do not fill a strong title search with unrelated partial matches. For a
+  // longer lyrics query, provider-ranked phrase suggestions remain available.
+  const ordered = complete.length ? complete : usePhraseSearch ? (phrase.length ? phrase : candidates) : ranked;
   const seen = new Set<string>(), suggestions:SongSearchHit[] = [];
   for (const hit of ordered) {
     if (suggestions.length >= limit) break;
