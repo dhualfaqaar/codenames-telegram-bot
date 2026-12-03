@@ -32,7 +32,7 @@ jobs:
       - id: probe
         run: |
           npx tsx scripts/yout-compare-probe.ts | tee /tmp/probe-output.txt
-          node -e "const fs=require('fs');const lines=fs.readFileSync('/tmp/probe-output.txt','utf8').split('\n').filter(x=>x.startsWith('{')).map(x=>JSON.parse(x));const report=lines.map(x=>[x.label,x.kind,x.bytes||0,x.format||'none',x.decode||'none',x.why||'ok',x.host||'none',(x.stages||[]).map(z=>z.provider+':'+z.result+':'+z.ms+':'+z.details.join(';')).join(','),(x.players||[]).map(p=>p.client+':'+p.status+':'+p.playability+':'+p.candidates).join(',')].join('/')).join('|');fs.appendFileSync(process.env.GITHUB_OUTPUT,'report='+report+'\n')"
+          node -e "const fs=require('fs');const lines=fs.readFileSync('/tmp/probe-output.txt','utf8').split('\n').filter(x=>x.startsWith('{')).map(x=>JSON.parse(x));const report=lines.map(x=>[x.label,x.kind,x.bytes||0,x.format||'none',x.decode||'none',x.why||'ok',x.host||'none'].join('/')).join('|');fs.appendFileSync(process.env.GITHUB_OUTPUT,'report='+report+'\n')"
   report:
     needs: compare
     runs-on: ubuntu-latest
