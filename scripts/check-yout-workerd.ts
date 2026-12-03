@@ -10,7 +10,7 @@ const bundle = await build({entryPoints:['scripts/fixtures/quiz-runtime-worker.m
 const disk=await mkdtemp(join(tmpdir(),'yout-workerd-'));
 // Same official video as the reported failing selection; all network responses remain mocked.
 const id='TR3Vdo5etCQ', events:any[]=[], audio=new Uint8Array(readFileSync('scripts/fixtures/yout-tone.m4a'));
-let fallback=false, redirectFile=false, fakMuxed=false, retry503=false, retryCalls=0, knightMode=false;
+let fallback=false, redirectFile=false, fakMuxed=false, retry503=false, retryCalls=0, knightMode=false, scFailure=false;
 const mp3=new Uint8Array(readFileSync('scripts/fixtures/yout-tone.mp3'));
 const muxed=new Uint8Array(readFileSync('scripts/fixtures/yout-muxed.mp4'));
 const extracted=extractMp4Audio(muxed);assert(extracted);
@@ -21,6 +21,7 @@ const options:ConstructorParameters<typeof Miniflare>[0]={modules:true,script:bu
  if (url.hostname==='w.soundcloud.com') return new Response('{"client_id":"abcdefghijklmnopqrstuvwxyz123456"}');
  if (url.hostname==='api-v2.soundcloud.com' && url.pathname==='/tracks/293') return Response.json({id:293});
  if (url.hostname==='api-v2.soundcloud.com' && url.pathname==='/search/tracks') return Response.json({collection:[{id:999,title:'No Doubt Dont Speak',policy:'ALLOW',duration:210000,user:{username:'Uploader'},media:{transcodings:[{url:'https://api-v2.soundcloud.com/media/test',format:{protocol:'progressive',mime_type:'audio/mpeg'}}]}}]});
+ if (url.hostname==='api-v2.soundcloud.com' && url.pathname==='/tracks/999' && scFailure) return new Response('',{status:403});
  if (url.hostname==='api-v2.soundcloud.com' && url.pathname==='/tracks/999') return Response.json({id:999,policy:'ALLOW',media:{transcodings:[{url:'https://api-v2.soundcloud.com/media/test',format:{protocol:'progressive',mime_type:'audio/mpeg'}}]}});
  if (url.hostname==='api-v2.soundcloud.com' && url.pathname==='/media/test') return Response.json({url:'https://cf-media.sndcdn.com/song.mp3'});
  if (url.hostname==='cf-media.sndcdn.com') return new Response(mp3 as unknown as BodyInit,{headers:{'content-type':'audio/mpeg'}});
@@ -104,6 +105,18 @@ try {
  const selectedUploads=events.filter(e=>e.method==='sendAudio');
  assert.equal(selectedUploads.length,3);
  assert.deepEqual(selectedUploads[2],{method:'sendAudio',chat:'-1001234',type:'audio/mpeg',size:mp3.length,bytes:Array.from(mp3)});
+ scFailure=true;
+ const scFailureStart=events.length;
+ const failedSc=await mf.dispatchFetch('https://local.test/update',{method:'POST',body:JSON.stringify({update_id:1012,callback_query:{id:'sc-failure',data:sourceButton.callback_data,from:{id:111,first_name:'مستخدم',is_bot:false},message:{message_id:77,date:1,chat:{id:-1001234,type:'channel'}}}})});
+ assert.equal(failedSc.status,200);
+ const scReport=events.slice(scFailureStart).find(e=>e.method==='sendMessage' && e.body.chat_id==='111' && e.body.text?.includes('فحص اختيارك الفاشل'));
+ assert(scReport && scReport.body.text.includes('SoundCloud ID: 999') && scReport.body.text.includes('track HTTP 403'));
+ assert(!scReport.body.text.includes('https://') && !scReport.body.text.includes('-1001234') && !scReport.body.text.includes('client_id'));
+ assert.equal(events.filter(e=>e.method==='sendAudio').length,3,'diagnostics must not resend audio');
+ const nonownerStart=events.length;
+ await mf.dispatchFetch('https://local.test/update',{method:'POST',body:JSON.stringify({update_id:1013,callback_query:{id:'sc-nonowner',data:sourceButton.callback_data,from:{id:222,first_name:'مستخدم',is_bot:false},message:{message_id:77,date:1,chat:{id:-1001234,type:'channel'}}}})});
+ assert(!events.slice(nonownerStart).some(e=>e.method==='sendMessage' && e.body.text?.includes('فحص اختيارك الفاشل')),'no report for other users');
+ scFailure=false;
  redirectFile=false;fakMuxed=true;
  const muxedPress=await mf.dispatchFetch('https://local.test/update',{method:'POST',body:JSON.stringify({update_id:1009,callback_query:{id:'muxed-press',data,from:{id:111,first_name:'مستخدم',is_bot:false},message:{message_id:77,date:1,chat:{id:-1001234,type:'channel'}}}})});
  assert.equal(muxedPress.status,200);

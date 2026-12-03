@@ -7,13 +7,14 @@
  * القاعدة: كل PR يغيّر `BUILD_TAG`. و`/version` بالبوت و`GET /version`
  * بالـWorker يعرضونه مع وقت أول تشغيل لهذي النسخة.
  */
-export const BUILD_TAG = '2026-10-20-yout-knight-audio-v122';
+export const BUILD_TAG = '2026-10-20-soundcloud-diagnostic-v123';
 
 /** بصمة واجهة الألعاب، وليست نقطة دخول Worker مستقلة. */
 export const INTERACTIVE_APP_BUILD = '2026-10-20-study-room-design-v76';
 
 /** ملخّص اللي بهذي النسخة — يظهر بـ /version حتى نتأكد إن الميزة موجودة. */
 export const BUILD_FEATURES: string[] = [
+  'يوت: تشخيص خاص أوضح لاختيار ساوند كلاود الفاشل',
   'يوت: مصدر إضافي لنفس الفيديو مع فحص هوية الاختيار والملف',
   'يوت: محاولة ثانية لنفس الفيديو عند خطأ 503 من المصدر',
   'يوت: تشخيص خاص للمالك للنسخة الفاشلة المختارة بالكروب',
