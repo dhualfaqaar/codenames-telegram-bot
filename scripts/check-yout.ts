@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { TelegramBotManager } from '../server/telegramBot';
-import { parseYoutQuery, parseYouTubeMusicSearch, searchYoutSongs } from '../src/services/mediaServicesEngine';
+import { parseYoutQuery, parseYouTubeMusicSearch, rankYoutCandidates, searchYoutSongs } from '../src/services/mediaServicesEngine';
 
 const id = 'AbCdEf_1234';
 for (const url of [`https://youtu.be/${id}?t=42`, `https://www.youtube.com/watch?list=foo&v=${id}`, `music.youtube.com/watch?v=${id}`, `https://youtube.com/shorts/${id}`, `https://youtube.com/live/${id}`, `https://youtube-nocookie.com/embed/${id}`])
@@ -16,13 +16,44 @@ const musicItem = {musicResponsiveListItemRenderer:{playlistItemData:{videoId:id
 ]}};
 assert.deepEqual(parseYouTubeMusicSearch({contents:[musicItem,musicItem]}).map(h=>[h.videoId,h.title,h.artist,h.duration]),[[`yt:${id}`,'اسم الأغنية','الفنان','3:45']]);
 
+// Example based on the screenshot: fabricated search hits, not live results.
+const sample = (videoId:string, title:string, artist='أنغام', official=false) => ({videoId:`yt:${videoId}`,title,artist,official,duration:'3:00',thumbnail:''});
+const original=sample('original001','أنغام - بالمختصر');
+const slowed=sample('slowvers001','أنغام - بالمختصر (بطيء)','أنغام',true);
+const remix=sample('remixver001','أنغام - بالمختصر Remix','أنغام',true);
+const unrelated=sample('unrelated01','أنغام - أغنية ثانية');
+assert.deepEqual(rankYoutCandidates('انغام بالمختصر',[slowed,remix,unrelated,original,original]).map(h=>h.videoId),[original.videoId,slowed.videoId,remix.videoId,unrelated.videoId]);
+assert.equal(rankYoutCandidates('انغام بالمختصر بطيء',[original,slowed,remix])[0].videoId,slowed.videoId,'requested versions remain selectable and rank first');
+assert.equal(rankYoutCandidates('انغام بالمختصر remix',[original,remix])[0].videoId,remix.videoId);
+assert.deepEqual(rankYoutCandidates('كلمات لا توجد بالعناوين',[original,slowed]),[],'lyrics with no title match remain provider-ranked suggestions');
+
 const originalFetch = globalThis.fetch;
-let calls:{url:string, init?:RequestInit}[] = [], message:any, sentAudio:FormData|undefined, rejectSend = false, providersFail = false;
+let calls:{url:string, init?:RequestInit}[] = [], message:any, sentAudio:FormData|undefined, rejectSend = false, providersFail = false, phraseHit = false;
 const audio = new Uint8Array(readFileSync('scripts/fixtures/yout-tone.m4a'));
 globalThis.fetch = async (input:any, init?:RequestInit) => {
   const url = String(input); calls.push({url,init});
-  if (url.includes('music.youtube.com/youtubei/v1/search')) return Response.json({contents:[musicItem]});
-  if (url.includes('youtube.com/youtubei/v1/search')) return Response.json({contents:{twoColumnSearchResultsRenderer:{primaryContents:{sectionListRenderer:{contents:[]}}}}});
+  if (url.includes('music.youtube.com/youtubei/v1/search')) {
+    const query = JSON.parse(String(init?.body)).query;
+    // Recorded association is simulated; the live provider is not queried here.
+    if (query === 'انغام بالمختصر بطيء') return Response.json({contents:[
+      {musicResponsiveListItemRenderer:{playlistItemData:{videoId:'slowvers001'},flexColumns:[
+        {musicResponsiveListItemFlexColumnRenderer:{text:{runs:[{text:'انغام بالمختصر بطيء'}]}}},
+        {musicResponsiveListItemFlexColumnRenderer:{text:{runs:[{text:'انغام'}]}}}
+      ]}}
+    ]});
+    if (query === 'نظرتي سهرانه فيها عبرتي') return Response.json({contents:[
+      {musicResponsiveListItemRenderer:{playlistItemData:{videoId:'lqyQnk028IA'},flexColumns:[
+        {musicResponsiveListItemFlexColumnRenderer:{text:{runs:[{text:'أنغام - بالمختصر'}]}}},
+        {musicResponsiveListItemFlexColumnRenderer:{text:{runs:[{text:'أنغام'}]}}}
+      ]}}, musicItem
+    ]});
+    return Response.json({contents:[musicItem]});
+  }
+  if (url.includes('youtube.com/youtubei/v1/search')) {
+    const query = JSON.parse(String(init?.body)).query;
+    const video = {videoRenderer:{videoId:'lqyQnk028IA',title:{runs:[{text:'أنغام - بالمختصر'}]},lengthText:{simpleText:'5:43'},ownerText:{runs:[{text:'محمد'}]}}};
+    return Response.json({contents:{twoColumnSearchResultsRenderer:{primaryContents:{sectionListRenderer:{contents:phraseHit && query.startsWith('\"') ? [{itemSectionRenderer:{contents:[video,video]}}] : []}}}}});
+  }
   if (url.includes('/results?')) return new Response('',{status:404});
   if (url.includes('/oembed')) return Response.json({title:'عنوان الفيديو (Official Audio)',author_name:'الفنان'});
   if (url.includes('/youtubei/v1/player')) {
@@ -38,6 +69,19 @@ globalThis.fetch = async (input:any, init?:RequestInit) => {
 try {
   // Lyrics may not match the returned title: result must remain a suggestion.
   assert.equal((await searchYoutSongs('كلمات لا تشبه العنوان ابدا'))[0].videoId,`yt:${id}`);
+  const lyricHits = await searchYoutSongs('نظرتي سهرانه فيها عبرتي');
+  assert.deepEqual(lyricHits.map(h => h.videoId), ['yt:lqyQnk028IA', `yt:${id}`], 'lyrics without title matches preserve provider suggestions and exact IDs');
+  // A quoted YouTube search returns a video whose title differs from the
+  // phrase. Simulated response: no proof a real search or upload works.
+  phraseHit=true; calls=[];
+  const phraseHits=await searchYoutSongs('نظرتي سهرانه فيها عبرتي');
+  assert.equal(phraseHits[0].videoId,'yt:lqyQnk028IA');
+  assert.equal(new Set(phraseHits.map(h=>h.videoId)).size,phraseHits.length);
+  assert.equal((await searchYoutSongs('انغام بالمختصر بطيء'))[0].videoId,'yt:slowvers001','a complete title match beats phrase suggestions');
+  assert(calls.some(x=>x.url.includes('youtube.com/youtubei/v1/search') && JSON.parse(String(x.init?.body)).query==='\"نظرتي سهرانه فيها عبرتي\"'));
+  calls=[]; await searchYoutSongs('انغام بالمختصر');
+  assert(!calls.some(x=>x.url.includes('youtube.com/youtubei/v1/search') && JSON.parse(String(x.init?.body)).query.startsWith('\"')),'short name searches do not trigger an additional phrase search');
+  phraseHit=false;
   const bot:any = new TelegramBotManager('TEST:TOKEN');
   bot.answerCallbackQuery = async()=>({ok:true}); bot.editMessageText = async (...args:any[])=>{ edits.push(args); return {ok:true}; }; bot.deleteMessage = async()=>{ deleted++; }; bot.getSongBotQuote = async()=>null;
   const edits:any[]=[]; let deleted=0;

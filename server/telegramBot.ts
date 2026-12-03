@@ -11550,7 +11550,7 @@ export class TelegramBotManager {
     }
     const hits = request.kind === 'video' ? [await MS.youtVideoHit(request.id)] : await MS.searchYoutChoices(request.text, 5);
     if (!hits.length) {
-      await this.sendMessage(chatId, `⚠️ ما لكيت نتائج مطابقة لـ «${this.mdSafe(query)}» — جرّب كتابة اسم الأغنية أو الفنان بوضوح.`);
+      await this.sendMessage(chatId, `⚠️ ما ظهرت نتائج لـ «${this.mdSafe(query)}» هسه؛ ممكن البحث ما لكى نتيجة أو المصدر غير متاح.`);
       return;
     }
 

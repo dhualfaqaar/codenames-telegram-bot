@@ -9,6 +9,7 @@ const videoId='TR3Vdo5etCQ';
 const cid='abcdefghijklmnopqrstuvwxyz123456';
 let requests:string[]=[], sent:any, uploadCount=0, edit:any, playlist='';
 let mode:'progressive'|'hls'|'redirect'|'wrong-id'|'snip'='progressive';
+let hearthisMode:'ok'|'unsafe'|'loop'|'html'|'long' = 'ok';
 const yt={musicResponsiveListItemRenderer:{playlistItemData:{videoId},flexColumns:[
   {musicResponsiveListItemFlexColumnRenderer:{text:{runs:[{text:'No Doubt Dont Speak'}]}}},
   {musicResponsiveListItemFlexColumnRenderer:{text:{runs:[{text:'No Doubt'}]}}}
@@ -29,10 +30,28 @@ globalThis.fetch=async (input:any,init?:RequestInit)=>{
   if(url==='https://cf-media.sndcdn.com/segment.mp3') return new Response(mp3 as unknown as BodyInit);
   if(url==='https://cf-media.sndcdn.com/song.mp3') return new Response(mp3 as unknown as BodyInit,{headers:{'content-type':'audio/mpeg'}});
   if(url==='https://cf-media.sndcdn.com/redirect') {assert.equal(init?.redirect,'manual'); return new Response(null,{status:302,headers:{location:'https://bad.example/steal'}});}
-  if(url.startsWith('https://api-v2.hearthis.at/search/')) return Response.json([
+  if(url.startsWith('https://api-v2.hearthis.at/search/')) {
+    assert.equal(new URL(url).searchParams.get('count'),'12','search enough candidates before filtering downloads');
+    return Response.json([
     {id:'11',title:'No Doubt Dont Speak blocked',duration:200,downloadable:'0',stream_url:'https://hearthis.app/a/listen/',user:{username:'x'}},
+    {id:'12',title:'No Doubt Dont Speak blocked',duration:200,downloadable:'0',stream_url:'https://hearthis.app/b/listen/',user:{username:'x'}},
+    {id:'13',title:'No Doubt Dont Speak blocked',duration:200,downloadable:'0',stream_url:'https://hearthis.app/c/listen/',user:{username:'x'}},
     {id:'22',title:'No Doubt Dont Speak Remix',duration:200,downloadable:'1',download_url:'https://hearthis.app/a/download/',user:{username:'Remix'}}
   ]);
+  }
+  if(url.startsWith('https://hearthis.app/a/download/')) {
+    assert.equal(init?.redirect,'manual');
+    const location=hearthisMode==='unsafe'?'https://127.0.0.1/admin':hearthisMode==='loop'?url:hearthisMode==='long'?'https://cdn.hearthis.at/step/0':'https://cdn.hearthis.at/file.mp3';
+    return new Response(null,{status:302,headers:{location}});
+  }
+  if(url.startsWith('https://cdn.hearthis.at/step/')) {
+    const n=Number(url.split('/').at(-1)); return new Response(null,{status:302,headers:{location:`/step/${n+1}`}});
+  }
+  if(url==='https://cdn.hearthis.at/file.mp3') {
+    assert.equal(init?.redirect,'manual');
+    if (hearthisMode==='html') return new Response('<html>not audio</html>',{headers:{'content-type':'text/html'}});
+    return new Response(mp3 as unknown as BodyInit,{headers:{'content-type':'audio/mpeg'}});
+  }
   if(url.startsWith('https://saavn.dev/')) return Response.json({data:{results:[{id:'33',name:'No Doubt Dont Speak',duration:200,artists:{primary:[{name:'artist'}]},downloadUrl:[{url:'https://aac.saavncdn.com/song.mp4'}]},{id:'44',name:'No Doubt Dont Speak',duration:200,downloadUrl:[{url:'https://bad.example/song'}]}]}});
   if(url.startsWith('https://aac.saavncdn.com/song.mp4')) return new Response(mp3 as unknown as BodyInit);
   if(url.startsWith('https://api.telegram.org') && url.endsWith('/sendMessage')) {sent=JSON.parse(String(init?.body));return Response.json({ok:true,result:{message_id:1}});}
@@ -58,6 +77,23 @@ try {
   await bot.handleCallbackQuery({id:'c',data:selected.callback_data,from:{id:1,first_name:'a'},message:{message_id:2,chat:{id:-100,type:'channel'}}});
   assert.equal(uploadCount,1);
   assert(!requests.some(u=>/youtube|saavn|hearthis|\/search\//i.test(u)), 'selected SoundCloud must never search or substitute');
+  // Hearthis is a separate user-selected item, never the YouTube video.
+  // Redirects and Telegram are mocked; these do not prove live availability.
+  const ht=choices.find(x=>x.videoId==='ht:22')!;
+  requests=[];
+  assert.deepEqual((await resolveSelectedLegacySong(ht))?.bytes,mp3);
+  assert.deepEqual(requests,['https://hearthis.app/a/download/','https://cdn.hearthis.at/file.mp3']);
+  for(const failure of ['unsafe','loop','html','long'] as const){
+    hearthisMode=failure; requests=[];
+    assert.equal(await resolveSelectedLegacySong(ht),null);
+    assert(!requests.some(url=>url.includes('127.0.0.1')));
+    assert(requests.length<=4);
+  }
+  hearthisMode='ok'; requests=[];
+  const htButton=buttons.find((x:any)=>x.text.startsWith('[hearthis.at]'));
+  await bot.handleCallbackQuery({id:'ht',data:htButton.callback_data,from:{id:1,first_name:'a'},message:{message_id:2,chat:{id:-100,type:'channel'}}});
+  assert.equal(uploadCount,2);
+  assert.deepEqual(requests.filter(url=>!url.startsWith('https://api.telegram.org')),['https://hearthis.app/a/download/','https://cdn.hearthis.at/file.mp3']);
   const hit=choices.find(x=>x.videoId==='sc:999')!;
   mode='redirect';requests=[];
   assert.equal(await resolveSelectedLegacySong(hit),null);

@@ -1535,7 +1535,7 @@ async function searchSaavnSongs(query: string, limit = 5, signal?: AbortSignal):
 async function searchHearthisSongs(query: string, limit = 4, signal?: AbortSignal, downloadsOnly = false): Promise<SongSearchHit[]> {
   try {
     const r = await boundedFetch(
-      `https://api-v2.hearthis.at/search/?t=${encodeURIComponent(query)}&page=1&count=${limit}`,
+      `https://api-v2.hearthis.at/search/?t=${encodeURIComponent(query)}&page=1&count=${downloadsOnly ? Math.max(12, limit) : limit}`,
       { headers: { 'User-Agent': BROWSER_UA, Accept: 'application/json' }, signal }
     );
     if (!r.ok) return [];
@@ -1646,22 +1646,64 @@ async function searchYouTubeMusic(query:string, limit:number): Promise<SongSearc
   } catch { return []; }
 }
 
+/** Rank only title/artist matches here. Lyrics with no title match stay in the
+ * provider's order below; neither ranking nor an official badge proves origin.
+ * Avoid pushing an unrequested alternate version above an equally relevant
+ * plain version, while preserving explicitly requested versions. */
+export function rankYoutCandidates(query: string, hits: SongSearchHit[], limit = 5): SongSearchHit[] {
+  const tokens = [...new Set(songTokens(query))];
+  const versionPatterns = [
+    /(?:^|[^\p{L}\p{N}])(?:remix|remixed|ريمكس|ريميكس)(?:$|[^\p{L}\p{N}])/iu,
+    /(?:^|[^\p{L}\p{N}])(?:slowed|slow|sped\s*up|speed\s*up|بطيء|بطيئ|بطيي|مسرع|سريع)(?:$|[^\p{L}\p{N}])/iu,
+    /(?:^|[^\p{L}\p{N}])(?:cover|karaoke|كفر|كاريوكي)(?:$|[^\p{L}\p{N}])/iu,
+    /(?:^|[^\p{L}\p{N}])(?:live|concert|مباشر|حفله|حفل)(?:$|[^\p{L}\p{N}])/iu
+  ];
+  const normalized = (text: string) => text.normalize('NFKD').toLowerCase().replace(/[\u064b-\u065f\u0670]/g, '').replace(/[إأآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه');
+  const wanted = normalized(query);
+  const seen = new Set<string>();
+  return hits.map((hit, index) => {
+    const words = songTokens(`${hit.title} ${hit.artist}`);
+    const matched = tokens.filter(t => words.some(w => w === t || (t.length >= 4 && (w.includes(t) || t.includes(w))))).length;
+    const coverage = tokens.length ? matched / tokens.length : 0;
+    const title = normalized(hit.title);
+    const alternate = versionPatterns.filter(pattern => pattern.test(title) && !pattern.test(wanted)).length;
+    return {hit, index, coverage, alternate};
+  }).filter(x => tokens.length > 0 && x.coverage >= (tokens.length === 1 ? 1 : 0.5))
+    .sort((a,b) => b.coverage - a.coverage || a.alternate - b.alternate || Number(Boolean(b.hit.official)) - Number(Boolean(a.hit.official)) || a.index - b.index)
+    .filter(({hit}) => { if (seen.has(hit.videoId)) return false; seen.add(hit.videoId); return true; })
+    .slice(0, Math.max(0, limit)).map(x => x.hit);
+}
+
 /** Web search engines may associate lyrics with a song even when the words do
  * not appear in the title. Keep provider-ranked results as explicitly suggested
  * candidates, never silently assert the first one is the original. */
 export async function searchYoutSongs(query:string, limit=5): Promise<SongSearchHit[]> {
   const q = query.trim(); if (!q) return [];
-  const [music, youtube] = await Promise.all([
-    searchYouTubeMusic(q, 20), searchYouTubeSongs(q, 25).catch(() => [])
+  // YouTube's exact-phrase search can surface a video whose *description*
+  // contains the lyrics, even when its title does not. It is only another
+  // suggestion, not proof of a match, an original version, or availability.
+  // Do not quote an already-quoted search or short/very long queries.
+  const tokens = [...new Set(songTokens(q))];
+  const usePhraseSearch = tokens.length >= 3 && q.length <= 150 && !/["\n\r]/.test(q);
+  const [music, youtube, phrase] = await Promise.all([
+    searchYouTubeMusic(q, 20), searchYouTubeSongs(q, 25).catch(() => []),
+    usePhraseSearch ? searchYouTubeSongs(`"${q}"`, 10).catch(() => []) : Promise.resolve([])
   ]);
   const candidates = [...music, ...youtube];
-  const ranked = rankSongHits(q, candidates, limit);
-  const seen = new Set(ranked.map(h=>h.videoId));
-  for (const hit of candidates) {
-    if (ranked.length >= limit) break;
-    if (!seen.has(hit.videoId)) { ranked.push(hit); seen.add(hit.videoId); }
+  const ranked = rankYoutCandidates(q, candidates, limit);
+  const fullyMatchesTitle = (hit: SongSearchHit) => {
+    const words = songTokens(`${hit.title} ${hit.artist}`);
+    return tokens.length > 0 && tokens.every(t => words.some(w => w === t || (t.length >= 4 && (w.includes(t) || t.includes(w)))));
+  };
+  // A full title/artist match beats the phrase lookup. If none exists, keep
+  // the phrase search provider's own order before weak title matches.
+  const ordered = ranked.some(fullyMatchesTitle) ? [...ranked, ...phrase, ...candidates] : [...phrase, ...ranked, ...candidates];
+  const seen = new Set<string>(), suggestions:SongSearchHit[] = [];
+  for (const hit of ordered) {
+    if (suggestions.length >= limit) break;
+    if (!seen.has(hit.videoId)) { suggestions.push(hit); seen.add(hit.videoId); }
   }
-  return ranked.slice(0,limit);
+  return suggestions;
 }
 
 /** Text searches may additionally offer explicitly identified tracks from the
@@ -1824,12 +1866,35 @@ export async function resolveExactYouTubeAudio(hit: SongSearchHit): Promise<Reso
   return candidate;
 }
 
+/** Follow only a small number of HTTPS redirects within hearthis domains.
+ * Download links returned by its API may redirect. Never forward credentials,
+ * follow a link to another host, retry an error, or search for another track. */
+async function fetchHearthisDownload(url: string): Promise<Uint8Array | null> {
+  let current = url;
+  const visited = new Set<string>();
+  for (let hop = 0; hop < 4; hop++) {
+    if (!trustedYoutSourceUrl(current, 'ht') || visited.has(current)) return null;
+    visited.add(current);
+    let location: string | null = null;
+    let status = 0;
+    const result = await probeMediaStreamOrBytes(current, undefined, 2000, 'manual', (code, headers) => {
+      status = code;
+      location = headers.get('location');
+    });
+    if (result?.bytes) return result.bytes;
+    if (![301, 302, 303, 307, 308].includes(status) || !location) return null;
+    try { current = new URL(location, current).toString(); } catch { return null; }
+  }
+  return null;
+}
+
 /** Resolve an older non-YouTube selection without searching for a similar song. */
 export async function resolveSelectedLegacySong(hit: SongSearchHit): Promise<ResolvedAudioPayload | null> {
   if (hit.videoId.startsWith('sc:')) return resolveSoundCloudAudio(hit.videoId.slice(3), true);
   const source = hit.videoId.startsWith('sv:') ? 'sv' : hit.videoId.startsWith('ht:') ? 'ht' : null;
   if (!source || !trustedYoutSourceUrl(hit.directAudioUrl, source)) return null;
-  const bytes = (await probeMediaStreamOrBytes(hit.directAudioUrl!, { 'User-Agent': BROWSER_UA }, 2000, 'manual'))?.bytes || null;
+  const bytes = source === 'ht' ? await fetchHearthisDownload(hit.directAudioUrl!) :
+    (await probeMediaStreamOrBytes(hit.directAudioUrl!, { 'User-Agent': BROWSER_UA }, 2000, 'manual'))?.bytes || null;
   if (!isYoutUploadableAudio(bytes || undefined)) return null;
   return {bytes: bytes!, url: hit.directAudioUrl, ext: hit.directExt || 'mp3', headers: {'User-Agent': BROWSER_UA}};
 }
