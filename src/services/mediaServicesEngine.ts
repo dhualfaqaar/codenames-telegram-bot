@@ -634,6 +634,20 @@ function trustedYoutSourceUrl(raw:unknown, source:'sc'|'sv'|'ht'):boolean {
   } catch { return false; }
 }
 
+/** Classify rejected links without emitting hostnames, paths or signed tokens.
+ * This does not expand the allowed destinations or make network requests. */
+function soundCloudUrlRejection(raw:unknown):string {
+  if (typeof raw!=='string' || !raw) return 'missing';
+  try {
+    const u=new URL(raw);
+    if (u.protocol!=='https:') return 'non-https';
+    if (u.username || u.password) return 'credentials';
+    if (u.port && u.port!=='443') return 'port';
+    const host=u.hostname.toLowerCase();
+    return host==='soundcloud.com' || host.endsWith('.soundcloud.com') ? 'other-soundcloud-host' : 'other-host';
+  } catch {return 'malformed';}
+}
+
 /** سحب ملف MP3 كامل ونقي 100% من SoundCloud (يدعم كلاً من Progressive MP3 وتجميع شرائح HLS MP3 من AWS CloudFront) */
 async function resolveSoundCloudAudio(trackId: string, strict = false, detail?: YoutDetail): Promise<ResolvedAudioPayload | null> {
   if (strict && !/^\d+$/.test(trackId)) {detail?.('invalid track ID'); return null;}
@@ -690,7 +704,7 @@ async function resolveSoundCloudAudio(trackId: string, strict = false, detail?: 
     }
 
     // 2) إذا كانت الأغنية بصيغة HLS (.m3u8) نسحب ترويسة #EXT-X-MAP (إن وجدت لملفات fMP4/AAC) + الشرائح بالتوازي من CloudFront!
-    const hlsCandidates = [
+    const hlsCandidates = [...new Set([
       ...transcodings.filter(
         t => t?.format?.protocol === 'hls' && String(t?.format?.mime_type || '').includes('mpeg')
       ),
@@ -700,7 +714,7 @@ async function resolveSoundCloudAudio(trackId: string, strict = false, detail?: 
       ...transcodings.filter(
         t => t?.format?.protocol === 'hls' && !String(t?.format?.mime_type || '').includes('ogg')
       )
-    ];
+    ])];
 
     for (const hlsEntry of hlsCandidates) {
       if (!hlsEntry?.url || (strict && !trustedYoutSourceUrl(hlsEntry.url, 'sc'))) {detail?.('hls URL rejected'); continue;}
@@ -712,7 +726,7 @@ async function resolveSoundCloudAudio(trackId: string, strict = false, detail?: 
       detail?.(`hls HTTP ${sRes.status}`);
       if (!sRes.ok) continue;
       const sj: any = await sRes.json();
-      if (!sj?.url || (strict && !trustedYoutSourceUrl(sj.url, 'sc'))) {detail?.('playlist URL rejected'); continue;}
+      if (!sj?.url || (strict && !trustedYoutSourceUrl(sj.url, 'sc'))) {detail?.(`playlist URL rejected: ${soundCloudUrlRejection(sj?.url)}`); continue;}
 
       const m3uRes = await boundedFetch(String(sj.url), { headers: { 'User-Agent': BROWSER_UA }, ...(strict ? {redirect:'manual' as const} : {}) });
       detail?.(`playlist HTTP ${m3uRes.status}`);
