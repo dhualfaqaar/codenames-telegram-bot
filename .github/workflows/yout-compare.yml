@@ -1,0 +1,27 @@
+name: Compare historical and current Yout extraction (isolated)
+on:
+  push:
+    branches:
+      - 'arena/bdd73d3e-codenames-telegram-bot'
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Prepare historic and current modules
+        run: |
+          git show 01b1a45:src/services/mediaServicesEngine.ts > src/services/probeHistorical.ts
+          cp src/services/mediaServicesEngine.ts src/services/probeCurrent.ts
+          printf '\nexport { extractViaYouTubeNative as compareNative };\n' >> src/services/probeHistorical.ts
+          printf '\nexport { extractViaYouTubeNative as compareNative };\n' >> src/services/probeCurrent.ts
+      - run: npx tsx scripts/yout-compare-probe.ts
