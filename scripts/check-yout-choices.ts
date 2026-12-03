@@ -9,6 +9,7 @@ const videoId='TR3Vdo5etCQ';
 const cid='abcdefghijklmnopqrstuvwxyz123456';
 let requests:string[]=[], sent:any, uploadCount=0, edit:any, playlist='';
 let mode:'progressive'|'hls'|'redirect'|'wrong-id'|'snip'='progressive';
+let playlistUrl:any='https://cf-media.sndcdn.com/list.m3u8';
 let hearthisMode:'ok'|'unsafe'|'loop'|'html'|'long' = 'ok';
 const yt={musicResponsiveListItemRenderer:{playlistItemData:{videoId},flexColumns:[
   {musicResponsiveListItemFlexColumnRenderer:{text:{runs:[{text:'No Doubt Dont Speak'}]}}},
@@ -25,7 +26,7 @@ globalThis.fetch=async (input:any,init?:RequestInit)=>{
   if(url.startsWith('https://api-v2.soundcloud.com/search/tracks?')) return Response.json({collection:[track,{...track,id:777,policy:'SNIP'}]});
   if(url.startsWith('https://api-v2.soundcloud.com/tracks/999?')) return Response.json({...track,id:mode==='wrong-id'?111:999,policy:mode==='snip'?'SNIP':'ALLOW',media:{transcodings:mode==='hls'?[{url:'https://api-v2.soundcloud.com/media/track/hls',format:{protocol:'hls',mime_type:'audio/mpeg'}}]:track.media.transcodings}});
   if(url.startsWith('https://api-v2.soundcloud.com/media/track/progressive?')) return Response.json({url:mode==='redirect'?'https://cf-media.sndcdn.com/redirect':'https://cf-media.sndcdn.com/song.mp3'});
-  if(url.startsWith('https://api-v2.soundcloud.com/media/track/hls?')) return Response.json({url:'https://cf-media.sndcdn.com/list.m3u8'});
+  if(url.startsWith('https://api-v2.soundcloud.com/media/track/hls?')) return Response.json({url:playlistUrl});
   if(url==='https://cf-media.sndcdn.com/list.m3u8') return new Response(playlist);
   if(url==='https://cf-media.sndcdn.com/segment.mp3') return new Response(mp3 as unknown as BodyInit);
   if(url==='https://cf-media.sndcdn.com/song.mp3') return new Response(mp3 as unknown as BodyInit,{headers:{'content-type':'audio/mpeg'}});
@@ -102,6 +103,22 @@ try {
   assert(details.includes('track ID mismatch'));assert(!details.some(d=>d.includes('http://')||d.includes('https://')||d.includes(cid)));
   mode='snip';details.length=0;assert.equal(await resolveSelectedLegacySong(hit,d=>details.push(d)),null);assert(details.includes('track is snippet'));
   mode='hls';
+  for (const [url,reason] of [
+    [null,'missing'], ['', 'missing'], ['relative/path','malformed'],
+    ['http://cf-media.sndcdn.com/a','non-https'],
+    ['https://name:secret@cf-media.sndcdn.com/a','credentials'],
+    ['https://cf-media.sndcdn.com:444/a','port'],
+    ['https://other.soundcloud.com/path?token=private','other-soundcloud-host'],
+    ['https://attacker.example/path?token=private','other-host']
+  ] as const) {
+    playlistUrl=url; details.length=0;requests=[];
+    assert.equal(await resolveSelectedLegacySong(hit,d=>details.push(d)),null);
+    assert(details.includes(`playlist URL rejected: ${reason}`),reason);
+    assert.equal(requests.filter(r=>r.includes('/media/track/hls?')).length,1,'do not try the same HLS entry twice');
+    assert(!details.some(d=>/https?:|private|attacker|secret/.test(d)),'no signed URL, hostname or credentials in diagnostics');
+    assert(!requests.some(r=>r.includes('attacker.example')),'untrusted URL is never fetched');
+  }
+  playlistUrl='https://cf-media.sndcdn.com/list.m3u8';
   playlist='#EXTM3U\n'+Array(40).fill('#EXTINF:5,\nsegment.mp3').join('\n')+'\n#EXT-X-ENDLIST'; requests=[];
   assert.equal(await resolveSelectedLegacySong(hit),null);
   assert(!requests.some(u=>u.endsWith('segment.mp3')),'long playlist must not be truncated and uploaded');

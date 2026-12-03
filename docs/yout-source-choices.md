@@ -119,3 +119,22 @@ does not add another mechanism for capturing a SoundCloud stream, a bypass, or
 an implicit replacement with a different recording. It does not establish
 that the existing legacy path is permitted; a compliant audio-distribution
 solution requires appropriate permissions or a separately licensed source.
+
+## Reported SoundCloud playlist failure
+
+The owner reported track `2421091956`: track HTTP 200, no progressive streams,
+three HLS transcodings, one HLS HTTP 404 and other HTTP 200 responses rejected
+before playlist fetch. The old `playlist URL rejected` message did not
+distinguish missing or malformed URLs from a host/security-policy mismatch.
+It is not proof that the provider returned an allowed link, or that any file
+can be sent or decoded. The public widget for this track rendered its title,
+but a separate GitHub network probe did not obtain the same API metadata.
+
+The owner-only report now gives a fixed rejection category (missing, malformed,
+non-HTTPS, credentials, port, another SoundCloud host, or other host), never a
+hostname, path, URL, key or token. The allowlist is unchanged. Duplicate HLS
+entries created by overlapping format filters are attempted once per selection;
+this reduces duplicate requests but can remove a transient retry and is not a
+proven fix. Mocked tests cover the categories, privacy, same track, and no
+fetch of rejected hosts; they do not demonstrate production delivery. The
+SoundCloud API usage restrictions described above still apply.

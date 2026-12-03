@@ -10,7 +10,7 @@ const bundle = await build({entryPoints:['scripts/fixtures/quiz-runtime-worker.m
 const disk=await mkdtemp(join(tmpdir(),'yout-workerd-'));
 // Same official video as the reported failing selection; all network responses remain mocked.
 const id='TR3Vdo5etCQ', events:any[]=[], audio=new Uint8Array(readFileSync('scripts/fixtures/yout-tone.m4a'));
-let fallback=false, redirectFile=false, fakMuxed=false, retry503=false, retryCalls=0, knightMode=false, scFailure=false;
+let fallback=false, redirectFile=false, fakMuxed=false, retry503=false, retryCalls=0, knightMode=false, scFailure=false, scPlaylistRejection=false, scMetadataCalls=0;
 const mp3=new Uint8Array(readFileSync('scripts/fixtures/yout-tone.mp3'));
 const muxed=new Uint8Array(readFileSync('scripts/fixtures/yout-muxed.mp4'));
 const extracted=extractMp4Audio(muxed);assert(extracted);
@@ -22,6 +22,8 @@ const options:ConstructorParameters<typeof Miniflare>[0]={modules:true,script:bu
  if (url.hostname==='api-v2.soundcloud.com' && url.pathname==='/tracks/293') return Response.json({id:293});
  if (url.hostname==='api-v2.soundcloud.com' && url.pathname==='/search/tracks') return Response.json({collection:[{id:999,title:'No Doubt Dont Speak',policy:'ALLOW',duration:210000,user:{username:'Uploader'},media:{transcodings:[{url:'https://api-v2.soundcloud.com/media/test',format:{protocol:'progressive',mime_type:'audio/mpeg'}}]}}]});
  if (url.hostname==='api-v2.soundcloud.com' && url.pathname==='/tracks/999' && scFailure) return new Response('',{status:403});
+ if (url.hostname==='api-v2.soundcloud.com' && url.pathname==='/tracks/999' && scPlaylistRejection) return Response.json({id:999,policy:'ALLOW',media:{transcodings:[{url:'https://api-v2.soundcloud.com/media/hls',format:{protocol:'hls',mime_type:'audio/mpeg'}}]}});
+ if (url.hostname==='api-v2.soundcloud.com' && url.pathname==='/media/hls' && scPlaylistRejection) {scMetadataCalls++;return Response.json({url:'https://attacker.example/path?token=private'});}
  if (url.hostname==='api-v2.soundcloud.com' && url.pathname==='/tracks/999') return Response.json({id:999,policy:'ALLOW',media:{transcodings:[{url:'https://api-v2.soundcloud.com/media/test',format:{protocol:'progressive',mime_type:'audio/mpeg'}}]}});
  if (url.hostname==='api-v2.soundcloud.com' && url.pathname==='/media/test') return Response.json({url:'https://cf-media.sndcdn.com/song.mp3'});
  if (url.hostname==='cf-media.sndcdn.com') return new Response(mp3 as unknown as BodyInit,{headers:{'content-type':'audio/mpeg'}});
@@ -116,7 +118,16 @@ try {
  const nonownerStart=events.length;
  await mf.dispatchFetch('https://local.test/update',{method:'POST',body:JSON.stringify({update_id:1013,callback_query:{id:'sc-nonowner',data:sourceButton.callback_data,from:{id:222,first_name:'مستخدم',is_bot:false},message:{message_id:77,date:1,chat:{id:-1001234,type:'channel'}}}})});
  assert(!events.slice(nonownerStart).some(e=>e.method==='sendMessage' && e.body.text?.includes('فحص اختيارك الفاشل')),'no report for other users');
- scFailure=false;
+ scFailure=false;scPlaylistRejection=true;
+ const rejectedStart=events.length;
+ await mf.dispatchFetch('https://local.test/update',{method:'POST',body:JSON.stringify({update_id:1014,callback_query:{id:'sc-unsafe-link',data:sourceButton.callback_data,from:{id:111,first_name:'مستخدم',is_bot:false},message:{message_id:77,date:1,chat:{id:-1001234,type:'channel'}}}})});
+ const rejectedReport=events.slice(rejectedStart).find(e=>e.method==='sendMessage' && e.body.chat_id==='111' && e.body.text?.includes('فحص اختيارك الفاشل'));
+ assert(rejectedReport && rejectedReport.body.text.includes('playlist URL rejected: other-host'));
+ assert(!/https?:|attacker|private|client_id|-1001234/.test(rejectedReport.body.text));
+ assert(!events.slice(rejectedStart).some(e=>e.method==='unsafe-fetch'));
+ assert.equal(scMetadataCalls,1,'no duplicate request for same HLS entry');
+ assert.equal(events.filter(e=>e.method==='sendAudio').length,3);
+ scPlaylistRejection=false;
  redirectFile=false;fakMuxed=true;
  const muxedPress=await mf.dispatchFetch('https://local.test/update',{method:'POST',body:JSON.stringify({update_id:1009,callback_query:{id:'muxed-press',data,from:{id:111,first_name:'مستخدم',is_bot:false},message:{message_id:77,date:1,chat:{id:-1001234,type:'channel'}}}})});
  assert.equal(muxedPress.status,200);
