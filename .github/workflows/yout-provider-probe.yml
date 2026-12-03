@@ -1,0 +1,43 @@
+name: Temporary YouTube provider probe
+on: [push]
+permissions: {}
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Probe documented public KnightBot API
+        run: |
+          python3 - <<'PY'
+          import json, urllib.request, urllib.parse, urllib.error
+          base='https://knightbotapi.stream/api/download/ytaudio'
+          for video in ('0QlCVnE-4YI', 'lqyQnk028IA'):
+              params=urllib.parse.urlencode({'apikey':'knight','url':'https://www.youtube.com/watch?v='+video})
+              req=urllib.request.Request(base+'?'+params,headers={'Accept':'application/json'})
+              try:
+                  with urllib.request.urlopen(req,timeout=45) as res:
+                      status=res.status; raw=res.read(65537)
+              except urllib.error.HTTPError as e:
+                  status=e.code; raw=e.read(65537)
+              except Exception as e:
+                  print(video,'network',type(e).__name__,flush=True); continue
+              try:
+                  data=json.loads(raw)
+                  result=data.get('result') or {}
+                  print(video,'status',status,'success',data.get('success'),'keys',list(result.keys()) if isinstance(result,dict) else type(result).__name__,'error',str(data.get('error',''))[:120],flush=True)
+                  if isinstance(result,dict):
+                      for k,v in result.items():
+                          if k in ('id','videoId','video_id','title','duration','format','type'): print('field',k,repr(v)[:160],flush=True)
+                      u=result.get('download')
+                      if isinstance(u,str):
+                          u=urllib.parse.urljoin('https://knightbotapi.stream/',u); parsed=urllib.parse.urlsplit(u)
+                          print('download host',parsed.hostname,'path_prefix',parsed.path[:60],flush=True)
+                          if parsed.scheme=='https' and parsed.hostname=='knightbotapi.stream' and parsed.path.startswith('/files/'):
+                              try:
+                                  with urllib.request.urlopen(urllib.request.Request(u,headers={'Range':'bytes=0-63'}),timeout=30) as media:
+                                      chunk=media.read(64)
+                                      print('media',media.status,'type',media.headers.get('Content-Type'),'len',media.headers.get('Content-Length'),'first',chunk[:12].hex(),flush=True)
+                              except Exception as e: print('media error',type(e).__name__,getattr(e,'code',''),flush=True)
+              except Exception:
+                  print(video,'status',status,'non-json or invalid',flush=True)
+          PY
