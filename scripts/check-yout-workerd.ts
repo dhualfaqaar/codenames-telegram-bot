@@ -10,7 +10,7 @@ const bundle = await build({entryPoints:['scripts/fixtures/quiz-runtime-worker.m
 const disk=await mkdtemp(join(tmpdir(),'yout-workerd-'));
 // Same official video as the reported failing selection; all network responses remain mocked.
 const id='TR3Vdo5etCQ', events:any[]=[], audio=new Uint8Array(readFileSync('scripts/fixtures/yout-tone.m4a'));
-let fallback=false, redirectFile=false, fakMuxed=false;
+let fallback=false, redirectFile=false, fakMuxed=false, retry503=false, retryCalls=0;
 const mp3=new Uint8Array(readFileSync('scripts/fixtures/yout-tone.mp3'));
 const muxed=new Uint8Array(readFileSync('scripts/fixtures/yout-muxed.mp4'));
 const extracted=extractMp4Audio(muxed);assert(extracted);
@@ -34,6 +34,7 @@ const options:ConstructorParameters<typeof Miniflare>[0]={modules:true,script:bu
    assert(fallback);
    if (url.pathname==='/') {
      assert.equal(url.searchParams.get('url'),`https://www.youtube.com/watch?v=${id}`);
+     if (retry503 && ++retryCalls===1) return new Response('',{status:503});
      return Response.json({success:true,videoId:id,format:'mp3',downloadUrl:`https://yt-dl-api.faizankhichi.me/dl?v=${id}&f=mp3&k=dl&sig=example`});
    }
    if (url.pathname==='/dl') return redirectFile ? new Response(null,{status:302,headers:{location:'https://attacker.example/secret'}}) : new Response((fakMuxed?muxed:mp3) as unknown as BodyInit,{headers:{'content-type':fakMuxed?'video/mp4':'audio/mpeg','content-length':String(fakMuxed?muxed.length:mp3.length)}});
@@ -101,5 +102,13 @@ try {
  const muxedUploads=events.filter(e=>e.method==='sendAudio');
  assert.equal(muxedUploads.length,4,'muxed fallback uploads only extracted audio');
  assert.deepEqual(muxedUploads[3],{method:'sendAudio',chat:'-1001234',type:'audio/mp4',size:extracted.length,bytes:Array.from(extracted)});
- console.log('Yout Worker SQLite DO: channel link, exact video, explicit free-source choice and multipart Telegram delivery passed (mocked).');
+ // Simulate a transient 503 followed by a successful response for exactly the
+ // same video. Outbound services and Telegram are mocks, not production proof.
+ retry503=true; fakMuxed=false; retryCalls=0;
+ const retryPress=await mf.dispatchFetch('https://local.test/update',{method:'POST',body:JSON.stringify({update_id:1010,callback_query:{id:'retry-press',data,from:{id:111,first_name:'مستخدم',is_bot:false},message:{message_id:77,date:1,chat:{id:-1001234,type:'channel'}}}})});
+ assert.equal(retryPress.status,200); assert.equal(retryCalls,2);
+ const retryUploads=events.filter(e=>e.method==='sendAudio');
+ assert.equal(retryUploads.length,5,'one successful upload after 503');
+ assert.deepEqual(retryUploads[4],{method:'sendAudio',chat:'-1001234',type:'audio/mpeg',size:mp3.length,bytes:Array.from(mp3)});
+ console.log('Yout Worker SQLite DO: exact selections, 503 retry and multipart Telegram delivery passed (mocked).');
 } finally {await mf.dispose();await rm(disk,{recursive:true,force:true});}

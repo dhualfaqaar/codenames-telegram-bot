@@ -53,3 +53,25 @@ PCM from a synthetic MP4 with its mocked Telegram upload and run the path in
 workerd with mocked network traffic. They do not establish live availability,
 Telegram delivery, complete playback of a real song, or track identity. Larger
 MP4s and fragmented or unsupported containers are not converted.
+
+## 503 retry experiment (not proven in production)
+
+The owner selected YouTube ID `0QlCVnE-4YI` in the group. The production
+report showed native candidates unavailable, FAK's metadata API HTTP 503,
+Piped/Invidious failures and SaveTube/OceanSaver HTTP 530. No Telegram upload
+was attempted in that report. This is not an MP4 size or decoder diagnosis.
+The provider's published documentation says 503 means its sources failed and
+recommends trying later. Its public `/health` reported `ok` outside the Worker,
+but external metadata requests for this ID failed for both MP3 and MP4. That
+is not a test of the bot's production network and does not prove recovery.
+
+The v121 change makes at most one additional attempt for the exact same
+video after the other sources fail, only when FAK's metadata response is 503.
+It waits at least five seconds from that response, honors `Retry-After`, and
+skips retry if more than five seconds of additional waiting would be required.
+The existing 429 cooldown and fair-use limits remain in force. There is no
+retry after an uncertain Telegram upload. Mocked tests cover success after 503,
+persistent 503, long/huge `Retry-After`, alternate-provider success, wrong IDs,
+429 and ambiguous upload. They do not establish that the actual provider will
+recover or that the song will be sent and playable. This change is not a
+proven fix for this video or for all failing options.
