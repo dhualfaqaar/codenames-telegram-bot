@@ -1765,26 +1765,18 @@ export async function searchYoutSongs(query:string, limit=5): Promise<SongSearch
   return suggestions;
 }
 
-/** Text searches may additionally offer explicitly identified tracks from the
- * older free sources. These are choices, never substitutes for a YouTube ID.
- * Keep up to the requested number of YouTube suggestions and append at most three matches. */
-export async function searchYoutChoices(query:string, limit=5): Promise<SongSearchHit[]> {
+/** Yout search uses only YouTube and YouTube Music; preserve exact IDs. */
+export async function searchYoutChoices(query:string, limit=6): Promise<SongSearchHit[]> {
   const q=query.trim(); if (!q) return [];
-  const signal=AbortSignal.timeout(6000);
-  const [youtube, sc, saavn, hearthis] = await Promise.all([
-    searchYoutSongs(q, limit),
-    searchSoundCloudSongs(q, 5, signal).catch(() => []),
-    searchSaavnSongs(q, 3, signal).catch(() => []),
-    searchHearthisSongs(q, 3, signal, true).catch(() => [])
-  ]);
-  const alternatives=rankSongHits(q, [...sc, ...saavn.filter(h => trustedYoutSourceUrl(h.directAudioUrl, 'sv')), ...hearthis.filter(h => trustedYoutSourceUrl(h.directAudioUrl, 'ht'))], 3);
-  return [...youtube, ...alternatives];
+  const count=Number.isFinite(limit) ? Math.max(0, Math.min(6, Math.floor(limit))) : 6;
+  return count ? searchYoutSongs(q,count) : [];
 }
 
 export function youtChoiceLabel(hit:SongSearchHit):string {
+  // Old saved non-YouTube buttons remain clearly labelled, never substituted.
   const source=hit.videoId.startsWith('sc:') ? 'SoundCloud' : hit.videoId.startsWith('sv:') ? 'JioSaavn' : hit.videoId.startsWith('ht:') ? 'hearthis.at' : '';
   const label=hit.artist && hit.artist !== 'YouTube' && hit.artist !== 'YouTube Music' && !hit.title.includes(hit.artist) ? `${hit.title} — ${hit.artist}` : hit.title;
-  return `[${source || 'يوتيوب'}] ${label}`.slice(0, 90);
+  return `${source ? `[${source}] ` : ''}${label}`.slice(0, 90);
 }
 
 /** Only formats Telegram's sendAudio accepts; labels from mirrors aren't reliable. */

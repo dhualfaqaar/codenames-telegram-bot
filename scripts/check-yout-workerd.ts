@@ -9,13 +9,14 @@ import { extractMp4Audio } from '../src/services/mp4Audio';
 const bundle = await build({entryPoints:['scripts/fixtures/quiz-runtime-worker.mjs'],bundle:true,write:false,platform:'browser',format:'esm',target:'es2022',external:['node:*'],logLevel:'silent'});
 const disk=await mkdtemp(join(tmpdir(),'yout-workerd-'));
 // Same official video as the reported failing selection; all network responses remain mocked.
+const hosts:string[]=[];
 const id='TR3Vdo5etCQ', events:any[]=[], audio=new Uint8Array(readFileSync('scripts/fixtures/yout-tone.m4a'));
 let fallback=false, redirectFile=false, fakMuxed=false, retry503=false, retryCalls=0, knightMode=false, scFailure=false, scPlaylistRejection=false, scMetadataCalls=0;
 const mp3=new Uint8Array(readFileSync('scripts/fixtures/yout-tone.mp3'));
 const muxed=new Uint8Array(readFileSync('scripts/fixtures/yout-muxed.mp4'));
 const extracted=extractMp4Audio(muxed);assert(extracted);
 const options:ConstructorParameters<typeof Miniflare>[0]={modules:true,script:bundle.outputFiles[0].text,compatibilityDate:'2025-09-23',compatibilityFlags:['nodejs_compat'],durableObjects:{TEST_BOT:{className:'TestBotState',useSQLite:true}},durableObjectsPersist:disk,bindings:{TELEGRAM_BOT_TOKEN:'123:TEST',OWNER_ID:'111'},outboundService:async(req:Request)=>{
- const url=new URL(req.url);
+ const url=new URL(req.url); hosts.push(url.hostname);
  if (url.hostname==='music.youtube.com' && url.pathname==='/youtubei/v1/search') return Response.json({contents:[{musicResponsiveListItemRenderer:{playlistItemData:{videoId:id},flexColumns:[{musicResponsiveListItemFlexColumnRenderer:{text:{runs:[{text:'No Doubt Dont Speak'}]}}}]}}]});
  if (url.hostname==='www.youtube.com' && url.pathname==='/youtubei/v1/search') return Response.json({contents:{twoColumnSearchResultsRenderer:{primaryContents:{sectionListRenderer:{contents:[]}}}}});
  if (url.hostname==='w.soundcloud.com') return new Response('{"client_id":"abcdefghijklmnopqrstuvwxyz123456"}');
@@ -62,7 +63,7 @@ const options:ConstructorParameters<typeof Miniflare>[0]={modules:true,script:bu
  }
  return new Response('',{status:404});
 }};
-const mf=new Miniflare(options);
+let mf=new Miniflare(options);
 try {
  const command=await mf.dispatchFetch('https://local.test/update',{method:'POST',body:JSON.stringify({update_id:1000,channel_post:{message_id:1,date:1,chat:{id:-1001234,type:'channel'},text:`يوت https://youtu.be/${id}`}})});
  assert.equal(command.status,200);
@@ -92,61 +93,55 @@ try {
  assert.equal(thirdPress.status,200);
  assert.equal(events.filter(e=>e.method==='sendAudio').length,2,'redirect response is not an audio file');
  assert(!events.some(e=>e.method==='unsafe-fetch'),'Worker must not follow a redirect to another host');
- const failureReport=events.find(e=>e.method==='sendMessage' && e.body.chat_id==='111' && e.body.text?.includes('فحص اختيارك الفاشل'));
- assert(failureReport, 'owner gets a private report after their failed group selection');
+ const failureReport=events.find(e=>e.method==='sendMessage' && e.body.chat_id==='111' && e.body.text?.includes('مشكلة #'));
+ assert(failureReport && failureReport.body.text.includes('مشكلة #1'), 'owner gets a numbered private report');
  assert(failureReport.body.text.includes(`YouTube ID: ${id}`) && failureReport.body.text.includes('fak-audio: no-audio'));
  assert(!failureReport.body.text.includes('-1001234') && !failureReport.body.text.includes('https://'));
 
+ hosts.length=0;
  const textSearch=await mf.dispatchFetch('https://local.test/update',{method:'POST',body:JSON.stringify({update_id:1007,channel_post:{message_id:7,date:1,chat:{id:-1001234,type:'channel'},text:'يوت No Doubt Dont Speak'}})});
  assert.equal(textSearch.status,200);
- const sourceMessage=events.filter(e=>e.method==='sendMessage' && e.body.text?.includes('خيارات مستقلة')).at(-1);
- const sourceButton=sourceMessage?.body.reply_markup.inline_keyboard.flat().find((b:any)=>b.text.startsWith('[SoundCloud]'));
- assert(sourceButton, 'text search presents explicit SoundCloud choice');
- const alternativePress=await mf.dispatchFetch('https://local.test/update',{method:'POST',body:JSON.stringify({update_id:1008,callback_query:{id:'sc-press',data:sourceButton.callback_data,from:{id:111,first_name:'مستخدم',is_bot:false},message:{message_id:77,date:1,chat:{id:-1001234,type:'channel'}}}})});
- assert.equal(alternativePress.status,200);
- const selectedUploads=events.filter(e=>e.method==='sendAudio');
- assert.equal(selectedUploads.length,3);
- assert.deepEqual(selectedUploads[2],{method:'sendAudio',chat:'-1001234',type:'audio/mpeg',size:mp3.length,bytes:Array.from(mp3)});
- scFailure=true;
- const scFailureStart=events.length;
- const failedSc=await mf.dispatchFetch('https://local.test/update',{method:'POST',body:JSON.stringify({update_id:1012,callback_query:{id:'sc-failure',data:sourceButton.callback_data,from:{id:111,first_name:'مستخدم',is_bot:false},message:{message_id:77,date:1,chat:{id:-1001234,type:'channel'}}}})});
- assert.equal(failedSc.status,200);
- const scReport=events.slice(scFailureStart).find(e=>e.method==='sendMessage' && e.body.chat_id==='111' && e.body.text?.includes('فحص اختيارك الفاشل'));
- assert(scReport && scReport.body.text.includes('SoundCloud ID: 999') && scReport.body.text.includes('track HTTP 403'));
- assert(!scReport.body.text.includes('https://') && !scReport.body.text.includes('-1001234') && !scReport.body.text.includes('client_id'));
- assert.equal(events.filter(e=>e.method==='sendAudio').length,3,'diagnostics must not resend audio');
- const nonownerStart=events.length;
- await mf.dispatchFetch('https://local.test/update',{method:'POST',body:JSON.stringify({update_id:1013,callback_query:{id:'sc-nonowner',data:sourceButton.callback_data,from:{id:222,first_name:'مستخدم',is_bot:false},message:{message_id:77,date:1,chat:{id:-1001234,type:'channel'}}}})});
- assert(!events.slice(nonownerStart).some(e=>e.method==='sendMessage' && e.body.text?.includes('فحص اختيارك الفاشل')),'no report for other users');
- scFailure=false;scPlaylistRejection=true;
- const rejectedStart=events.length;
- await mf.dispatchFetch('https://local.test/update',{method:'POST',body:JSON.stringify({update_id:1014,callback_query:{id:'sc-unsafe-link',data:sourceButton.callback_data,from:{id:111,first_name:'مستخدم',is_bot:false},message:{message_id:77,date:1,chat:{id:-1001234,type:'channel'}}}})});
- const rejectedReport=events.slice(rejectedStart).find(e=>e.method==='sendMessage' && e.body.chat_id==='111' && e.body.text?.includes('فحص اختيارك الفاشل'));
- assert(rejectedReport && rejectedReport.body.text.includes('playlist URL rejected: other-host'));
- assert(!/https?:|attacker|private|client_id|-1001234/.test(rejectedReport.body.text));
- assert(!events.slice(rejectedStart).some(e=>e.method==='unsafe-fetch'));
- assert.equal(scMetadataCalls,1,'no duplicate request for same HLS entry');
- assert.equal(events.filter(e=>e.method==='sendAudio').length,3);
- scPlaylistRejection=false;
+ assert(!hosts.some(h=>/soundcloud|saavn|hearthis/.test(h)),'search must use YouTube only');
+ const sourceMessage=events.filter(e=>e.method==='sendMessage' && e.body.text?.includes('نتائج البحث عن')).at(-1);
+ assert(sourceMessage);
+ const choices=sourceMessage.body.reply_markup.inline_keyboard.flat();
+ assert(choices.length<=6 && choices.length>0);
+ assert(choices.every((b:any)=>!/^\[(يوتيوب|SoundCloud|JioSaavn|hearthis.at)\]/.test(b.text)));
+ // A second failure made by someone else goes only to the owner, with their safe blue link.
+ const secondFailStart=events.length;
+ await mf.dispatchFetch('https://local.test/update',{method:'POST',body:JSON.stringify({update_id:1013,callback_query:{id:'other-failure',data,from:{id:222,first_name:'<علي & صديق>',is_bot:false},message:{message_id:77,date:1,chat:{id:-1001234,type:'channel'}}}})});
+ const secondReport=events.slice(secondFailStart).find(e=>e.method==='sendMessage' && e.body.chat_id==='111' && e.body.text?.includes('مشكلة #2'));
+ assert(secondReport && secondReport.body.parse_mode==='HTML');
+ assert(secondReport.body.text.includes('<a href="tg://user?id=222">&lt;علي &amp; صديق&gt;</a>'));
+ assert(!events.slice(secondFailStart).some(e=>e.method==='sendMessage' && e.body.chat_id==='222'));
+ assert.equal(events.filter(e=>e.method==='sendAudio').length,2);
  redirectFile=false;fakMuxed=true;
  const muxedPress=await mf.dispatchFetch('https://local.test/update',{method:'POST',body:JSON.stringify({update_id:1009,callback_query:{id:'muxed-press',data,from:{id:111,first_name:'مستخدم',is_bot:false},message:{message_id:77,date:1,chat:{id:-1001234,type:'channel'}}}})});
  assert.equal(muxedPress.status,200);
  const muxedUploads=events.filter(e=>e.method==='sendAudio');
- assert.equal(muxedUploads.length,4,'muxed fallback uploads only extracted audio');
- assert.deepEqual(muxedUploads[3],{method:'sendAudio',chat:'-1001234',type:'audio/mp4',size:extracted.length,bytes:Array.from(extracted)});
+ assert.equal(muxedUploads.length,3,'muxed fallback uploads only extracted audio');
+ assert.deepEqual(muxedUploads[2],{method:'sendAudio',chat:'-1001234',type:'audio/mp4',size:extracted.length,bytes:Array.from(extracted)});
  // Simulate a transient 503 followed by a successful response for exactly the
  // same video. Outbound services and Telegram are mocks, not production proof.
  retry503=true; fakMuxed=false; retryCalls=0;
  const retryPress=await mf.dispatchFetch('https://local.test/update',{method:'POST',body:JSON.stringify({update_id:1010,callback_query:{id:'retry-press',data,from:{id:111,first_name:'مستخدم',is_bot:false},message:{message_id:77,date:1,chat:{id:-1001234,type:'channel'}}}})});
  assert.equal(retryPress.status,200); assert.equal(retryCalls,2);
  const retryUploads=events.filter(e=>e.method==='sendAudio');
- assert.equal(retryUploads.length,5,'one successful upload after 503');
- assert.deepEqual(retryUploads[4],{method:'sendAudio',chat:'-1001234',type:'audio/mpeg',size:mp3.length,bytes:Array.from(mp3)});
+ assert.equal(retryUploads.length,4,'one successful upload after 503');
+ assert.deepEqual(retryUploads[3],{method:'sendAudio',chat:'-1001234',type:'audio/mpeg',size:mp3.length,bytes:Array.from(mp3)});
  knightMode=true; retry503=false;
  const knightPress=await mf.dispatchFetch('https://local.test/update',{method:'POST',body:JSON.stringify({update_id:1011,callback_query:{id:'knight-press',data,from:{id:111,first_name:'مستخدم',is_bot:false},message:{message_id:77,date:1,chat:{id:-1001234,type:'channel'}}}})});
  assert.equal(knightPress.status,200);
  const knightUploads=events.filter(e=>e.method==='sendAudio');
- assert.equal(knightUploads.length,6,'Knight fallback sends exactly one audio');
- assert.deepEqual(knightUploads[5],{method:'sendAudio',chat:'-1001234',type:'audio/mpeg',size:mp3.length,bytes:Array.from(mp3)});
+ assert.equal(knightUploads.length,5,'Knight fallback sends exactly one audio');
+ assert.deepEqual(knightUploads[4],{method:'sendAudio',chat:'-1001234',type:'audio/mpeg',size:mp3.length,bytes:Array.from(mp3)});
+ // Restart the Durable Object and ensure the stored sequence does not reset.
+ await mf.dispose(); mf=new Miniflare(options);
+ fallback=true;redirectFile=true;knightMode=false;retry503=false;
+ const restartStart=events.length;
+ await mf.dispatchFetch('https://local.test/update',{method:'POST',body:JSON.stringify({update_id:1015,callback_query:{id:'after-restart',data,from:{id:333,first_name:'زائر',is_bot:false},message:{message_id:77,date:1,chat:{id:-1001234,type:'channel'}}}})});
+ const afterRestart=events.slice(restartStart).find(e=>e.method==='sendMessage' && e.body.chat_id==='111' && e.body.text?.includes('مشكلة #3'));
+ assert(afterRestart && afterRestart.body.text.includes('tg://user?id=333'),'counter persists after DO restart');
+ assert(!events.slice(restartStart).some(e=>e.method==='sendMessage' && e.body.chat_id==='333'));
  console.log('Yout Worker SQLite DO: exact selections, 503 retry, Knight fallback and multipart Telegram delivery passed (mocked).');
 } finally {await mf.dispose();await rm(disk,{recursive:true,force:true});}

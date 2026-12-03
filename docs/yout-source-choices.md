@@ -1,5 +1,10 @@
 # Yout: explicit choices from free sources
 
+> Current v125 behavior: new text searches use YouTube and YouTube Music only,
+> show at most six results, and omit the YouTube source prefix. The historical
+> sections below describe earlier releases. Cached old source buttons still
+> resolve their original source and are never silently substituted.
+
 The bot shows up to eight YouTube/Music suggestions and appends up to three
 relevant options from the pre-existing SoundCloud, JioSaavn and hearthis.at
 searches. Each button identifies the source and uploader or artist. Alternative
@@ -138,3 +143,51 @@ this reduces duplicate requests but can remove a transient retry and is not a
 proven fix. Mocked tests cover the categories, privacy, same track, and no
 fetch of rejected hosts; they do not demonstrate production delivery. The
 SoundCloud API usage restrictions described above still apply.
+
+## SoundCloud AAC migration investigation
+
+The v124 report for `2421091956` was: `track HTTP 200`, zero progressive
+formats, three HLS formats, one HLS HTTP 404, two HLS HTTP 200 responses with
+`playlist URL rejected: other-host`. This classification does not identify
+the actual returned hostname. No playlist, media, or Telegram upload was
+reached in that report.
+
+[SoundCloud's own AAC migration notice](https://developers.soundcloud.com/blog/api-streaming-urls)
+shows modern AAC HLS playlists on the exact host
+`playback.media-streaming.soundcloud.cloud`, which the existing SoundCloud
+allowlist does not include. The modern host is therefore a plausible explanation
+for this report, **not proven** to be the host of the user's selection. The
+notice also explains the move away from progressive MP3, consistent with the
+reported zero progressive candidates. Fixing the allowlist alone would not
+prove a complete, decodable file or a Telegram upload; AAC HLS may require
+handling fragmented MP4 and playlists within the Worker's limits.
+
+SoundCloud's API terms separately restrict copying streams and offline
+access. No allowlist expansion, new capture method or deployment was made as a
+result of this investigation. The public widget resolves the reported ID to
+`https://soundcloud.com/eman1-0/oyaoi0vns2qn`, a link to the exact selection;
+sharing a link is not the requested audio-file delivery.
+
+
+## Six YouTube results and owner-only failure reports
+
+New `يوت` text searches query only YouTube and YouTube Music, return no more
+than six selections, and do not prefix each button with `[يوتيوب]`. A direct
+video URL remains a single exact-ID selection. Existing cached selections
+retain their original identity; the audio delivery fallbacks for a selected
+YouTube video are unchanged.
+
+When any user's selection fails, its bounded diagnostic goes only to the
+configured owner's private chat with a Telegram mention of the user and an
+issue number. The ordinary status is still shown in the chat where the user
+made the selection, not sent as a separate diagnostic DM to that user. The
+number is reserved transactionally in Durable Object storage before sending,
+so it survives restarts and overlapping requests; a failed Telegram DM may
+leave a gap, and cannot be guaranteed delivered if the owner blocks the bot,
+Telegram is unavailable or storage fails. The report does not contain search
+text, titles, signed URLs or group IDs. This deliberately changes the prior
+owner-only-selection diagnostic to include other users' failures, as requested.
+
+`npm run test:yout` tests source isolation, six-result limit, name escaping,
+owner-only routing, concurrency, and restart persistence using mocked
+providers and Telegram. It does not establish real provider or DM availability.
