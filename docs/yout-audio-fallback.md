@@ -22,3 +22,14 @@ through an alternate account, key or host to bypass a provider's limits.
 MP3 audio, a mocked provider, and mocked Telegram. It does not prove the API
 works for any real video or from Cloudflare. `/youttest <YouTube URL>` in the
 owner's private chat reports this stage, but does not upload or decode audio.
+
+## Native request budgets (experimental)
+
+The Yout-specific native stage previously allowed the optional visitor request
+or an early client to consume most of its 12-second budget. This experiment
+bounds the visitor request and individual player requests, leaving later client
+profiles a chance to run; the requested video ID never changes. A mocked slow
+client test verifies this control flow, not access from production or delivery.
+A shorter deadline can also reject a slow but otherwise healthy response. It is
+not a demonstrated fix for the observed upstream failures, and does not change
+how SoundCloud selections are resolved.
