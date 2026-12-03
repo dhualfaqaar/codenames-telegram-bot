@@ -14,10 +14,10 @@ globalThis.fetch=async (input:any, init?:RequestInit)=>{
  }
  if(url.hostname==='api-v2.soundcloud.com'&&url.pathname.includes('/media/')) {
    result.mediaRequestOk ||= r.ok;result.mediaBadStatus ||= !r.ok; (result.mediaStatuses ||= []).push(r.status);
-   if(r.ok) {const j:any=await r.clone().json().catch(()=>null);if(j?.url) {const host=new URL(j.url).hostname; (result.cdnHosts ||= []).push(host); result.cdnHostAllowed ||= host==='sndcdn.com'||host.endsWith('.sndcdn.com');}}
+   if(r.ok) {const j:any=await r.clone().json().catch(()=>null);if(j?.url) {const host=new URL(j.url).hostname; (result.cdnHosts ||= []).push(host); result.cdnHostAllowed ||= host==='playback.media-streaming.soundcloud.cloud'||host==='sndcdn.com'||host.endsWith('.sndcdn.com');}}
  }
- if(url.hostname.endsWith('.sndcdn.com') && r.ok && (r.headers.get('content-type')||'').includes('mpegurl')) {
-   const body=await r.clone().text(); result.playlistReturned=true;result.playlistComplete=/#EXT-X-ENDLIST(?:\s|$)/.test(body);result.playlistLong=body.split(/\r?\n/).filter(l=>l.trim()&&!l.trim().startsWith('#')).length>39; result.playlistEncrypted=/#EXT-X-KEY/.test(body);result.playlistDiscontinuous=/#EXT-X-DISCONTINUITY/.test(body);
+ if((url.hostname.endsWith('.sndcdn.com')||url.hostname==='playback.media-streaming.soundcloud.cloud') && r.ok && (r.headers.get('content-type')||'').includes('mpegurl')) {
+   const body=await r.clone().text(); result.playlistReturned=true;result.segmentCount=body.split(/\r?\n/).filter(l=>l.trim()&&!l.trim().startsWith('#')).length; result.hasMap=/#EXT-X-MAP/.test(body);result.mapHost=''; const map=body.match(/#EXT-X-MAP:URI="([^"]+)"/); if(map) result.mapHost=new URL(map[1],r.url||url.href).hostname; result.playlistComplete=/#EXT-X-ENDLIST(?:\s|$)/.test(body);result.playlistLong=body.split(/\r?\n/).filter(l=>l.trim()&&!l.trim().startsWith('#')).length>39; result.playlistEncrypted=/#EXT-X-KEY/.test(body);result.playlistDiscontinuous=/#EXT-X-DISCONTINUITY/.test(body);
  }
  return r;
 };
