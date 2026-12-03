@@ -59,3 +59,22 @@ For equally relevant search results, a complete short song-title match can
 rank ahead of a different longer title containing the same words. This is a
 ranking heuristic, not proof that a result is the original recording. The
 search example based on the supplied screenshot uses fabricated results.
+
+
+## Lyric searches and exact selections
+
+A user observed a previously failing group search, while the exact video
+`lqyQnk028IA` was later successfully sent to the group via a direct link.
+The group screenshot did not identify the selected search-result video ID,
+and the attempts were at different times, so it does not establish whether
+the failure was caused by a different result or a transient provider error.
+
+For longer searches with no full title/artist match, exact-phrase YouTube
+results now come before unquoted provider results, without padding a successful
+phrase search with unrelated Music suggestions. Full title/artist matches are
+not padded with weaker matches either. A YouTube results page accessed outside
+the Worker returned `lqyQnk028IA` first for the reported lyric query (including
+the quoted form); it does not establish Cloudflare search availability. Test
+fixtures simulate these responses and group upload; they do not prove the live
+search, selected ID, audio decodability or Telegram delivery. The selected
+video ID remains unchanged and other sources remain separate explicit choices.

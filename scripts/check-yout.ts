@@ -14,7 +14,7 @@ const musicItem = {musicResponsiveListItemRenderer:{playlistItemData:{videoId:id
   {musicResponsiveListItemFlexColumnRenderer:{text:{runs:[{text:'اسم الأغنية (Official Audio)'}]}}},
   {musicResponsiveListItemFlexColumnRenderer:{text:{runs:[{text:'الفنان',navigationEndpoint:{browseEndpoint:{browseEndpointContextSupportedConfigs:{browseEndpointContextMusicConfig:{pageType:'MUSIC_PAGE_TYPE_ARTIST'}}}}},{text:' • 3:45'}]}}}
 ]}};
-assert.deepEqual(parseYouTubeMusicSearch({contents:[musicItem,musicItem]}).map(h=>[h.videoId,h.title,h.artist,h.duration]),[[`yt:${id}`,'اسم الأغنية','الفنان','3:45']]);
+assert.deepEqual(parseYouTubeMusicSearch({contents:[musicItem,musicItem]}).map(h=>[h.videoId,h.title,h.artist,h.duration]),[[`yt:${id}`,'اسم الأغنية (Official Audio)','الفنان','3:45']]);
 
 // Example based on the screenshot: fabricated search hits, not live results.
 const sample = (videoId:string, title:string, artist='أنغام', official=false) => ({videoId:`yt:${videoId}`,title,artist,official,duration:'3:00',thumbnail:''});
@@ -33,12 +33,17 @@ assert.equal(rankYoutCandidates('انغام بكرة',[tomorrowLong,tomorrowLive
 assert.deepEqual(rankYoutCandidates('كلمات لا توجد بالعناوين',[original,slowed]),[],'lyrics with no title match remain provider-ranked suggestions');
 
 const originalFetch = globalThis.fetch;
-let calls:{url:string, init?:RequestInit}[] = [], message:any, sentAudio:FormData|undefined, rejectSend = false, providersFail = false, phraseHit = false;
+let calls:{url:string, init?:RequestInit}[] = [], message:any, sentAudio:FormData|undefined, rejectSend = false, providersFail = false, phraseHit = false, titleSearch = false, lyricGroup = false, expectedId = id;
 const audio = new Uint8Array(readFileSync('scripts/fixtures/yout-tone.m4a'));
 globalThis.fetch = async (input:any, init?:RequestInit) => {
   const url = String(input); calls.push({url,init});
   if (url.includes('music.youtube.com/youtubei/v1/search')) {
     const query = JSON.parse(String(init?.body)).query;
+    if (lyricGroup) return Response.json({contents:[{musicResponsiveListItemRenderer:{playlistItemData:{videoId:'othermusic1'},flexColumns:[
+      {musicResponsiveListItemFlexColumnRenderer:{text:{runs:[{text:'بالمختصر'}]}}},
+      {musicResponsiveListItemFlexColumnRenderer:{text:{runs:[{text:'أنغام'}]}}}
+    ]}}]});
+    if (titleSearch) return Response.json({contents:[musicItem]});
     // Recorded association is simulated; the live provider is not queried here.
     if (query === 'انغام بالمختصر بطيء') return Response.json({contents:[
       {musicResponsiveListItemRenderer:{playlistItemData:{videoId:'slowvers001'},flexColumns:[
@@ -56,13 +61,24 @@ globalThis.fetch = async (input:any, init?:RequestInit) => {
   }
   if (url.includes('youtube.com/youtubei/v1/search')) {
     const query = JSON.parse(String(init?.body)).query;
+    if (lyricGroup) {
+      const results=query.startsWith('\"') ? [
+        {videoRenderer:{videoId:'lqyQnk028IA',title:{runs:[{text:'انغام - بالمختصر | من الألبوم'}]},lengthText:{simpleText:'5:43'},ownerText:{runs:[{text:'محمد'}]}}}
+      ] : [];
+      return Response.json({contents:{twoColumnSearchResultsRenderer:{primaryContents:{sectionListRenderer:{contents:[{itemSectionRenderer:{contents:results}}]}}}}});
+    }
+    if (titleSearch) return Response.json({contents:{twoColumnSearchResultsRenderer:{primaryContents:{sectionListRenderer:{contents:[{itemSectionRenderer:{contents:[
+      {videoRenderer:{videoId:'0QlCVnE-4YI',title:{runs:[{text:'بكره'}]},lengthText:{simpleText:'4:11'},ownerText:{runs:[{text:'Angham'}]}}},
+      {videoRenderer:{videoId:'cZqKl2C9pOo',title:{runs:[{text:'انغام - بكرة (Official Audio)'}]},lengthText:{simpleText:'4:10'},ownerText:{runs:[{text:'أنغام'}]}}},
+      {videoRenderer:{videoId:'unrelated01',title:{runs:[{text:'أنغام - أغنية ثانية'}]},lengthText:{simpleText:'3:00'},ownerText:{runs:[{text:'أنغام'}]}}}
+    ]}}]}}}}});
     const video = {videoRenderer:{videoId:'lqyQnk028IA',title:{runs:[{text:'أنغام - بالمختصر'}]},lengthText:{simpleText:'5:43'},ownerText:{runs:[{text:'محمد'}]}}};
     return Response.json({contents:{twoColumnSearchResultsRenderer:{primaryContents:{sectionListRenderer:{contents:phraseHit && query.startsWith('\"') ? [{itemSectionRenderer:{contents:[video,video]}}] : []}}}}});
   }
   if (url.includes('/results?')) return new Response('',{status:404});
   if (url.includes('/oembed')) return Response.json({title:'عنوان الفيديو (Official Audio)',author_name:'الفنان'});
   if (url.includes('/youtubei/v1/player')) {
-    assert.equal(JSON.parse(String(init?.body)).videoId,id, 'provider is always given the chosen ID');
+    assert.equal(JSON.parse(String(init?.body)).videoId,expectedId, 'provider is always given the chosen ID');
     if (!providersFail) return Response.json({streamingData:{adaptiveFormats:[{itag:140,mimeType:'audio/mp4',url:'https://cdn.example.test/audio'}]}});
     return new Response('',{status:404});
   }
@@ -72,6 +88,11 @@ globalThis.fetch = async (input:any, init?:RequestInit) => {
   return new Response('',{status:404});
 };
 try {
+  titleSearch=true;
+  const focused=await searchYoutSongs('انغام بكرة');
+  assert.deepEqual(focused.map(x=>x.videoId),['yt:0QlCVnE-4YI','yt:cZqKl2C9pOo']);
+  assert.equal(focused[1].title,'انغام - بكرة (Official Audio)');
+  titleSearch=false;
   // Lyrics may not match the returned title: result must remain a suggestion.
   assert.equal((await searchYoutSongs('كلمات لا تشبه العنوان ابدا'))[0].videoId,`yt:${id}`);
   const lyricHits = await searchYoutSongs('نظرتي سهرانه فيها عبرتي');
@@ -90,16 +111,29 @@ try {
   const bot:any = new TelegramBotManager('TEST:TOKEN');
   bot.answerCallbackQuery = async()=>({ok:true}); bot.editMessageText = async (...args:any[])=>{ edits.push(args); return {ok:true}; }; bot.deleteMessage = async()=>{ deleted++; }; bot.getSongBotQuote = async()=>null;
   const edits:any[]=[]; let deleted=0;
+  // Group lyric search: a provider phrase match outranks a differently keyed
+  // Music suggestion, then the callback delivers exactly that video's bytes.
+  // Network and Telegram are mocked; this is not a live delivery claim.
+  lyricGroup=true; expectedId='lqyQnk028IA'; calls=[]; sentAudio=undefined;
+  await bot.handleYoutSongSearch('-100','انغام ناديت لك لا تبتعد',123);
+  assert.equal(message.reply_markup.inline_keyboard.length,1,'no unrelated fill after phrase match');
+  const lyricCallback={id:'lyric',data:message.reply_markup.inline_keyboard[0][0].callback_data,from:{id:42,first_name:'a'},message:{message_id:8,chat:{id:-100,type:'supergroup'}}};
+  const lyricKey=lyricCallback.data.split(':')[1];
+  assert.equal(bot.songSearches.get(lyricKey)[0].videoId,'yt:lqyQnk028IA');
+  await bot.handleCallbackQuery(lyricCallback);
+  assert.equal((sentAudio as FormData | undefined)?.get('chat_id'),'-100');
+  assert(calls.some(x=>x.url.endsWith('/sendAudio')));
+  lyricGroup=false; expectedId=id; deleted=0;
   calls=[]; await bot.handleYoutSongSearch('-100',`https://youtu.be/${id}?t=4`,123);
   assert(!calls.some(x=>x.url.includes('/search')), 'URL is not searched as text');
   assert.equal(message.reply_parameters.message_id,123);
   assert.equal(message.reply_markup.inline_keyboard.length,1);
   assert.equal(message.reply_markup.inline_keyboard[0][0].text,'[يوتيوب] عنوان الفيديو — الفنان');
-  assert.equal(bot.songSearches.values().next().value[0].videoId,`yt:${id}`);
+  assert.equal(bot.songSearches.get(message.reply_markup.inline_keyboard[0][0].callback_data.split(':')[1])[0].videoId,`yt:${id}`);
   const callback = {id:'cb',data:message.reply_markup.inline_keyboard[0][0].callback_data,from:{id:42,first_name:'a'},message:{message_id:9,chat:{id:-100,type:'channel'}}};
   await bot.handleCallbackQuery(callback);
-  assert.equal(sentAudio?.get('chat_id'),'-100');
-  assert.equal((sentAudio?.get('audio') as File).type,'audio/mp4');
+  assert.equal((sentAudio as FormData | undefined)?.get('chat_id'),'-100');
+  assert.equal(((sentAudio as FormData | undefined)?.get('audio') as File).type,'audio/mp4');
   assert.equal(deleted,1);
   assert(!calls.some(x=>/soundcloud|saavn|hearthis/i.test(x.url)));
   // A Telegram rejection must not cause a silent substitution or repeated upload.

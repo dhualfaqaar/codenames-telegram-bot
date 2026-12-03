@@ -7,13 +7,14 @@
  * القاعدة: كل PR يغيّر `BUILD_TAG`. و`/version` بالبوت و`GET /version`
  * بالـWorker يعرضونه مع وقت أول تشغيل لهذي النسخة.
  */
-export const BUILD_TAG = '2026-10-20-yout-mp4-audio-v118';
+export const BUILD_TAG = '2026-10-20-yout-phrase-search-v119';
 
 /** بصمة واجهة الألعاب، وليست نقطة دخول Worker مستقلة. */
 export const INTERACTIVE_APP_BUILD = '2026-10-20-study-room-design-v76';
 
 /** ملخّص اللي بهذي النسخة — يظهر بـ /version حتى نتأكد إن الميزة موجودة. */
 export const BUILD_FEATURES: string[] = [
+  'يوت: تقديم اقتراحات بحث الكلمات وتقليل حشو النتائج',
   'يوت: محاولة استخراج الصوت عند رجوع ملف MP4 وتحسين ترتيب البحث',
   'يوت: إتاحة وقت لمحاولات يوتيوب عند بطء الطلبات الأولى',
   'يوت: تحسين ترتيب النتائج وتجربة البحث بالعبارة وتحويلات hearthis',
