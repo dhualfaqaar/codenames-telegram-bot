@@ -8950,8 +8950,16 @@ export class TelegramBotManager {
         if (messageId) await this.editMessageText(chatId, messageId, `⏳ جاري إرسال الأغنية: *${this.mdSafe(hit.title)}* ...`);
         await this.acquireDownloadSlot(); acquired = true;
         let outcome: MS.YoutDeliveryOutcome;
+        // Capture a bounded report only for the owner's own group selection.
+        // No chat IDs, titles, provider URLs or media are saved or reported.
+        const ownerGroupDiagnostic = this.isOwner(userId) && ['group','supergroup','channel'].includes(cb.message?.chat?.type || '');
+        const youtStages: MS.YoutStage[] = [];
+        const telegramDetails: string[] = [];
         if (hit.videoId.startsWith('yt:')) {
-          outcome = await MS.deliverExactYouTubeAudio(hit, payload => this.sendAudioPayloadDecision(chatId, payload, hit.title, hit.artist, true));
+          outcome = await MS.deliverExactYouTubeAudio(hit,
+            payload => this.sendAudioPayloadDecision(chatId, payload, hit.title, hit.artist, true,
+              ownerGroupDiagnostic ? detail => { if (telegramDetails.length < 5) telegramDetails.push(detail); } : undefined),
+            ownerGroupDiagnostic ? stage => youtStages.push(stage) : undefined);
         } else {
           // Old saved SoundCloud buttons still resolve their original track.
           const payload = await MS.resolveSelectedLegacySong(hit);
@@ -8969,6 +8977,15 @@ export class TelegramBotManager {
           const keyboard = list.map((h, i) => [{ text: MS.youtChoiceLabel(h), callback_data: `yts:${searchKey}:${i}` }]);
           if (messageId) await this.editMessageText(chatId, messageId, text, keyboard);
           else await this.sendMessage(chatId, text, keyboard);
+          if (ownerGroupDiagnostic) {
+            const source = hit.videoId.startsWith('yt:') && /^[A-Za-z0-9_-]{11}$/.test(hit.videoId.slice(3))
+              ? `YouTube ID: ${hit.videoId.slice(3)}` : `المصدر: ${hit.videoId.split(':')[0]}`;
+            const rows = youtStages.map(stage => `${stage.provider}: ${stage.result} (${(stage.ms/1000).toFixed(1)}s) ${stage.details.join(', ')}`);
+            const report = ['🧪 فحص اختيارك الفاشل بالكروب', source, `النتيجة: ${outcome}`,
+              ...rows, ...telegramDetails.map(detail => `Telegram: ${detail}`)].join('\n').slice(0, 3800);
+            // An owner-only private message, never a second attempt or upload.
+            await this.sendMessage(String(userId), report, undefined, '', 5000);
+          }
         }
       } finally {
         if (acquired) this.releaseDownloadSlot();
@@ -11593,7 +11610,8 @@ export class TelegramBotManager {
   }
 
   private async sendAudioPayloadDecision(
-    chatId: string, payload: MS.ResolvedAudioPayload, title: string, performer: string, requireYoutValidation = false
+    chatId: string, payload: MS.ResolvedAudioPayload, title: string, performer: string, requireYoutValidation = false,
+    diagnostic?: (detail:string) => void
   ): Promise<MS.YoutDeliveryDecision> {
     if (!this.token) return 'stop';
     const quote = await this.getSongBotQuote();
@@ -11650,18 +11668,20 @@ export class TelegramBotManager {
         return await response.json() as any;
       };
       let result = await upload();
+      diagnostic?.(`sendAudio ${Number(result?.error_code) || (result?.ok ? 200 : 0)}`);
       // Telegram explicitly rejected the request, so one short flood-wait retry
       // is safe; network errors and 5xx are ambiguous and are never retried.
       const wait = Number(result?.parameters?.retry_after || 0);
       if (!result?.ok && result?.error_code === 429 && wait > 0 && wait <= 4) {
         await new Promise(resolve => setTimeout(resolve, wait * 1000));
         result = await upload();
+        diagnostic?.(`sendAudio retry ${Number(result?.error_code) || (result?.ok ? 200 : 0)}`);
       }
       if (result?.ok) return 'sent';
       const description = String(result?.description || '');
       if (result?.error_code === 400 && /wrong file|invalid (?:file|audio)|audio (?:file|content).*(?:invalid|empty)|failed to (?:process|decode).*audio/i.test(description)) return 'next';
       return 'stop';
-    } catch { return 'stop'; }
+    } catch { diagnostic?.('sendAudio network-or-parse-error'); return 'stop'; }
   }
 
   /** إرسال فيديو أو صورة (مع حماية كاملة للذاكرة) */

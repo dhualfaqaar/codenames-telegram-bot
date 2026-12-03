@@ -33,7 +33,7 @@ assert.equal(rankYoutCandidates('انغام بكرة',[tomorrowLong,tomorrowLive
 assert.deepEqual(rankYoutCandidates('كلمات لا توجد بالعناوين',[original,slowed]),[],'lyrics with no title match remain provider-ranked suggestions');
 
 const originalFetch = globalThis.fetch;
-let calls:{url:string, init?:RequestInit}[] = [], message:any, sentAudio:FormData|undefined, rejectSend = false, providersFail = false, phraseHit = false, titleSearch = false, lyricGroup = false, expectedId = id;
+let calls:{url:string, init?:RequestInit}[] = [], message:any, sentAudio:FormData|undefined, rejectSend = false, providersFail = false, phraseHit = false, titleSearch = false, lyricGroup = false, multiGroup = false, expectedId = id;
 const audio = new Uint8Array(readFileSync('scripts/fixtures/yout-tone.m4a'));
 globalThis.fetch = async (input:any, init?:RequestInit) => {
   const url = String(input); calls.push({url,init});
@@ -65,6 +65,10 @@ globalThis.fetch = async (input:any, init?:RequestInit) => {
       const results=query.startsWith('\"') ? [
         {videoRenderer:{videoId:'lqyQnk028IA',title:{runs:[{text:'انغام - بالمختصر | من الألبوم'}]},lengthText:{simpleText:'5:43'},ownerText:{runs:[{text:'محمد'}]}}}
       ] : [];
+      if (query.startsWith('\"') && multiGroup) {
+        results.push({videoRenderer:{videoId:'vL9L_8uUR5Q',title:{runs:[{text:'انغام - بالمختصر'}]},lengthText:{simpleText:'5:47'},ownerText:{runs:[{text:'قناة أخرى'}]}}});
+        results.push({videoRenderer:{videoId:'AbCdEf_1234',title:{runs:[{text:'انغام - بالمختصر نسخة ثالثة'}]},lengthText:{simpleText:'5:45'},ownerText:{runs:[{text:'قناة ثالثة'}]}}});
+      }
       return Response.json({contents:{twoColumnSearchResultsRenderer:{primaryContents:{sectionListRenderer:{contents:[{itemSectionRenderer:{contents:results}}]}}}}});
     }
     if (titleSearch) return Response.json({contents:{twoColumnSearchResultsRenderer:{primaryContents:{sectionListRenderer:{contents:[{itemSectionRenderer:{contents:[
@@ -123,7 +127,21 @@ try {
   await bot.handleCallbackQuery(lyricCallback);
   assert.equal((sentAudio as FormData | undefined)?.get('chat_id'),'-100');
   assert(calls.some(x=>x.url.endsWith('/sendAudio')));
-  lyricGroup=false; expectedId=id; deleted=0;
+  // Every search button is tested independently against its corresponding ID.
+  // Providers and Telegram are mocks: this does not assert live availability.
+  multiGroup=true;
+  for (const [index,video] of ['lqyQnk028IA','vL9L_8uUR5Q','AbCdEf_1234'].entries()) {
+    expectedId=video;calls=[];sentAudio=undefined;
+    await bot.handleYoutSongSearch('-100','انغام ناديت لك لا تبتعد',123);
+    const buttons=message.reply_markup.inline_keyboard;
+    assert.equal(buttons.length,3);
+    const cb={id:`multi-${index}`,data:buttons[index][0].callback_data,from:{id:42,first_name:'a'},message:{message_id:20+index,chat:{id:-100,type:'supergroup'}}};
+    assert.equal(bot.songSearches.get(cb.data.split(':')[1])[index].videoId,`yt:${video}`);
+    await bot.handleCallbackQuery(cb);
+    assert.equal((sentAudio as FormData | undefined)?.get('chat_id'),'-100');
+    assert(calls.some(x=>x.url.includes('/youtubei/v1/player') && JSON.parse(String(x.init?.body)).videoId===video));
+  }
+  multiGroup=false; lyricGroup=false; expectedId=id; deleted=0;
   calls=[]; await bot.handleYoutSongSearch('-100',`https://youtu.be/${id}?t=4`,123);
   assert(!calls.some(x=>x.url.includes('/search')), 'URL is not searched as text');
   assert.equal(message.reply_parameters.message_id,123);
