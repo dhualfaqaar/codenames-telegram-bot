@@ -19,51 +19,27 @@ jobs:
       - run: npm ci --silent
       - name: Run bounded probe
         run: npx tsx scripts/temporary-yout-live-probe.ts
-      - name: scFound
+      - name: track1_found
         if: always()
-        run: node -e 'if(!require("/tmp/probe-results.json").scFound)process.exit(1)'
-      - name: trackOk
+        run: node -e 'if(!require("/tmp/probe-results.json")[0].found)process.exit(1)'
+      - name: track1_bytes
         if: always()
-        run: node -e 'if(!require("/tmp/probe-results.json").trackOk)process.exit(1)'
-      - name: hasProgressive
+        run: node -e 'if(!require("/tmp/probe-results.json")[0].bytes)process.exit(1)'
+      - name: track1_decoded
         if: always()
-        run: node -e 'if(!require("/tmp/probe-results.json").hasProgressive)process.exit(1)'
-      - name: hasHls
+        run: node -e 'if(!require("/tmp/probe-results.json")[0].decoded)process.exit(1)'
+      - name: track1_durationMatches
         if: always()
-        run: node -e 'if(!require("/tmp/probe-results.json").hasHls)process.exit(1)'
-      - name: progressiveHostAllowed
+        run: node -e 'if(!require("/tmp/probe-results.json")[0].durationMatches)process.exit(1)'
+      - name: track2_found
         if: always()
-        run: node -e 'if(!require("/tmp/probe-results.json").progressiveHostAllowed)process.exit(1)'
-      - name: hlsHostAllowed
+        run: node -e 'if(!require("/tmp/probe-results.json")[1].found)process.exit(1)'
+      - name: track2_bytes
         if: always()
-        run: node -e 'if(!require("/tmp/probe-results.json").hlsHostAllowed)process.exit(1)'
-      - name: mediaRequestOk
+        run: node -e 'if(!require("/tmp/probe-results.json")[1].bytes)process.exit(1)'
+      - name: track2_decoded
         if: always()
-        run: node -e 'if(!require("/tmp/probe-results.json").mediaRequestOk)process.exit(1)'
-      - name: mediaBadStatus
+        run: node -e 'if(!require("/tmp/probe-results.json")[1].decoded)process.exit(1)'
+      - name: track2_durationMatches
         if: always()
-        run: node -e 'if(!require("/tmp/probe-results.json").mediaBadStatus)process.exit(1)'
-      - name: cdnHostAllowed
-        if: always()
-        run: node -e 'if(!require("/tmp/probe-results.json").cdnHostAllowed)process.exit(1)'
-      - name: playlistReturned
-        if: always()
-        run: node -e 'if(!require("/tmp/probe-results.json").playlistReturned)process.exit(1)'
-      - name: playlistComplete
-        if: always()
-        run: node -e 'if(!require("/tmp/probe-results.json").playlistComplete)process.exit(1)'
-      - name: playlistLong
-        if: always()
-        run: node -e 'if(!require("/tmp/probe-results.json").playlistLong)process.exit(1)'
-      - name: playlistEncrypted
-        if: always()
-        run: node -e 'if(!require("/tmp/probe-results.json").playlistEncrypted)process.exit(1)'
-      - name: playlistDiscontinuous
-        if: always()
-        run: node -e 'if(!require("/tmp/probe-results.json").playlistDiscontinuous)process.exit(1)'
-      - name: sourceSnip
-        if: always()
-        run: node -e 'if(!require("/tmp/probe-results.json").sourceSnip)process.exit(1)'
-      - name: bytes
-        if: always()
-        run: node -e 'if(!require("/tmp/probe-results.json").bytes)process.exit(1)'
+        run: node -e 'if(!require("/tmp/probe-results.json")[1].durationMatches)process.exit(1)'
