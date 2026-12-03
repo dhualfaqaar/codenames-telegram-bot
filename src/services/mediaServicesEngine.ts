@@ -1782,7 +1782,7 @@ function fakBackoff(headers:Headers):void {
   fakCooldownUntil=Math.max(fakCooldownUntil,Math.min(Number.MAX_SAFE_INTEGER,Date.now()+Math.max(60_000,until)));
 }
 
-async function extractViaFakAudio(videoId:string, detail:YoutDetail):Promise<ResolvedAudioPayload | null> {
+async function extractViaFakAudio(videoId:string, detail:YoutDetail, on503?:(notBefore:number)=>void):Promise<ResolvedAudioPayload | null> {
   const now=Date.now();
   fakAttempts=fakAttempts.filter(at => at > now - 3_600_000 && at <= now);
   // Below the documented fair-use limit (60/min and 300/hour). The Worker IP
@@ -1799,6 +1799,11 @@ async function extractViaFakAudio(videoId:string, detail:YoutDetail):Promise<Res
     const response=await boundedFetch(request, {redirect:'manual', signal:AbortSignal.timeout(15_000), headers:{Accept:'application/json','User-Agent':BROWSER_UA}}, 15_000);
     detail(`api HTTP ${response.status}`);
     if (response.status===429) fakBackoff(response.headers);
+    if (response.status===503 && on503) {
+      const retryHeader=response.headers.get('retry-after')?.trim() || '';
+      const retryAt=/^\d+$/.test(retryHeader) ? Date.now()+Number(retryHeader)*1000 : Date.parse(retryHeader);
+      on503(Math.max(Date.now()+5000, Number.isNaN(retryAt) ? 0 : retryAt));
+    }
     if (!response.ok || !response.body || Number(response.headers.get('content-length') || 0)>32_768) {
       await response.body?.cancel().catch(()=>undefined); return null;
     }
@@ -1859,12 +1864,13 @@ export async function deliverExactYouTubeAudio(
 ): Promise<YoutDeliveryOutcome> {
   const id = hit.videoId.startsWith('yt:') ? hit.videoId.slice(3) : '';
   if (!/^[A-Za-z0-9_-]{11}$/.test(id)) return 'unavailable';
+  let fakRetryAt: number | null = null;
   const providers: Array<{name:string; run:(detail:YoutDetail)=>Promise<ResolvedAudioPayload | null>}> = [
     {name:'native', run: async (detail): Promise<ResolvedAudioPayload | null> => {
       const result = await extractViaYouTubeNative(id, 'audio', isYoutUploadableAudio, Date.now() + 12_000, false, detail);
       return result?.bytes ? {url:result.url,bytes:result.bytes,headers:{'User-Agent':result.ua},ext:'m4a'} : null;
     }},
-    {name:'fak-audio', run: async detail => extractViaFakAudio(id, detail)},
+    {name:'fak-audio', run: async detail => extractViaFakAudio(id, detail, notBefore => { fakRetryAt=notBefore; })},
     {name:'piped', run: async (detail): Promise<ResolvedAudioPayload | null> => {
       const result = await extractViaPiped(id, 'audio', isYoutUploadableAudio, Date.now() + 8_000, detail);
       return result?.bytes ? {url:result.url,bytes:result.bytes,headers:{'User-Agent':result.ua},ext:'m4a'} : null;
@@ -1903,6 +1909,29 @@ export async function deliverExactYouTubeAudio(
     if (result === 'sent') return 'sent';
     if (result === 'stop') return finish('uncertain');
     rejected = true;
+  }
+  // A 503 means this video could not be resolved right now. The provider
+  // documents one later retry; other mirrors were tried in the meantime. Never
+  // retry 429, an uncertain Telegram upload, or a different video ID. Do not
+  // wait more than five additional seconds for a longer Retry-After value.
+  if (fakRetryAt !== null) {
+    const wait=Math.max(0,fakRetryAt-Date.now());
+    if (wait<=5000) {
+      if (wait) await new Promise(resolve=>setTimeout(resolve,wait));
+      const started=Date.now(), details:string[]=[];
+      const payload=await extractViaFakAudio(id, value=>{if(details.length<24) details.push(value);}).catch(()=>null);
+      if (payload && isYoutUploadableAudio(payload.bytes)) {
+        const result=await deliver(payload).catch(()=>'stop' as const);
+        stages.push(`fak-audio-retry:${result}`);
+        onStage?.({provider:'fak-audio-retry',result,ms:Date.now()-started,details});
+        if (result==='sent') return 'sent';
+        if (result==='stop') return finish('uncertain');
+        rejected=true;
+      } else {
+        stages.push('fak-audio-retry:no-audio');
+        onStage?.({provider:'fak-audio-retry',result:'no-audio',ms:Date.now()-started,details});
+      }
+    }
   }
   return finish(rejected ? 'rejected' : 'unavailable');
 }
