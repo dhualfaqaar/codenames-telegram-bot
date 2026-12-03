@@ -635,10 +635,11 @@ function trustedYoutSourceUrl(raw:unknown, source:'sc'|'sv'|'ht'):boolean {
 }
 
 /** سحب ملف MP3 كامل ونقي 100% من SoundCloud (يدعم كلاً من Progressive MP3 وتجميع شرائح HLS MP3 من AWS CloudFront) */
-async function resolveSoundCloudAudio(trackId: string, strict = false): Promise<ResolvedAudioPayload | null> {
-  if (strict && !/^\d+$/.test(trackId)) return null;
+async function resolveSoundCloudAudio(trackId: string, strict = false, detail?: YoutDetail): Promise<ResolvedAudioPayload | null> {
+  if (strict && !/^\d+$/.test(trackId)) {detail?.('invalid track ID'); return null;}
   const clientId = await getSoundCloudClientId();
-  if (!clientId) return null;
+  if (!clientId) {detail?.('client unavailable'); return null;}
+  detail?.('client available');
 
   try {
     const infoRes = await boundedFetch(
@@ -651,10 +652,13 @@ async function resolveSoundCloudAudio(trackId: string, strict = false): Promise<
         }, ...(strict ? {redirect:'manual' as const} : {})
       }
     );
+    detail?.(`track HTTP ${infoRes.status}`);
     if (!infoRes.ok) return null;
     const track: any = await infoRes.json();
-    if (strict && (String(track?.policy || '').toUpperCase() === 'SNIP' || String(track?.id || '') !== trackId)) return null;
-    const transcodings: any[] = track?.media?.transcodings || [];
+    if (strict && String(track?.id || '') !== trackId) {detail?.('track ID mismatch'); return null;}
+    if (strict && String(track?.policy || '').toUpperCase() === 'SNIP') {detail?.('track is snippet'); return null;}
+    const transcodings: any[] = Array.isArray(track?.media?.transcodings) ? track.media.transcodings : [];
+    detail?.(`formats progressive ${transcodings.filter(t=>t?.format?.protocol==='progressive').length} hls ${transcodings.filter(t=>t?.format?.protocol==='hls').length}`);
 
     // 1) الأولوية للرابط المباشر Progressive MP3 مع فحص البايتات الفعلي بالذاكرة
     const progMp3 =
@@ -662,17 +666,22 @@ async function resolveSoundCloudAudio(trackId: string, strict = false): Promise<
         t => t?.format?.protocol === 'progressive' && String(t?.format?.mime_type || '').includes('mpeg')
       ) || transcodings.find(t => t?.format?.protocol === 'progressive');
 
+    if (progMp3?.url && strict && !trustedYoutSourceUrl(progMp3.url, 'sc')) detail?.('progressive URL rejected');
     if (progMp3?.url && (!strict || trustedYoutSourceUrl(progMp3.url, 'sc'))) {
       const sRes = await boundedFetch(
         `${progMp3.url}${progMp3.url.includes('?') ? '&' : '?'}client_id=${encodeURIComponent(clientId)}`,
         { headers: { 'User-Agent': BROWSER_UA }, ...(strict ? {redirect:'manual' as const} : {}) }
       );
+      detail?.(`progressive HTTP ${sRes.status}`);
       if (sRes.ok) {
         const sj: any = await sRes.json();
+        if (strict && !trustedYoutSourceUrl(sj?.url, 'sc')) detail?.('progressive file URL rejected');
         if (sj?.url && (!strict || trustedYoutSourceUrl(sj.url, 'sc'))) {
           const verifiedProg = strict
-            ? (await probeMediaStreamOrBytes(String(sj.url), { 'User-Agent': BROWSER_UA }, 2000, 'manual'))?.bytes || null
+            ? (await probeMediaStreamOrBytes(String(sj.url), { 'User-Agent': BROWSER_UA }, 2000, 'manual', status=>detail?.(`progressive file HTTP ${status}`)))?.bytes || null
             : await tryFetchMediaBytes(String(sj.url), { 'User-Agent': BROWSER_UA }, 20_000);
+          if (verifiedProg) detail?.(`progressive bytes ${verifiedProg.length} format ${youtAudioFormat(verifiedProg) || 'unknown'}`);
+          else detail?.('progressive file rejected');
           if (verifiedProg && (!strict || isYoutUploadableAudio(verifiedProg))) {
             return { bytes: verifiedProg, url: String(sj.url), ext: 'mp3', headers: { 'User-Agent': BROWSER_UA } };
           }
@@ -694,17 +703,19 @@ async function resolveSoundCloudAudio(trackId: string, strict = false): Promise<
     ];
 
     for (const hlsEntry of hlsCandidates) {
-      if (!hlsEntry?.url || (strict && !trustedYoutSourceUrl(hlsEntry.url, 'sc'))) continue;
+      if (!hlsEntry?.url || (strict && !trustedYoutSourceUrl(hlsEntry.url, 'sc'))) {detail?.('hls URL rejected'); continue;}
       const mimeStr = String(hlsEntry?.format?.mime_type || '').toLowerCase();
       const sRes = await boundedFetch(
         `${hlsEntry.url}${hlsEntry.url.includes('?') ? '&' : '?'}client_id=${encodeURIComponent(clientId)}`,
         { headers: { 'User-Agent': BROWSER_UA }, ...(strict ? {redirect:'manual' as const} : {}) }
       );
+      detail?.(`hls HTTP ${sRes.status}`);
       if (!sRes.ok) continue;
       const sj: any = await sRes.json();
-      if (!sj?.url || (strict && !trustedYoutSourceUrl(sj.url, 'sc'))) continue;
+      if (!sj?.url || (strict && !trustedYoutSourceUrl(sj.url, 'sc'))) {detail?.('playlist URL rejected'); continue;}
 
       const m3uRes = await boundedFetch(String(sj.url), { headers: { 'User-Agent': BROWSER_UA }, ...(strict ? {redirect:'manual' as const} : {}) });
+      detail?.(`playlist HTTP ${m3uRes.status}`);
       if (!m3uRes.ok) continue;
       const m3uText = await m3uRes.text();
 
@@ -724,11 +735,12 @@ async function resolveSoundCloudAudio(trackId: string, strict = false): Promise<
 
       // The legacy path used to silently slice long playlists. Never send a
       // partial selected track, a live/encrypted playlist, or a range segment.
-      if (strict && (!/#EXT-X-ENDLIST(?:\s|$)/.test(m3uText) || /#EXT-X-(?:KEY|BYTERANGE|DISCONTINUITY)(?::|\s|$)/.test(m3uText) || mediaSegs.length > (initUrl ? 38 : 39))) continue;
+      if (strict && (!/#EXT-X-ENDLIST(?:\s|$)/.test(m3uText) || /#EXT-X-(?:KEY|BYTERANGE|DISCONTINUITY)(?::|\s|$)/.test(m3uText) || mediaSegs.length > (initUrl ? 38 : 39))) {detail?.('playlist unsupported or over segment limit'); continue;}
+      detail?.(`playlist segments ${mediaSegs.length}`);
       if (mediaSegs.length > 0) {
         const allUrls = initUrl ? [initUrl, ...mediaSegs.slice(0, 38)] : mediaSegs.slice(0, 39);
         const chunks: Uint8Array[] = [];
-        if (strict && allUrls.some(u => !trustedYoutSourceUrl(u, 'sc'))) continue;
+        if (strict && allUrls.some(u => !trustedYoutSourceUrl(u, 'sc'))) {detail?.('segment URL rejected'); continue;}
         const batchSize = strict ? 4 : 10;
         for (let i = 0; i < allUrls.length; i += batchSize) {
           const batch = allUrls.slice(i, i + batchSize);
@@ -748,6 +760,7 @@ async function resolveSoundCloudAudio(trackId: string, strict = false): Promise<
           if (strict && chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0) > 49 * 1024 * 1024) return null;
         }
         const merged = concatUint8Arrays(chunks);
+        detail?.(`hls bytes ${merged.length} format ${youtAudioFormat(merged) || 'unknown'}`);
         if (merged.byteLength > 20_000 && (!strict || isYoutUploadableAudio(merged))) {
           const ext: 'mp3' | 'm4a' = initUrl || mimeStr.includes('mp4') ? 'm4a' : 'mp3';
           return { bytes: merged, ext };
@@ -755,6 +768,7 @@ async function resolveSoundCloudAudio(trackId: string, strict = false): Promise<
       }
     }
   } catch {
+    detail?.('network-or-parse-error');
     return null;
   }
   return null;
@@ -2030,8 +2044,8 @@ async function fetchHearthisDownload(url: string): Promise<Uint8Array | null> {
 }
 
 /** Resolve an older non-YouTube selection without searching for a similar song. */
-export async function resolveSelectedLegacySong(hit: SongSearchHit): Promise<ResolvedAudioPayload | null> {
-  if (hit.videoId.startsWith('sc:')) return resolveSoundCloudAudio(hit.videoId.slice(3), true);
+export async function resolveSelectedLegacySong(hit: SongSearchHit, detail?: YoutDetail): Promise<ResolvedAudioPayload | null> {
+  if (hit.videoId.startsWith('sc:')) return resolveSoundCloudAudio(hit.videoId.slice(3), true, detail);
   const source = hit.videoId.startsWith('sv:') ? 'sv' : hit.videoId.startsWith('ht:') ? 'ht' : null;
   if (!source || !trustedYoutSourceUrl(hit.directAudioUrl, source)) return null;
   const bytes = source === 'ht' ? await fetchHearthisDownload(hit.directAudioUrl!) :

@@ -8961,10 +8961,14 @@ export class TelegramBotManager {
               ownerGroupDiagnostic ? detail => { if (telegramDetails.length < 5) telegramDetails.push(detail); } : undefined),
             ownerGroupDiagnostic ? stage => youtStages.push(stage) : undefined);
         } else {
-          // Old saved SoundCloud buttons still resolve their original track.
-          const payload = await MS.resolveSelectedLegacySong(hit);
-          const decision = payload ? await this.sendAudioPayloadDecision(chatId, payload, hit.title, hit.artist, true) : null;
+          // Diagnose only this owner's own choice; no additional fetches or retries.
+          const started=Date.now(), details:string[]=[];
+          const payload = await MS.resolveSelectedLegacySong(hit,
+            ownerGroupDiagnostic ? detail => {if (details.length<24) details.push(detail);} : undefined);
+          const decision = payload ? await this.sendAudioPayloadDecision(chatId, payload, hit.title, hit.artist, true,
+            ownerGroupDiagnostic ? detail => {if (telegramDetails.length<5) telegramDetails.push(detail);} : undefined) : null;
           outcome = decision === 'sent' ? 'sent' : decision === 'next' ? 'rejected' : decision === 'stop' ? 'uncertain' : 'unavailable';
+          if (ownerGroupDiagnostic && hit.videoId.startsWith('sc:')) youtStages.push({provider:'soundcloud',result:decision || 'no-audio',ms:Date.now()-started,details});
         }
         if (outcome === 'sent') {
           if (messageId) await this.deleteMessage(chatId, messageId);
@@ -8979,7 +8983,8 @@ export class TelegramBotManager {
           else await this.sendMessage(chatId, text, keyboard);
           if (ownerGroupDiagnostic) {
             const source = hit.videoId.startsWith('yt:') && /^[A-Za-z0-9_-]{11}$/.test(hit.videoId.slice(3))
-              ? `YouTube ID: ${hit.videoId.slice(3)}` : `المصدر: ${hit.videoId.split(':')[0]}`;
+              ? `YouTube ID: ${hit.videoId.slice(3)}` : hit.videoId.startsWith('sc:') && /^\d{1,20}$/.test(hit.videoId.slice(3))
+                ? `SoundCloud ID: ${hit.videoId.slice(3)}` : `المصدر: ${hit.videoId.split(':')[0]}`;
             const rows = youtStages.map(stage => `${stage.provider}: ${stage.result} (${(stage.ms/1000).toFixed(1)}s) ${stage.details.join(', ')}`);
             const report = ['🧪 فحص اختيارك الفاشل بالكروب', source, `النتيجة: ${outcome}`,
               ...rows, ...telegramDetails.map(detail => `Telegram: ${detail}`)].join('\n').slice(0, 3800);

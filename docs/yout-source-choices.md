@@ -99,3 +99,23 @@ a private, bounded report of that exact selected YouTube ID, provider stages
 and Telegram status, if available. It does not record other users' selections,
 chat IDs, titles, signed URLs or audio, nor repeat the upload. This diagnostic
 is not itself a fix. Tests use mocked Telegram/providers and workerd.
+
+## SoundCloud failure diagnosis (not a fix)
+
+The owner reported that a SoundCloud choice failed with `unavailable`; that
+report included no track ID or failure stage, so it does not establish which
+request failed. For the owner's own group selection only, the failure report
+now includes the selected numeric track ID and bounded, non-secret stage
+statuses (client availability, track/stream/playlist HTTP status, format
+counts, validation and Telegram status when reached). It contains no chat ID,
+title, client ID, provider URL or media and performs no additional fetch or
+retry. Other users' selections do not produce this report. The workerd and
+provider tests are mocked and do not establish a live cause or delivery.
+
+[SoundCloud's API terms](https://developers.soundcloud.com/docs/api/terms-of-use)
+prohibit copying/ripping API content and offline downloads even where a track is
+marked downloadable, absent relevant separate arrangements. This diagnostic
+does not add another mechanism for capturing a SoundCloud stream, a bypass, or
+an implicit replacement with a different recording. It does not establish
+that the existing legacy path is permitted; a compliant audio-distribution
+solution requires appropriate permissions or a separately licensed source.

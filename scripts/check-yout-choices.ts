@@ -98,8 +98,9 @@ try {
   mode='redirect';requests=[];
   assert.equal(await resolveSelectedLegacySong(hit),null);
   assert(!requests.some(u=>u.includes('bad.example')));
-  mode='wrong-id';assert.equal(await resolveSelectedLegacySong(hit),null);
-  mode='snip';assert.equal(await resolveSelectedLegacySong(hit),null);
+  mode='wrong-id';const details:string[]=[];assert.equal(await resolveSelectedLegacySong(hit,d=>details.push(d)),null);
+  assert(details.includes('track ID mismatch'));assert(!details.some(d=>d.includes('http://')||d.includes('https://')||d.includes(cid)));
+  mode='snip';details.length=0;assert.equal(await resolveSelectedLegacySong(hit,d=>details.push(d)),null);assert(details.includes('track is snippet'));
   mode='hls';
   playlist='#EXTM3U\n'+Array(40).fill('#EXTINF:5,\nsegment.mp3').join('\n')+'\n#EXT-X-ENDLIST'; requests=[];
   assert.equal(await resolveSelectedLegacySong(hit),null);
