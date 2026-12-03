@@ -627,7 +627,7 @@ function trustedYoutSourceUrl(raw:unknown, source:'sc'|'sv'|'ht'):boolean {
   try {
     const u=new URL(raw), host=u.hostname.toLowerCase();
     if (u.protocol !== 'https:' || u.username || u.password || (u.port && u.port !== '443')) return false;
-    if (source === 'sc') return host === 'api-v2.soundcloud.com' || host === 'playback.media-streaming.soundcloud.cloud' || host === 'sndcdn.com' || host.endsWith('.sndcdn.com');
+    if (source === 'sc') return host === 'api-v2.soundcloud.com' || host === 'sndcdn.com' || host.endsWith('.sndcdn.com');
     if (source === 'sv') return host === 'saavncdn.com' || host.endsWith('.saavncdn.com') || host === 'jiosaavn.com' || host.endsWith('.jiosaavn.com');
     return host === 'hearthis.app' || host.endsWith('.hearthis.app') || host === 'hearthis.at' || host.endsWith('.hearthis.at');
   } catch { return false; }
