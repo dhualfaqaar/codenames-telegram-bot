@@ -10,7 +10,7 @@ const bundle = await build({entryPoints:['scripts/fixtures/quiz-runtime-worker.m
 const disk=await mkdtemp(join(tmpdir(),'yout-workerd-'));
 // Same official video as the reported failing selection; all network responses remain mocked.
 const id='TR3Vdo5etCQ', events:any[]=[], audio=new Uint8Array(readFileSync('scripts/fixtures/yout-tone.m4a'));
-let fallback=false, redirectFile=false, fakMuxed=false, retry503=false, retryCalls=0;
+let fallback=false, redirectFile=false, fakMuxed=false, retry503=false, retryCalls=0, knightMode=false;
 const mp3=new Uint8Array(readFileSync('scripts/fixtures/yout-tone.mp3'));
 const muxed=new Uint8Array(readFileSync('scripts/fixtures/yout-muxed.mp4'));
 const extracted=extractMp4Audio(muxed);assert(extracted);
@@ -34,10 +34,18 @@ const options:ConstructorParameters<typeof Miniflare>[0]={modules:true,script:bu
    assert(fallback);
    if (url.pathname==='/') {
      assert.equal(url.searchParams.get('url'),`https://www.youtube.com/watch?v=${id}`);
+     if (knightMode) return new Response('',{status:503});
      if (retry503 && ++retryCalls===1) return new Response('',{status:503});
      return Response.json({success:true,videoId:id,format:'mp3',downloadUrl:`https://yt-dl-api.faizankhichi.me/dl?v=${id}&f=mp3&k=dl&sig=example`});
    }
    if (url.pathname==='/dl') return redirectFile ? new Response(null,{status:302,headers:{location:'https://attacker.example/secret'}}) : new Response((fakMuxed?muxed:mp3) as unknown as BodyInit,{headers:{'content-type':fakMuxed?'video/mp4':'audio/mpeg','content-length':String(fakMuxed?muxed.length:mp3.length)}});
+ }
+ if (url.hostname==='knightbotapi.stream' && knightMode) {
+   if (url.pathname==='/api/download/ytaudio') {
+     assert.equal(url.searchParams.get('url'),`https://www.youtube.com/watch?v=${id}`);
+     return Response.json({success:true,result:{url:`https://youtu.be/${id}`,download:'https://knightbotapi.stream/files/1234567890123.mp3'}});
+   }
+   if (url.pathname==='/files/1234567890123.mp3') return new Response(mp3 as unknown as BodyInit,{headers:{'content-type':'audio/mpeg','content-length':String(mp3.length)}});
  }
  if (url.hostname==='media.example' && url.pathname==='/bad') return new Response(audio as unknown as BodyInit,{status:206,headers:{'content-range':`bytes 0-${audio.length-1}/${audio.length*2}`}});
  if (url.hostname==='media.example' && url.pathname==='/good') return new Response(audio as unknown as BodyInit,{headers:{'content-type':'audio/mp4'}});
@@ -110,5 +118,11 @@ try {
  const retryUploads=events.filter(e=>e.method==='sendAudio');
  assert.equal(retryUploads.length,5,'one successful upload after 503');
  assert.deepEqual(retryUploads[4],{method:'sendAudio',chat:'-1001234',type:'audio/mpeg',size:mp3.length,bytes:Array.from(mp3)});
- console.log('Yout Worker SQLite DO: exact selections, 503 retry and multipart Telegram delivery passed (mocked).');
+ knightMode=true; retry503=false;
+ const knightPress=await mf.dispatchFetch('https://local.test/update',{method:'POST',body:JSON.stringify({update_id:1011,callback_query:{id:'knight-press',data,from:{id:111,first_name:'مستخدم',is_bot:false},message:{message_id:77,date:1,chat:{id:-1001234,type:'channel'}}}})});
+ assert.equal(knightPress.status,200);
+ const knightUploads=events.filter(e=>e.method==='sendAudio');
+ assert.equal(knightUploads.length,6,'Knight fallback sends exactly one audio');
+ assert.deepEqual(knightUploads[5],{method:'sendAudio',chat:'-1001234',type:'audio/mpeg',size:mp3.length,bytes:Array.from(mp3)});
+ console.log('Yout Worker SQLite DO: exact selections, 503 retry, Knight fallback and multipart Telegram delivery passed (mocked).');
 } finally {await mf.dispose();await rm(disk,{recursive:true,force:true});}

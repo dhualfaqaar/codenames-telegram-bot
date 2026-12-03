@@ -75,3 +75,26 @@ persistent 503, long/huge `Retry-After`, alternate-provider success, wrong IDs,
 429 and ambiguous upload. They do not establish that the actual provider will
 recover or that the song will be sent and playable. This change is not a
 proven fix for this video or for all failing options.
+
+## KnightBot exact-video fallback (experimental)
+
+The [KnightBot public API documentation](https://knightbotapi.stream/docs)
+explicitly supports bot integrations and publishes a default key (`knight`).
+The endpoint is called with the selected YouTube URL, never a search term,
+Telegram identifier or token. Returned `result.url` must identify that exact
+video; only HTTPS `/files/<numeric-id>.mp3` on the provider origin is fetched,
+without following redirects. JSON is capped at 32 KiB and media at 20 MiB.
+Partial, truncated, HTML and structurally invalid MP3 files are rejected.
+
+The free service documents a ten-minute limit and shared per-key rate limits;
+its `/api/usage` reported 30/min, 300/hour, 3000/day at the time of testing.
+The per-isolate budget (10/min, 100/hour, 600/day; one in flight) cannot
+coordinate across isolates or other users of the shared key. HTTP 429 applies a
+cooldown honoring `Retry-After`; this service can fail or become unavailable.
+
+GitHub Actions run 47027827153 requested the reported failing ID
+`0QlCVnE-4YI`. The provider reported the matching source URL, returned a
+6,924,597-byte MP3, and FFmpeg decoded it to completion. This is evidence from
+GitHub's network, not Cloudflare or Telegram, and metadata cannot prove the
+actual recording's identity. The Worker/Telegram test is mocked; production
+availability, delivery to the group and playback still require real confirmation.
