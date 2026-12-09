@@ -2,28 +2,36 @@ import { PROFILE_QUESTIONS, WhoKnowsProfiles, type ProfileStore } from './whoKno
 import { WhoKnowsDuels } from './whoKnowsDuels';
 
 type Btn = {text:string;callback_data?:string;switch_inline_query?:string;url?:string};
-interface Transport { sendMessage(id:string,text:string,keyboard?:Btn[][],parseMode?:string):Promise<any>; answerCallbackQuery(id:string,text?:string,alert?:boolean):Promise<any>; getBotUsername():Promise<string|undefined>; }
+interface Transport { sendMessage(id:string,text:string,keyboard?:Btn[][],parseMode?:string):Promise<any>; answerCallbackQuery(id:string,text?:string,alert?:boolean):Promise<any>; editMessageText(id:string,messageId:number,text:string,keyboard?:Btn[][],parseMode?:string):Promise<any>; getBotUsername():Promise<string|undefined>; }
 type Draft={name:string;title:string;theme:string;answers:Array<{question:string;choice:number}>};
-type Session={rev:number;stage:string;guest:boolean;draft?:Draft;index?:number;ids?:string[];profile?:any;answers?:number[];name?:string;mode?:string;roomId?:string;roomRound?:number;roomPhase?:string;rank?:number[];truth?:string[]};
+type Session={rev:number;stage:string;guest:boolean;messageId?:number;draft?:Draft;index?:number;ids?:string[];profile?:any;answers?:number[];name?:string;mode?:string;roomId?:string;roomRound?:number;roomPhase?:string;rank?:number[];truth?:string[]};
 const sk=(uid:string)=>`wknative:session:${uid}`;
 const esc=(x:unknown)=>String(x??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 const clean=(x:unknown,n:number)=>String(x??'').replace(/[\u0000-\u001f\u007f]/g,' ').replace(/\s+/g,' ').trim().slice(0,n);
-const themes=['night','blue','rose','fire','mint'];
-const themeNames=['🌙 ليلي','💙 أزرق','🌸 وردي','🔥 ناري','🌿 نعناعي'];
-const themeIcon=(theme:string)=>themeNames[themes.indexOf(theme)]?.split(' ')[0] || '🤝';
 const modes:Record<string,string>={direct:'⚡ المواجهة المباشرة',rank:'🥇 رتّب أولوياتي',truth:'🕵️ حقيقتين وكذبة'};
 
 /** Telegram-native UI over the same persisted profiles and rooms as the Mini App. */
 export class WhoKnowsNative {
  private queues=new Map<string,Promise<unknown>>();
+ private notifications=new Map<string,Set<string>>();
  constructor(private store:ProfileStore,private profiles:WhoKnowsProfiles,private duels:WhoKnowsDuels,private bot:Transport,private ownerId:string,private testMode:boolean){}
  private async call(uid:string,action:string,body:any={}){const r=await this.profiles.handle({id:uid},action,body);if(r.status!==200)throw new Error(String((r.data as any).error||'تعذر تنفيذ الطلب'));return r.data as any;}
  private async duel(uid:string,action:string,body:any={}){const r=await this.duels.handle({id:uid},action,body);if(r.status!==200)throw new Error(String((r.data as any).error||'تعذر تنفيذ الطلب'));return r.data as any;}
  private cb(rev:number,op:string,arg?:string|number):Btn{return {text:'',callback_data:`wn:${rev}:${op}${arg===undefined?'':':'+arg}`}}
  private button(rev:number,text:string,op:string,arg?:string|number):Btn{return {...this.cb(rev,op,arg),text}}
- private async screen(uid:string,s:Session,text:string,make:(v:number)=>Btn[][]){s.rev=(s.rev||0)+1;await this.store.put(sk(uid),s);await this.bot.sendMessage(uid,text,make(s.rev),'HTML');}
+ private async screen(uid:string,s:Session,text:string,make:(v:number)=>Btn[][]){
+  s.rev=(s.rev||0)+1;const keyboard=make(s.rev);
+  if(s.messageId){const edited=await this.bot.editMessageText(uid,s.messageId,text,keyboard,'HTML');
+   if(edited?.ok || /message is not modified/i.test(String(edited?.description||''))){await this.store.put(sk(uid),s);return;}
+   // Only replace a message that Telegram confirms is gone or no longer editable.
+   if(!/message to edit not found|message can't be edited|message cannot be edited/i.test(String(edited?.description||'')))throw Error('تعذر تحديث الرسالة، حاول مرة ثانية.');
+  }
+  const sent=await this.bot.sendMessage(uid,text,keyboard,'HTML');
+  if(!sent?.ok || !sent?.result?.message_id)throw Error('تعذر إرسال الرسالة، حاول مرة ثانية.');
+  s.messageId=sent.result.message_id;await this.store.put(sk(uid),s);
+ }
  private async tell(uid:string,text:string,kb?:Btn[][]){await this.bot.sendMessage(uid,esc(text),kb,'HTML');}
- private async home(uid:string,guest:boolean){const prev=await this.store.get<Session>(sk(uid));const s:Session={rev:prev?.rev||0,stage:'home',guest};if(guest){await this.tell(uid,'بوت التجربة خاص؛ استخدم رابط الدعوة اللي وصلك.');await this.store.put(sk(uid),s);return;}await this.screen(uid,s,'🤝 <b>منو يعرف الثاني أكثر؟</b>\nاختار طريقة اللعب، كلها بدون فائز.',v=>[[this.button(v,'⚡ المواجهة المباشرة','mode','direct')],[this.button(v,'🥇 رتّب أولوياتي','mode','rank')],[this.button(v,'🕵️ حقيقتين وكذبة','mode','truth')],[this.button(v,'👤 سوّي اختبار عنك','new')],[this.button(v,'📊 ملفاتي وإحصائياتي','mine')]]);}
+ private async home(uid:string,guest:boolean,messageId?:number){const prev=await this.store.get<Session>(sk(uid));const s:Session={rev:prev?.rev||0,stage:'home',guest,messageId:messageId||prev?.messageId};if(guest){await this.screen(uid,s,'بوت التجربة خاص؛ استخدم رابط الدعوة اللي وصلك.',()=>[]);return;}await this.screen(uid,s,'🤝 <b>منو يعرف الثاني أكثر؟</b>\nاختار طريقة اللعب، كلها بدون فائز.',v=>[[this.button(v,'⚡ المواجهة المباشرة','mode','direct')],[this.button(v,'🥇 رتّب أولوياتي','mode','rank')],[this.button(v,'🕵️ حقيقتين وكذبة','mode','truth')],[this.button(v,'👤 ملفاتي وإحصائياتي','mine')]]);}
  private async ask(uid:string,s:Session,stage:string,text:string){s.stage=stage;await this.screen(uid,s,text,v=>[[this.button(v,'❌ إلغاء','cancel')]]);}
  private async builder(uid:string,s:Session){
   const d=s.draft!;s.stage='build';const index=((s.index||0)+PROFILE_QUESTIONS.length)%PROFILE_QUESTIONS.length;s.index=index;const q=PROFILE_QUESTIONS[index];const selected=d.answers.find(x=>x.question===q.id);
@@ -39,19 +47,28 @@ export class WhoKnowsNative {
  ]);}
  private async profilesList(uid:string,s:Session){const d=await this.call(uid,'mine');s.stage='mine';s.ids=d.profiles.map((x:any)=>x.id);let desc=d.profiles.length?d.profiles.map((p:any,i:number)=>`${i+1}. ${esc(p.title)} — ${p.count} مشاركة${p.active?'':' (متوقف)'}`).join('\n'):'ما عندك ملفات بعد.';await this.screen(uid,s,`📂 <b>ملفاتي</b>\n${desc}\n\nاضغط رقم الملف للإحصائيات والمشاركة.`,v=>[
   ...Array.from({length:Math.ceil(s.ids!.length/4)},(_,row)=>s.ids!.slice(row*4,row*4+4).map((_,j)=>this.button(v,String(row*4+j+1),'profile',row*4+j))),
-  ...(d.draft?[[this.button(v,'📝 كمّل المسودة','new')]]:[]),[this.button(v,'🏠 الرئيسية','cancel')]
+  [this.button(v,d.draft?'📝 كمّل المسودة':'➕ سوّي اختبار عنك','new')],[this.button(v,'🏠 الرئيسية','cancel')]
  ]);}
- private async ownerProfile(uid:string,s:Session,id:string){const data=await this.call(uid,'stats',{id});s.stage='profile';s.profile=data.profile;const list=data.results.slice(0,20).map((x:any)=>`• ${esc(x.name)} — ${x.score}/10`).join('\n')||'ماكو مشاركات بعد.';await this.screen(uid,s,`📊 ${themeIcon(data.profile.theme)} <b>${esc(data.profile.title)}</b>\n👥 المشاركات: ${data.count}\n📈 المتوسط: ${data.average}/10\n✨ أعلى نتيجة: ${data.high??'—'}\n\n${list}`,v=>[
+ private async ownerProfile(uid:string,s:Session,id:string){const data=await this.call(uid,'stats',{id});s.stage='profile';s.profile=data.profile;const list=data.results.slice(0,20).map((x:any)=>`• ${esc(x.name)} — ${x.score}/10`).join('\n')||'ماكو مشاركات بعد.';await this.screen(uid,s,`📊 <b>${esc(data.profile.title)}</b>\n👥 المشاركات: ${data.count}\n📈 المتوسط: ${data.average}/10\n✨ أعلى نتيجة: ${data.high??'—'}\n\n${list}`,v=>[
   ...(data.profile.active?[[{text:'📤 مشاركة بطاقة الاختبار',switch_inline_query:`wknshare_${id}`}],[this.button(v,'⛔ إيقاف الرابط','stop')]]:[]),
   [this.button(v,'↩️ ملفاتي','mine')]
  ]);}
- private async openProfile(uid:string,s:Session,id:string){const d=await this.call(uid,'view',{id});s.profile=d.profile;s.answers=[];s.index=0;if(d.isOwner){await this.ownerProfile(uid,s,id);return;}if(d.alreadyCompleted){s.stage='done';await this.screen(uid,s,`✅ نتيجتك السابقة: <b>${d.result.score}/10</b>\nتنحسب أول محاولة فقط، والأجوبة ما تنكشف.`,v=>[[this.button(v,'🏠 الرئيسية','cancel')]]);return;}await this.ask(uid,s,'playerName',`${themeIcon(d.profile.theme)} <b>${esc(d.profile.title)}</b>\nجاوب عن ${esc(d.profile.name)}. اكتب اسمك اللي تريد صاحب الملف يشوفه:`);}
- private async quiz(uid:string,s:Session){s.stage='quiz';const p=s.profile!,i=s.index||0,q=p.questions[i];await this.screen(uid,s,`${themeIcon(p.theme)} <b>اختبار ${esc(p.name)}</b>\nالسؤال ${i+1}/10\n\n${esc(q.text)}`,v=>[
+ private async openProfile(uid:string,s:Session,id:string){const d=await this.call(uid,'view',{id});s.profile=d.profile;s.answers=[];s.index=0;if(d.isOwner){await this.ownerProfile(uid,s,id);return;}if(d.alreadyCompleted){s.stage='done';await this.screen(uid,s,`✅ نتيجتك السابقة: <b>${d.result.score}/10</b>\nتنحسب أول محاولة فقط، والأجوبة ما تنكشف.`,v=>[[this.button(v,'🏠 الرئيسية','cancel')]]);return;}await this.ask(uid,s,'playerName',`🤝 <b>${esc(d.profile.title)}</b>\nجاوب عن ${esc(d.profile.name)}. اكتب اسمك اللي تريد صاحب الملف يشوفه:`);}
+ private async quiz(uid:string,s:Session){s.stage='quiz';const p=s.profile!,i=s.index||0,q=p.questions[i];await this.screen(uid,s,`🤝 <b>اختبار ${esc(p.name)}</b>\nالسؤال ${i+1}/10\n\n${esc(q.text)}`,v=>[
   ...[0,2,4].map(j=>[this.button(v,q.choices[j],'answer',j),this.button(v,q.choices[j+1],'answer',j+1)]),
   ...(i>0?[[this.button(v,'↩️ السابق','backplay')]]:[]),[this.button(v,'❌ خروج','cancel')]
  ]);}
  private async quizConfirm(uid:string,s:Session){s.stage='quizConfirm';await this.screen(uid,s,'✅ جاهز تسلّم؟ تنحسب أول محاولة، وما تنكشف الأجوبة الصحيحة.',v=>[[this.button(v,'ثبّت أجوبتي','submit')],[this.button(v,'↩️ راجع آخر سؤال','backplay')],[this.button(v,'❌ إلغاء','cancel')]]);}
- private async noticeOthers(uid:string,id:string,text:string){for(const other of await this.duels.memberIds(id)){if(other===uid)continue;const s=await this.store.get<Session>(sk(other));if(s?.roomId===id)await this.tell(other,text,[[{text:'🔄 حدّث اللعبة',callback_data:'wn:refresh'}]]);}}
+ private async noticeOthers(uid:string,id:string,_text:string){const pending=this.notifications.get(uid)||new Set<string>();pending.add(id);this.notifications.set(uid,pending);}
+ private async flushNotices(uid:string){const pending=this.notifications.get(uid);this.notifications.delete(uid);if(!pending)return;
+  for(const id of pending)for(const other of await this.duels.memberIds(id)){if(other===uid)continue;
+   // Refresh after the current actor's queue has finished, and serialize with
+   // the other player's updates without holding either player's queue hostage.
+   const previous=this.queues.get(other)||Promise.resolve();
+   const task=previous.catch(()=>{}).then(async()=>{const s=await this.store.get<Session>(sk(other));if(s?.roomId===id && s.messageId)await this.showRoom(other,s);});
+   this.queues.set(other,task);try{await task}catch(e){console.error('Failed to refresh native opponent screen',e)}finally{if(this.queues.get(other)===task)this.queues.delete(other)}
+  }
+ }
  private async showRoom(uid:string,s:Session){const d=await this.duel(uid,'view',{id:s.roomId});const room=d.room;s.stage='room';if(s.roomRound!==room.round||s.roomPhase!==room.phase){s.rank=[];s.truth=[];s.roomRound=room.round;s.roomPhase=room.phase;}
   const head=`🤝 <b>${esc(modes[room.mode])}</b>\n${room.players.map((p:any)=>`${esc(p.name)}: ${p.score}`).join(' · ')}\n`;
   if(room.phase==='lobby'){const bot=await this.bot.getBotUsername();const link=bot?`https://t.me/${bot}?start=wknd_${room.id}`:'';await this.screen(uid,s,head+'\nغرفتك جاهزة، شارك الدعوة ويا صديقك.',v=>[...(link?[[{text:'📤 ادعُ صديق',url:'https://t.me/share/url?url='+encodeURIComponent(link)}]]:[]),[{text:'🔄 تحديث',callback_data:'wn:refresh'}],[this.button(v,'❌ خروج','cancel')]]);return;}
@@ -78,8 +95,8 @@ export class WhoKnowsNative {
  }
  private async textInput(uid:string,s:Session,value:string){
   const t=clean(value,s.stage==='title'?80:100);if(!t){await this.tell(uid,'اكتب نصًا أولاً.');return;}
-  if(s.stage==='name'){s.draft=s.draft||{name:'',title:'',theme:'night',answers:[]};s.draft.name=t.slice(0,40);await this.call(uid,'saveDraft',s.draft);await this.ask(uid,s,'title','✏️ هسه اكتب عنوان اختبارك:');return;}
-  if(s.stage==='title'){s.draft!.title=t;await this.call(uid,'saveDraft',s.draft);s.stage='theme';await this.screen(uid,s,'🎨 اختار شكل ملفك:',v=>[...themeNames.map((name,i)=>[this.button(v,name,'theme',i)]),[this.button(v,'❌ إلغاء','cancel')]]);return;}
+  if(s.stage==='name'){s.draft=s.draft||{name:'',title:'',theme:'night',answers:[]};s.draft.name=t.slice(0,40);s.draft.title=`اختبار ${s.draft.name}`;await this.call(uid,'saveDraft',s.draft);s.index=0;await this.builder(uid,s);return;}
+  if(s.stage==='title' && s.draft){s.draft.title=`اختبار ${s.draft.name}`;await this.call(uid,'saveDraft',s.draft);await this.builder(uid,s);return;}
   if(s.stage==='playerName'){s.name=t.slice(0,40);s.index=0;await this.quiz(uid,s);return;}
   if(s.stage==='duelName'){s.name=t.slice(0,40);const result=await this.duel(uid,'create',{mode:s.mode,name:s.name});s.roomId=result.room.id;s.stage='room';s.rank=[];s.truth=[];await this.showRoom(uid,s);return;}
   if(s.stage==='joinName'){s.name=t.slice(0,40);const result=await this.duel(uid,'join',{id:s.roomId,name:s.name});s.stage='room';s.rank=[];s.truth=[];await this.showRoom(uid,s);if(result.room.players.length===2)await this.noticeOthers(uid,s.roomId!,'صديقك دخل الغرفة! اضغط تحديث حتى تبدأ.');return;}
@@ -88,8 +105,8 @@ export class WhoKnowsNative {
  private async callback(uid:string,s:Session,op:string,arg:string){
   if(op==='cancel'){await this.home(uid,s.guest);return;}
   if(op==='mine' && !s.guest){await this.profilesList(uid,s);return;}
-  if(op==='new' && !s.guest){const data=await this.call(uid,'mine');s.draft=data.draft||{name:'',title:'',theme:'night',answers:[]};s.index=0;if(data.draft?.name&&data.draft?.title){await this.builder(uid,s);return;}await this.ask(uid,s,'name','👤 اكتب اسمك اللي تريد يظهر بالملف:');return;}
-  if(op==='theme' && s.stage==='theme' && !s.guest){const i=Number(arg);if(!Number.isInteger(i)||!themes[i])throw Error('اختار شكلاً من القائمة');s.draft!.theme=themes[i];await this.call(uid,'saveDraft',s.draft);s.index=0;await this.builder(uid,s);return;}
+  if(op==='new' && !s.guest){const data=await this.call(uid,'mine');s.draft=data.draft||{name:'',title:'',theme:'night',answers:[]};s.index=0;if(s.draft!.name){if(!s.draft!.title){s.draft!.title=`اختبار ${s.draft!.name}`;await this.call(uid,'saveDraft',s.draft);}if(s.draft!.answers.length===10)await this.review(uid,s);else await this.builder(uid,s);return;}await this.ask(uid,s,'name','👤 اكتب اسمك اللي تريد يظهر بالملف:');return;}
+  if(op==='theme' && s.stage==='theme' && !s.guest && s.draft){if(!s.draft.title)s.draft.title=`اختبار ${s.draft.name}`;await this.call(uid,'saveDraft',s.draft);s.index=0;await this.builder(uid,s);return;}
   if(op==='build' && !s.guest && s.draft){await this.builder(uid,s);return;}
   if(op==='skipq' && s.stage==='build'){s.index=((s.index||0)+1)%PROFILE_QUESTIONS.length;await this.builder(uid,s);return;}
   if(op==='backq' && s.stage==='build'){s.index=((s.index||0)-1+PROFILE_QUESTIONS.length)%PROFILE_QUESTIONS.length;await this.builder(uid,s);return;}
@@ -124,16 +141,23 @@ export class WhoKnowsNative {
   const data=String(cb?.data||'');
   const session=await this.store.get<Session>(sk(uid));
   const isText=!!value && !!msg && !!session && ['name','title','playerName','duelName','joinName','truthText'].includes(session.stage) && !value.startsWith('/');
-  if(!payload && !data.startsWith('wn:') && !isText)return false;
+  const gameEntry=data==='hub:g:who_knows' && !guest;
+  if(!payload && !data.startsWith('wn:') && !gameEntry && !isText)return false;
   const previous=this.queues.get(uid)||Promise.resolve();
   const run=previous.catch(()=>{}).then(async()=>{
    let s=await this.store.get<Session>(sk(uid));
    try{
     if(payload){s={rev:s?.rev||0,stage:'invite',guest,roomId:payload[1].toLowerCase()==='d'?payload[2].toUpperCase():undefined};if(payload[1].toLowerCase()==='p')await this.openProfile(uid,s,payload[2].toUpperCase());else await this.ask(uid,s,'joinName','🤝 وصلتك دعوة لعب! اكتب اسمك باللعبة:');return;}
-    if(cb){await this.bot.answerCallbackQuery(String(cb.id));if(data==='wn:home'){await this.home(uid,guest);return;}if(!s) {await this.tell(uid,'انتهت الجلسة؛ افتح اللعبة من جديد.');return;}if(data==='wn:refresh'){if(s.roomId)await this.showRoom(uid,s);else await this.tell(uid,'ما عندك غرفة نشطة.');return;}const match=data.match(/^wn:(\d+):([a-z]+)(?::([a-z0-9]+))?$/);if(!match||Number(match[1])!==s.rev){await this.tell(uid,'هذا الزر قديم؛ استخدم آخر رسالة.');return;}await this.callback(uid,s,match[2],match[3]||'');return;}
+    if(cb){
+     if(data==='wn:home'||gameEntry)await this.home(uid,guest,cb.message?.message_id);
+     else if(!s)throw Error('انتهت الجلسة؛ افتح اللعبة من جديد.');
+     else if(data==='wn:refresh'){if(s.roomId)await this.showRoom(uid,s);else throw Error('ما عندك غرفة نشطة.');}
+     else {const match=data.match(/^wn:(\d+):([a-z]+)(?::([a-z0-9]+))?$/);if(!match||Number(match[1])!==s.rev)throw Error('هذا الزر قديم؛ استخدم آخر رسالة.');await this.callback(uid,s,match[2],match[3]||'');}
+     await this.bot.answerCallbackQuery(String(cb.id));return;
+    }
     if(s && isText)await this.textInput(uid,s,value);
-   }catch(error){await this.tell(uid,error instanceof Error?error.message:'صار خطأ، حاول مرة ثانية.');}
+   }catch(error){const message=error instanceof Error?error.message:'صار خطأ، حاول مرة ثانية.';if(cb)await this.bot.answerCallbackQuery(String(cb.id),message.slice(0,180),true);else await this.tell(uid,message);}
   });
-  this.queues.set(uid,run);try{await run;}finally{if(this.queues.get(uid)===run)this.queues.delete(uid);}return true;
+  this.queues.set(uid,run);try{await run;}finally{if(this.queues.get(uid)===run)this.queues.delete(uid);}await this.flushNotices(uid);return true;
  }
 }

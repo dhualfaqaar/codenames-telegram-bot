@@ -47,9 +47,9 @@ try {
    let seq=20;
    const nativeCallback=async(uid:number,data:string)=>dispatch(mf,{update_id:seq++,callback_query:{id:'native-'+seq,from:user(uid),data,message:{message_id:seq,date:1,chat:{id:uid,type:'private'}}}});
    const nativeText=async(uid:number,text:string)=>dispatch(mf,{update_id:seq++,message:{message_id:seq,date:1,from:user(uid),chat:{id:uid,type:'private'},text}});
-   const lastNative=(uid:number)=>events.filter(e=>e.method==='sendMessage' && String(e.body.chat_id)===String(uid)).at(-1)?.body;
+   const lastNative=(uid:number)=>events.filter(e=>(e.method==='sendMessage'||e.method==='editMessageText') && String(e.body.chat_id)===String(uid)).at(-1)?.body;
    const button=(uid:number,op:string)=>lastNative(uid).reply_markup.inline_keyboard.flat().find((b:any)=>b.callback_data?.includes(':'+op+':')).callback_data;
-   await nativeCallback(111,'wn:home');await nativeCallback(111,button(111,'mode'));await nativeText(111,'صاحب الغرفة');
+   await nativeCallback(111,'hub:g:who_knows');await nativeCallback(111,button(111,'mode'));await nativeText(111,'صاحب الغرفة');
    const invitation=lastNative(111).reply_markup.inline_keyboard.flat().find((b:any)=>b.url)?.url;
    const code=/wknd_([A-Z2-9]{16})/.exec(decodeURIComponent(invitation))?.[1];assert(code,'native room link');
    await nativeText(222,'/start wknd_'+code);await nativeText(222,'الضيف');

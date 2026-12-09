@@ -4,16 +4,16 @@ import {WhoKnowsProfiles,type ProfileStore} from '../src/services/whoKnowsProfil
 import {WhoKnowsDuels} from '../src/services/whoKnowsDuels';
 class Memory implements ProfileStore {data=new Map<string,unknown>();queue:Promise<unknown>=Promise.resolve();async get<T>(k:string){const x=this.data.get(k);return x===undefined?undefined:structuredClone(x) as T}async put(k:string,v:unknown){this.data.set(k,structuredClone(v))}transaction<T>(f:(t:Pick<ProfileStore,'get'|'put'>)=>Promise<T>){const p=this.queue.then(()=>f(this));this.queue=p.catch(()=>{});return p}}
 const store=new Memory(),profiles=new WhoKnowsProfiles(store),duels=new WhoKnowsDuels(store);
-type Out={uid:string,text:string,kb:any[][]};const out:Out[]=[];
-const bot={async sendMessage(uid:string,text:string,kb:any[][]=[]){out.push({uid,text,kb});},async answerCallbackQuery(){},async getBotUsername(){return 'test_bot'}};
+type Out={uid:string,text:string,kb:any[][],messageId:number,method:'send'|'edit'};const out:Out[]=[];let nextId=10;let missingMessage=false;
+const bot={async sendMessage(uid:string,text:string,kb:any[][]=[]){const messageId=nextId++;out.push({uid,text,kb,messageId,method:'send'});return {ok:true,result:{message_id:messageId}};},async editMessageText(uid:string,messageId:number,text:string,kb:any[][]=[]){if(missingMessage){missingMessage=false;return {ok:false,description:'Bad Request: message to edit not found'};}out.push({uid,text,kb,messageId,method:'edit'});return {ok:true,result:{message_id:messageId}};},async answerCallbackQuery(){},async getBotUsername(){return 'test_bot'}};
 let ui=new WhoKnowsNative(store,profiles,duels,bot,'111',true);
 const last=(uid:string)=>out.filter(o=>o.uid===uid).at(-1)!;
 const msg=async(uid:string,text:string)=>{assert(await ui.handle({message:{from:{id:+uid},chat:{id:+uid,type:'private'},text}}))};
-const cb=async(uid:string,data:string)=>{assert(await ui.handle({callback_query:{id:'abc',from:{id:+uid},message:{chat:{id:+uid,type:'private'}},data}}))};
+const cb=async(uid:string,data:string)=>{assert(await ui.handle({callback_query:{id:'abc',from:{id:+uid},message:{message_id:last(uid)?.messageId||5,chat:{id:+uid,type:'private'}},data}}))};
 const press=async(uid:string,op:string,arg?:string|number)=>{const btn=last(uid).kb.flat().find((b:any)=>b.callback_data?.match(new RegExp(`^wn:\\d+:${op}${arg===undefined?'$':':'+arg+'$'}`)));assert(btn,`${uid} missing ${op}:${arg} on ${last(uid).text}`);await cb(uid,btn.callback_data)};
-await cb('111','wn:home');await press('111','new');await msg('111','أحمد');await msg('111','من يعرفني؟');await press('111','theme',0);
+await cb('111','hub:g:who_knows');assert.equal(last('111').method,'edit');assert(!last('111').kb.flat().some((b:any)=>b.text.includes('سوّي اختبار')));await press('111','mine');await press('111','new');await msg('111','أحمد');assert.match(last('111').text,/اختار أسئلة ملفك/);const before=out.length;await press('111','skipq');assert.equal(out.length,before+1);assert.equal(last('111').method,'edit');missingMessage=true;await press('111','skipq');assert.equal(last('111').method,'send','deleted message gets one replacement');await press('111','backq');await press('111','backq');
 for(let i=0;i<10;i++)await press('111','pick',i%6);
-assert.match(last('111').text,/مراجعة/);await press('111','publish');const share=last('111').kb.flat().find((b:any)=>b.switch_inline_query).switch_inline_query;const id=share.slice('wknshare_'.length);assert.equal(id.length,16);
+assert.match(last('111').text,/مراجعة/);await press('111','publish');const share=last('111').kb.flat().find((b:any)=>b.switch_inline_query).switch_inline_query;const id=share.slice('wknshare_'.length);assert.equal(id.length,16);const view:any=await profiles.handle({id:'222'},'view',{id});assert.equal(view.data.profile.title,'اختبار أحمد');assert.equal(view.data.profile.theme,'night');
 await msg('222',`/start wknp_${id}`);await msg('222','علي');for(let i=0;i<10;i++)await press('222','answer',(i+1)%6);await press('222','submit');assert.match(last('222').text,/نتيجتك 0\/10/);assert(!last('222').text.includes('جوابك الصحيح'));
 await press('111','mystats');assert.match(last('111').text,/علي/);assert.equal((await profiles.handle({id:'222'},'stats',{id})).status,404);
 // Reconstruct the UI to check persisted sessions and exercise every cooperative mode.
