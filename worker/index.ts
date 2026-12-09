@@ -45,7 +45,7 @@ const DEFAULT_WEBHOOK_URL = 'https://codenames-telegram-bot.codenames-dhualfaqaa
 // Staging is fail-closed: never make mutating Telegram calls until getMe proves
 // this token is the separately created test bot. No network calls use the main bot.
 const TEST_BOT_USERNAME = 'hshshshshhshshhhdhbot';
-const TEST_WEBHOOK_URL = 'https://codenames-telegram-bot-test.codenames-dhualfaqaar.workers.dev';
+const TEST_WEBHOOK_URL = 'https://codenames-telegram-bot-test.m85-iraq.workers.dev';
 async function testBotConfigured(env: Env): Promise<boolean> {
   if (env.DEPLOYMENT_ENV !== 'test' || env.PREVIEW_MODE === 'true') return true;
   if (env.WEBHOOK_URL !== TEST_WEBHOOK_URL || !env.TELEGRAM_BOT_TOKEN ||

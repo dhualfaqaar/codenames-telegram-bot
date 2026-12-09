@@ -4,7 +4,7 @@ import { Miniflare } from 'miniflare';
 
 // Entirely simulated: no real Telegram or Cloudflare deployment.
 const bundle=await build({entryPoints:['scripts/fixtures/quiz-runtime-worker.mjs'],bundle:true,write:false,platform:'browser',format:'esm',target:'es2022',external:['node:*'],logLevel:'silent'});
-const name='hshshshshhshshhhdhbot', token='123456:TEST_TOKEN_VALUE', expected='https://codenames-telegram-bot-test.codenames-dhualfaqaar.workers.dev';
+const name='hshshshshhshshhhdhbot', token='123456:TEST_TOKEN_VALUE', expected='https://codenames-telegram-bot-test.m85-iraq.workers.dev';
 const base={DEPLOYMENT_ENV:'test',WEBHOOK_URL:expected,WEBHOOK_SECRET:'mock-secret',OWNER_ID:'111',TELEGRAM_BOT_TOKEN:token};
 const events:{method:string,body:any}[]=[]; let returnedName=name;
 const outbound=async(req:Request)=>{

@@ -10,7 +10,7 @@ head_sampling_rate = 1
 
 [vars]
 DEPLOYMENT_ENV = "test"
-WEBHOOK_URL = "https://codenames-telegram-bot-test.codenames-dhualfaqaar.workers.dev"
+WEBHOOK_URL = "https://codenames-telegram-bot-test.m85-iraq.workers.dev"
 
 [assets]
 directory = "./public"
