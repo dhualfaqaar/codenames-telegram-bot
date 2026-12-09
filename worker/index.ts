@@ -26,6 +26,7 @@ interface Env {
   WEBHOOK_URL?: string;
   /** True only for isolated Worker Previews; external Telegram integrations stay disabled. */
   PREVIEW_MODE?: string;
+  DEPLOYMENT_ENV?: string;
   /** Optional: Telegram id of the bot owner (otherwise it is auto-detected). */
   OWNER_ID?: string;
   GEMINI_API_KEY?: string;
@@ -40,6 +41,23 @@ interface Env {
 }
 
 const DEFAULT_WEBHOOK_URL = 'https://codenames-telegram-bot.codenames-dhualfaqaar.workers.dev';
+
+// Staging is fail-closed: never make mutating Telegram calls until getMe proves
+// this token is the separately created test bot. No network calls use the main bot.
+const TEST_BOT_USERNAME = 'hshshshshhshshhhdhbot';
+const TEST_WEBHOOK_URL = 'https://codenames-telegram-bot-test.codenames-dhualfaqaar.workers.dev';
+async function testBotConfigured(env: Env): Promise<boolean> {
+  if (env.DEPLOYMENT_ENV !== 'test' || env.PREVIEW_MODE === 'true') return true;
+  if (env.WEBHOOK_URL !== TEST_WEBHOOK_URL || !env.TELEGRAM_BOT_TOKEN ||
+      !/^[A-Za-z0-9_-]{1,256}$/.test(env.WEBHOOK_SECRET || '') || !/^[1-9]\d{0,19}$/.test(env.OWNER_ID || '')) return false;
+  try {
+    const response=await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/getMe`, {redirect:'manual', signal:AbortSignal.timeout(6000)});
+    const body:any=await response.json();
+    return response.ok && body?.ok===true && body.result?.is_bot===true &&
+      String(body.result?.username || '').toLowerCase()===TEST_BOT_USERNAME &&
+      String(body.result?.id || '') === env.TELEGRAM_BOT_TOKEN.split(':')[0];
+  } catch { return false; }
+}
 
 /** Diagnostic logs must never include credentials or request URLs. */
 function safeRuntimeError(error: unknown, env: Partial<Env>): string {
@@ -372,6 +390,7 @@ export class BotState {
   }
 
   async alarm(): Promise<void> {
+    if (!await testBotConfigured(this.env)) throw new Error('test bot configuration unavailable');
     const bot = await this.getBot();
     // Compare serialized snapshots, not mutable object references, before persisting.
     const before = JSON.stringify(bot.exportState());
@@ -419,6 +438,7 @@ export class BotState {
   }
 
   async fetch(request: Request): Promise<Response> {
+    if (!await testBotConfigured(this.env)) return new Response('test bot not configured', {status:503});
     const pathname = new URL(request.url).pathname;
     // فحص/إصلاح وصلة تيليجرام من داخل الـDurable Object: مكان البوت الفعلي
     // يوصل api.telegram.org، بينما بعض مواقع الـWorker الطرفية محجوبة عنها.
@@ -561,6 +581,12 @@ export class BotState {
       }
     }
 
+    // Only the owner can use the test bot. Unknown senders and channel posts
+    // without a verifiable sender are silently ignored, not forwarded to anyone.
+    if (this.env.DEPLOYMENT_ENV === 'test' && this.env.PREVIEW_MODE !== 'true') {
+      const actor=update?.message?.from?.id ?? update?.callback_query?.from?.id ?? update?.inline_query?.from?.id ?? update?.my_chat_member?.from?.id;
+      if (!actor || String(actor)!==String(this.env.OWNER_ID)) return new Response('ok');
+    }
     const changed = await bot.handleUpdate(update);
 
     try {

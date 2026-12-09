@@ -44,6 +44,7 @@
     "test:books:catalog": "tsx scripts/check-book-catalog.ts",
     "test:books:desc": "tsx scripts/check-book-descriptions.ts",
     "test:deploy": "tsx scripts/check-deploy-version.ts",
+    "test:test-bot": "tsx scripts/check-test-bot-isolation.ts",
     "test:books:archive": "tsx scripts/check-book-archive.ts",
     "test:books:channel": "tsx scripts/check-channel-book-pdf.ts",
     "test:books:repairs": "tsx scripts/check-book-repairs.ts",

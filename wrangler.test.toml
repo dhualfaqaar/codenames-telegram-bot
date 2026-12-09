@@ -1,0 +1,33 @@
+# Separate Worker and Durable Object namespace; never use the production token.
+name = "codenames-telegram-bot-test"
+main = "worker/index.ts"
+compatibility_date = "2025-09-23"
+compatibility_flags = ["nodejs_compat"]
+
+[observability]
+enabled = true
+head_sampling_rate = 1
+
+[vars]
+DEPLOYMENT_ENV = "test"
+WEBHOOK_URL = "https://codenames-telegram-bot-test.codenames-dhualfaqaar.workers.dev"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = ["/stockfish/*", "/study", "/study/"]
+
+[previews.vars]
+PREVIEW_MODE = "true"
+DEPLOYMENT_ENV = "test"
+WEBHOOK_URL = "https://preview-codenames-telegram-bot.invalid"
+
+[triggers]
+crons = ["*/5 * * * *"]
+
+[durable_objects]
+bindings = [ { name = "BOT_STATE", class_name = "BotState" } ]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["BotState"]
