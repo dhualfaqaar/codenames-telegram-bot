@@ -1,4 +1,4 @@
-import { accountKey, getAccount, normalizeName, publicAccount } from './whoKnowsAccount';
+import { accountKey, getAccount, normalizeName, publicAccount, type PersonalAccount } from './whoKnowsAccount';
 /** Private profile quizzes for «منو يعرف الثاني؟». No Telegram names are stored. */
 export interface ProfileStore {
   get<T = unknown>(key: string): Promise<T | undefined>;
@@ -87,6 +87,14 @@ export async function syncProfileAnswer(tx:Pick<ProfileStore,'get'|'put'>,uid:st
  if(!profileId)return;const p=await tx.get<Profile>(profileKey(profileId));if(!p||p.owner!==uid)return;const item=p.items.find(x=>x.id===q.id && x.text===q.text && JSON.stringify(x.choices)===JSON.stringify(q.choices));if(!item||item.correct===value)return;item.correct=value;p.revision=(p.revision||0)+1;await tx.put(profileKey(profileId),p);
 }
 
+// Linking is transactional so two interfaces cannot select different legacy links.
+async function linkProfile(tx:Pick<ProfileStore,'get'|'put'>,account:PersonalAccount,p:Profile){
+ if(p.title===`اختبار ${p.name}`)p.title=`اختبار ${account.name}`;
+ p.name=account.name;account.profileId=p.id;account.direct ||= {};
+ for(const q of p.items)account.direct[q.id]={text:q.text,choices:[...q.choices],value:q.correct};
+ await tx.put(profileKey(p.id),p);await tx.put(accountKey(p.owner),account);
+}
+
 export class WhoKnowsProfiles {
   constructor(private readonly storage: ProfileStore) {}
   async shareInfo(uid:string, id:string): Promise<{name:string;title:string}|null> {
@@ -102,7 +110,17 @@ export class WhoKnowsProfiles {
     if (action === 'accountName') {const name=normalizeName(body.name);if(!name)return err(400,'اكتب اسمك أول.');return this.storage.transaction(async tx=>{const account=await getAccount(tx,uid)||{name,direct:{},rank:{},stats:{}};const old=account.name;account.name=name;if(account.profileId){const p=await tx.get<Profile>(profileKey(account.profileId));if(p?.owner===uid){p.name=name;if(p.title===`اختبار ${old}`)p.title=`اختبار ${name}`;await tx.put(profileKey(p.id),p);}}await tx.put(accountKey(uid),account);return ok({account:publicAccount(account)});});}
     if (action === 'accountProfile') {
       const id=body.id;if(!validId(id))return err(400,'رابط الاختبار مو صحيح.');
-      return this.storage.transaction(async tx=>{const p=await tx.get<Profile>(profileKey(id));const a=await getAccount(tx,uid);if(!p||p.owner!==uid||!a)return err(404,'ما لكيت الملف.');if(a.profileId&&a.profileId!==id)return err(409,'عندك ملف مرتبط بحسابك.');if(p.title===`اختبار ${p.name}`)p.title=`اختبار ${a.name}`;p.name=a.name;await tx.put(profileKey(id),p);a.profileId=id;a.direct ||= {};for(const q of p.items){a.direct[q.id]={text:q.text,choices:[...q.choices],value:q.correct};}await tx.put(accountKey(uid),a);return ok({account:publicAccount(a)});});
+      return this.storage.transaction(async tx=>{const p=await tx.get<Profile>(profileKey(id));const a=await getAccount(tx,uid);if(!p||p.owner!==uid||!a)return err(404,'ما لكيت الملف.');if(a.profileId&&a.profileId!==id)return err(409,'عندك ملف مرتبط بحسابك.');if(!a.profileId)await linkProfile(tx,a,p);return ok({account:publicAccount(a)});});
+    }
+    if (action === 'ensureAccountProfile') {
+      return this.storage.transaction(async tx=>{
+        const a=await getAccount(tx,uid);if(!a)return err(400,'اكتب اسمك أول.');
+        if(a.profileId)return ok({account:publicAccount(a)});
+        const data=await tx.get<UserData>(userKey(uid))||blank();let latest:Profile|undefined,active:Profile|undefined;
+        for(const id of data.profiles.slice(-50).reverse()) {const p=await tx.get<Profile>(profileKey(id));if(p?.owner!==uid)continue;latest ||= p;if(p.active){active=p;break;}}
+        const chosen=active||latest;if(chosen)await linkProfile(tx,a,chosen);
+        return ok({account:publicAccount(a)});
+      });
     }
     if (action === 'questions') return ok({questions:PROFILE_QUESTIONS,guestOnly:!!user.guest});
     if (action === 'mine') {
