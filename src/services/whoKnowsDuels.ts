@@ -1,5 +1,5 @@
 /** Two-player, simultaneous, cooperative «منو يعرف الثاني؟» rooms. */
-import { PROFILE_QUESTIONS, syncProfileAnswer, type ProfileStore, type ProfileIdentity } from './whoKnowsProfiles';
+import { PROFILE_QUESTIONS, type ProfileStore, type ProfileIdentity } from './whoKnowsProfiles';
 import {accountKey,getAccount} from './whoKnowsAccount';
 type Mode = 'direct' | 'rank' | 'truth';
 type Player = { id:string; name:string; own?:number | number[] | {statements:string[];lie:number}; guess?:number | number[]; score:number };
@@ -30,8 +30,34 @@ const choices=[
  {text:'رتّب ألوانك المفضلة',choices:['أزرق','أخضر','أحمر','أسود']},
  {text:'رتّب الأشياء اللي تريحك',choices:['هدوء','موسيقى','مشي','قعدة مع الأصدقاء']},
  {text:'رتّب أوقات اللقاء',choices:['الصبح','العصر','المساء','آخر الليل']},
+ {text:"رتّب وجبات المطاعم",choices:["مشويات", "أكل عراقي", "مأكولات بحر", "وجبات سريعة"]},
+ {text:"رتّب فواكه الصيف",choices:["رقي", "بطيخ", "عنب", "خوخ"]},
+ {text:"رتّب أنواع الفطور",choices:["بيض", "جبن", "قيمر", "فلافل"]},
+ {text:"رتّب أماكن الفطور",choices:["البيت", "مطعم", "كافيه", "بالسفر"]},
+ {text:"رتّب حشوات البيتزا",choices:["جبن", "دجاج", "لحم", "خضار"]},
+ {text:"رتّب مشروبات البرد",choices:["چاي", "قهوة", "كاكاو", "حليب"]},
+ {text:"رتّب وجبات السناك",choices:["فواكه", "مكسرات", "چبس", "بسكويت"]},
+ {text:"رتّب أنواع الخبز",choices:["تنور", "صمون", "توست", "رقاق"]},
+ {text:"رتّب طرق تحضير البطاطا",choices:["مقلية", "بالفرن", "مهروسة", "مسلوقة"]},
+ {text:"رتّب نكهات الآيس كريم",choices:["فانيلا", "شوكولاتة", "فراولة", "فستق"]},
+ {text:"رتّب ألعاب اللمة",choices:["ورق", "دومينو", "شطرنج", "أسئلة"]},
+ {text:"رتّب طرق متابعة المباريات",choices:["بالملعب", "بالتلفزيون", "بالموبايل", "بالكافيه"]},
+ {text:"رتّب أماكن مشاهدة الأفلام",choices:["السينما", "البيت", "عند صديق", "بالسفر"]},
+ {text:"رتّب أنواع المقاطع",choices:["كوميديا", "رياضة", "طبخ", "معلومات"]},
+ {text:"رتّب محتوى القراءة",choices:["روايات", "أخبار", "قصص قصيرة", "مقالات"]},
+ {text:"رتّب وسائل التعلم",choices:["فيديو", "قراءة", "تجربة", "شرح مباشر"]},
+ {text:"رتّب طرق ترتيب يومك",choices:["جدول", "قائمة", "مواعيد", "حسب الظروف"]},
+ {text:"رتّب تجهيزات السفرة",choices:["الملابس", "الحجز", "الأكل", "الأغراض الشخصية"]},
+ {text:"رتّب طرق التنقل",choices:["سيارة", "باص", "قطار", "مشي"]},
+ {text:"رتّب أماكن التمشية",choices:["حديقة", "كورنيش", "سوق", "شارع هادئ"]},
+ {text:"رتّب أوقات ممارسة الرياضة",choices:["الصبح", "الظهر", "العصر", "المساء"]},
+ {text:"رتّب وجبات اللمة",choices:["عشاء", "فطور", "شاي وحلو", "سناك"]},
+ {text:"رتّب الأشياء المهمة بالمطعم",choices:["الطعم", "السعر", "النظافة", "الخدمة"]},
+ {text:"رتّب الأشياء المهمة بالسكن",choices:["الموقع", "النظافة", "السعر", "الهدوء"]},
+ {text:"رتّب وسائل الاستراحة",choices:["قيلولة", "مشي", "چاي", "مشاهدة"]},
 
 ];
+export const RANK_QUESTIONS = choices.map((q,i)=>({id:'rank'+i,text:q.text,choices:q.choices}));
 const key=(id:string)=>`wkduel:room:${id}`;
 const clean=(v:unknown,n:number)=>String(v??'').replace(/[\u0000-\u001f\u007f]/g,' ').replace(/\s+/g,' ').trim().slice(0,n);
 const ok=(data:object)=>({status:200,data:{ok:true,...data}});
@@ -90,8 +116,11 @@ export class WhoKnowsDuels {
     let id='';for(let i=0;i<5;i++){const x=makeId();if(!await tx.get(key(x))){id=x;break;}}if(!id)return err(503,'ما كدرت أسوّي الغرفة.');
     // Random order, stored in room so both players always see identical questions.
     const ids=PROFILE_QUESTIONS.map(q=>q.id);for(let i=ids.length-1;i>0;i--){const b=new Uint32Array(1);crypto.getRandomValues(b);const j=b[0]%(i+1);[ids[i],ids[j]]=[ids[j],ids[i]];}
-    const questionSets=mode==='direct'?ids.slice(0,total).map(id=>{const q=PROFILE_QUESTIONS.find(x=>x.id===id)!;return {id:q.id,text:q.text,choices:[...q.choices]};}):mode==='rank'?choices.slice(0,total).map((q,i)=>({id:'rank'+i,text:q.text,choices:[...q.choices]})):[];
-    const account=await getAccount(tx,uid);const room:Room={id,mode,owner:uid,players:[{id:uid,name:account?.name||name,score:0}],questionSets,total,round:0,phase:'lobby',createdAt:Date.now()};
+    const account=await getAccount(tx,uid);
+    const available=account?ids.filter(id=>{const q=PROFILE_QUESTIONS.find(x=>x.id===id)!,saved=account.direct?.[id];return saved&&saved.text===q.text&&JSON.stringify(saved.choices)===JSON.stringify(q.choices)&&Number.isInteger(saved.value)&&Number(saved.value)>=0&&Number(saved.value)<q.choices.length;}):ids;
+    if(mode==='direct'&&account&&available.length<total)return err(400,'اختار عدد من أسئلتك المحفوظة.');
+    const questionSets=mode==='direct'?available.slice(0,total).map(id=>{const q=PROFILE_QUESTIONS.find(x=>x.id===id)!;return {id:q.id,text:q.text,choices:[...q.choices]};}):mode==='rank'?choices.slice(0,total).map((q,i)=>({id:'rank'+i,text:q.text,choices:[...q.choices]})):[];
+    const room:Room={id,mode,owner:uid,players:[{id:uid,name:account?.name||name,score:0}],questionSets,total,round:0,phase:'lobby',createdAt:Date.now()};
     await tx.put(key(id),room);return ok({room:await privateView(room,uid,tx)});
    });
   }
@@ -111,8 +140,8 @@ export class WhoKnowsDuels {
     if(r.phase!=='own'||me.own!==undefined)return err(409,'جوابك متثبّت أو الجولة خلصت.');
     if(!canOwn(r.mode,body.value))return err(400,'الجواب مو صحيح.');me.own=body.value;
     const account=await getAccount(tx,uid);if(account){
-     if(r.mode==='truth')account.truth=body.value;
-     else {const q=question(r);const bucket=r.mode==='direct'?(account.direct ||= {}):(account.rank ||= {});bucket[q.id]={text:q.text,choices:[...q.choices],value:body.value};if(r.mode==='direct')await syncProfileAnswer(tx,uid,account.profileId,q,body.value);}
+     if(r.mode==='truth'){account.truth=body.value;const old=account.truthSets?.find(x=>x.id==='legacy');if(old){old.statements=[...body.value.statements];old.lie=body.value.lie;}}
+     else {const q=question(r);const bucket=r.mode==='direct'?(account.direct ||= {}):(account.rank ||= {});bucket[q.id]={text:q.text,choices:[...q.choices],value:body.value};}
      await tx.put(accountKey(uid),account);
     }
     if(r.players.length===2&&r.players.every(p=>p.own!==undefined))r.phase='guess';

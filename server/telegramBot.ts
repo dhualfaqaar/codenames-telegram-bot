@@ -2553,7 +2553,7 @@ export class TelegramBotManager {
       // or profile metadata when the quiz only asks the guest for a chosen name.
       const invitation=update.message;
       if (this.testWhoKnowsInvites && invitation?.chat?.type==='private' && invitation.from &&
-          !this.isOwner(invitation.from.id) && /^\/start(?:@\w+)?\s+wk[dp]_[A-Z2-9]{16}$/i.test(String(invitation.text || '').trim())) {
+          !this.isOwner(invitation.from.id) && /^\/start(?:@\w+)?\s+wk[dpq]_[A-Z2-9]{16}$/i.test(String(invitation.text || '').trim())) {
         const existing=this.users.get(String(invitation.from.id));
         if (!existing?.banned && !existing?.blocked) await this.handleMessage(invitation);
         return false;
@@ -2848,7 +2848,7 @@ export class TelegramBotManager {
       return;
     }
 
-    const testKnownInvite = this.testWhoKnowsInvites && /^\/start(?:@\w+)?\s+wk[dp]_[A-Z2-9]{16}$/i.test(text);
+    const testKnownInvite = this.testWhoKnowsInvites && /^\/start(?:@\w+)?\s+wk[dpq]_[A-Z2-9]{16}$/i.test(text);
     if (sender && !this.isOwner(sender.id) && message.chat.type === 'private' && !testKnownInvite) {
       const member = await this.hasRequiredChannelMembership(String(sender.id), isStartCommand);
       if (member === null) {
@@ -3282,10 +3282,10 @@ export class TelegramBotManager {
           await this.handleSpymasterReady(chatId, sender);
           return;
         }
-        const knownInvite = rawPayload.match(/^wk([pd])_([A-Z2-9]{16})$/i);
+        const knownInvite = rawPayload.match(/^wk([pdq])_([A-Z2-9]{16})$/i);
         if (knownInvite) {
           const appUrl=new URL('/who-knows',this.interactiveGamesUrl);
-          appUrl.searchParams.set(knownInvite[1].toLowerCase()==='p'?'profile':'duel',knownInvite[2].toUpperCase());
+          appUrl.searchParams.set(knownInvite[1].toLowerCase()==='p'?'profile':knownInvite[1].toLowerCase()==='q'?'challenge':'duel',knownInvite[2].toUpperCase());
           await this.sendMessage(chatId,'🤝 وصلت دعوة لعبة منو يعرف الثاني، افتحها حتى تلعب.',[[{text:'🎮 افتح الدعوة',web_app:{url:appUrl.toString()}}]],'HTML');
           return;
         }

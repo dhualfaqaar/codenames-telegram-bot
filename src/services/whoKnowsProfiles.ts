@@ -3,6 +3,7 @@ import { accountKey, getAccount, normalizeName, publicAccount, type PersonalAcco
 export interface ProfileStore {
   get<T = unknown>(key: string): Promise<T | undefined>;
   put(key: string, value: unknown): Promise<void>;
+  delete?(key:string): Promise<unknown>;
   transaction<T>(fn: (tx: Pick<ProfileStore, 'get' | 'put'>) => Promise<T>): Promise<T>;
 }
 export type ProfileIdentity = { id: string; guest?: boolean };
@@ -10,7 +11,8 @@ type Question = { id: string; text: string; choices: string[] };
 type Answer = { question: string; choice: number };
 type Draft = { name: string; title: string; theme: string; answers: Answer[] };
 type Profile = { id: string; owner: string; name: string; title: string; theme: string; items: Array<Question & {correct:number}>; createdAt: number; active: boolean; count: number; total: number; high: number; perQuestion: number[]; revision?:number };
-type Result = { name: string; score: number; at: number };
+type Result = { name: string; score: number; at: number; mistakes?:Array<{question:string;guess:string;correct:string}> };
+type ResultNotice = {owner:string;message:string;attempts:number;leaseUntil?:number;nextAt?:number;sent?:boolean};
 type UserData = { draft?: Draft; profiles: string[] };
 
 // Fixed options are shared by creation and play. Answers never appear in the question bank.
@@ -55,6 +57,74 @@ const entries: Array<[string, string, string[]]> = [
  ['holiday','أي عطلة تعجبني؟',['بحر','جبال','مدينة','مزرعة','بيت','رحلة برية']],
  ['plans','إذا تغيرت الخطة فجأة؟',['أرتجل','أزعل شوي','أدور بديل','أرتاح بالبيت','أسأل الأصدقاء','أأجل']],
  ['decisions','شلون أتخذ قرار؟',['بسرعة','أفكر كثير','أسأل شخص','أكتب الخيارات','حسب الشعور','أأجل']],
+ ["pizza_topping","شنو أحب على البيتزا؟",["جبن", "دجاج", "لحم", "خضار", "فطر", "بدون إضافات"]],
+ ["tea_style","الچاي شلون أحبه؟",["ثقيل", "خفيف", "حلو", "بدون سكر", "بالنعناع", "ما أشرب چاي"]],
+ ["coffee_style","القهوة شلون أفضلها؟",["سادة", "حلوة", "بالحليب", "باردة", "عربية", "ما أشرب قهوة"]],
+ ["cold_drink","بالحر شنو أختار أشرب؟",["ماء", "عصير", "ليمونادة", "شاي بارد", "مشروب غازي", "قهوة باردة"]],
+ ["meal_time","أي وجبة أحبها أكثر؟",["الفطور", "الغداء", "العشاء", "السحور", "وجبة خفيفة", "ما أفرق"]],
+ ["eggs","البيض شلون أفضله؟",["مسلوق", "مقلي", "عجة", "شكشوكة", "حسب المزاج", "ما أحبه"]],
+ ["rice","الرز شلون أحبه أكثر؟",["أبيض", "تمن أحمر", "برياني", "كبسة", "مع مرق", "ما أفضل الرز"]],
+ ["bread","أي خبز أفضّل؟",["صمون", "تنور", "رقاق", "توست", "خبز أسمر", "حسب الأكل"]],
+ ["icecream_flavour","أي نكهة آيس كريم أختار؟",["فانيلا", "شوكولاتة", "فراولة", "فستق", "مانگو", "ليمون"]],
+ ["fruit","أي فاكهة أفضّل؟",["تفاح", "برتقال", "موز", "عنب", "رقي", "مانگو"]],
+ ["street_food","أي أكلة سريعة أختار؟",["فلافل", "شاورما", "برگر", "بيتزا", "سمبوسة", "بطاطا"]],
+ ["spicy","الأكل الحار شنو رأيي بيه؟",["أحبه هواي", "أحبه شوي", "متوسط", "خفيف", "ما أحبه", "حسب الأكلة"]],
+ ["drink_hot","بالبرد شنو أختار؟",["چاي", "قهوة", "كاكاو", "حليب", "شوربة", "ماء"]],
+ ["sweets_level","الحلو شكد أحبه؟",["هواي", "باعتدال", "قليل", "أفضّل المالح", "حسب النوع", "ما أحبه"]],
+ ["home_movie","إذا أتابع بالبيت أختار؟",["فيلم", "مسلسل", "مباراة", "وثائقي", "مقاطع قصيرة", "ما أتابع"]],
+ ["film_end","نهاية الفيلم شلون أحبها؟",["سعيدة", "مفتوحة", "مفاجئة", "واقعية", "حزينة", "ما تفرق"]],
+ ["series","شلون أتابع المسلسل؟",["حلقة باليوم", "كل الحلقات دفعة", "بالويكند", "ويا أحد", "حسب الوقت", "ما أتابع"]],
+ ["movie_place","وين أفضل أشوف فيلم؟",["السينما", "البيت", "عند صديق", "بالسفر", "بالموبايل", "ما تفرق"]],
+ ["games_time","متى أحب ألعب؟",["الصبح", "الظهر", "العصر", "المساء", "بالليل", "حسب الفراغ"]],
+ ["music_volume","الموسيقى شلون أفضلها؟",["هادية", "صوت متوسط", "عالية", "بالسماعات", "حسب المكان", "ما أسمع"]],
+ ["podcast","إذا أسمع بودكاست أختار؟",["أخبار", "قصص", "كوميديا", "تاريخ", "علوم", "ما أسمع"]],
+ ["book_kind","إذا أقرأ كتاب أختار؟",["رواية", "تاريخ", "علم", "سيرة", "قصص قصيرة", "ما أحب القراءة"]],
+ ["team_sport","أي رياضة أتابع؟",["كرة قدم", "سلة", "تنس", "قتال", "سباحة", "ما أتابع"]],
+ ["boardgame","بألعاب الطاولة شنو أختار؟",["شطرنج", "دومينو", "ورق", "أسئلة", "ألغاز", "حسب اللمة"]],
+ ["trip_plan","بالسفرة أفضل؟",["أخطط كلشي", "أخطط الأساسيات", "أرتجل", "أخلي غيري يخطط", "أقرر بنفس اليوم", "حسب الوجهة"]],
+ ["packing","شنو أسوي بالتحضير للسفر؟",["أجهز قبل أيام", "قبل يوم", "آخر لحظة", "أكتب قائمة", "أطلب مساعدة", "حسب الرحلة"]],
+ ["travel_transport","بالسفر أفضل أروح بـ؟",["سيارة", "طيارة", "قطار", "باص", "سفينة", "حسب المسافة"]],
+ ["trip_duration","السفرة المناسبة إلي؟",["يوم واحد", "ويكند", "أسبوع", "أسبوعين", "شهر", "حسب المكان"]],
+ ["trip_activity","أول شي أسويه بمكان جديد؟",["أجرب الأكل", "أتمشى", "أصور", "أرتاح", "أزور معالم", "أسأل أهل المكان"]],
+ ["sea_mountain","وين أقضي عطلة؟",["بحر", "جبل", "ريف", "مدينة", "صحراء", "أبقى بالبيت"]],
+ ["vacation_company","بالسفرة أفضل أكون ويا؟",["الأهل", "الأصدقاء", "شخص واحد", "وحدي", "مجموعة", "حسب المكان"]],
+ ["hotel","شنو أهم شي بالسكن؟",["النظافة", "الموقع", "السعر", "الهدوء", "الفطور", "المساحة"]],
+ ["road_trip","بالطريق الطويل شنو أسوي؟",["أسمع موسيقى", "أنام", "أحچي", "أتفرج", "ألعب بالموبايل", "أقرأ"]],
+ ["outing_time","متى أحب الطلعة؟",["الصبح", "الظهر", "العصر", "المغرب", "بالليل", "حسب الجو"]],
+ ["messages","شلون أرد عالرسائل عادة؟",["فوراً", "من أفضى", "آخر اليوم", "بمكالمة", "حسب الشخص", "أنسى أحياناً"]],
+ ["weekend_start","بداية الويكند أختار؟",["أنام", "أطلع", "أزور الأهل", "أرتب البيت", "أتابع شي", "أخطط للأسبوع"]],
+ ["alarm","شلون أتعامل ويا المنبه؟",["أصحى من أول مرة", "أأجله مرة", "أأجله هواي", "أحط أكثر من واحد", "أصحى قبله", "بدون منبه"]],
+ ["room_temperature","الجو بالبيت شلون أحبه؟",["بارد", "معتدل", "دافي", "شباك مفتوح", "مكيف", "حسب الفصل"]],
+ ["workplace","وين أركز أكثر؟",["البيت", "مكان هادي", "كافيه", "مكتبة", "ويا ناس", "حسب المهمة"]],
+ ["schedule","يومي شلون أنظمه؟",["جدول ثابت", "قائمة مهام", "حسب الأولوية", "بالموبايل", "بعفوية", "حسب الظروف"]],
+ ["shopping_style","بالسوق أفضل؟",["قائمة محددة", "أقارن الأسعار", "أتمشى أول", "أشتري أونلاين", "أدخل وأطلع", "حسب الحاجة"]],
+ ["waiting","إذا عندي وقت انتظار؟",["أتصفح", "أقرأ", "أسمع شي", "أحچي", "أتمشى", "أنتظر بهدوء"]],
+ ["weather_walk","أي جو يعجبني للمشي؟",["غيم", "شمس خفيفة", "برد", "مطر خفيف", "ليل معتدل", "أي جو"]],
+ ["sleep_schedule","وقت نومي المعتاد؟",["مبكر", "قبل نص الليل", "بعد نص الليل", "متأخر هواي", "متغير", "حسب الدوام"]],
+ ["home_task","أي شغلة بيت أفضل أسويها؟",["طبخ", "ترتيب", "تنظيف", "تسوق", "غسل الصحون", "حسب الحاجة"]],
+ ["news","شلون أتابع الأخبار؟",["تطبيقات", "تلفزيون", "مواقع", "من الأصدقاء", "نادراً", "ما أتابع"]],
+ ["clothes_style","ستايل الملابس اللي أفضله؟",["رياضي", "كاجوال", "رسمي", "بسيط", "كلاسيكي", "حسب المناسبة"]],
+ ["shoe_style","أي حذاء أختار غالباً؟",["رياضي", "رسمي", "صندل", "بوت", "خفيف", "حسب المناسبة"]],
+ ["bag_essential","شنو أهم شي آخذه وياي؟",["الموبايل", "المحفظة", "المفاتيح", "السماعات", "الماء", "الشاحن"]],
+ ["gift_choose","إذا أشتري هدية أفضل؟",["أسأل الشخص", "أختار بنفسي", "أعطي مبلغ", "شي عملي", "تجربة", "حسب المناسبة"]],
+ ["event","أي مناسبة أستمتع بيها؟",["لمة عائلية", "طلعة أصدقاء", "مباراة", "معرض", "حفلة", "قعدة هادئة"]],
+ ["visit","الزيارة أفضل تكون؟",["مخطط إلها", "عفوية", "قصيرة", "طويلة", "بمجموعة", "حسب الوقت"]],
+ ["communication","إذا أريد أتفق على طلعة؟",["رسالة", "مكالمة", "مجموعة", "وجه لوجه", "صوتية", "حسب الشخص"]],
+ ["meeting_food","باللمة شنو أفضّل؟",["عشاء", "شاي وحلو", "قهوة", "سناك", "طلب من مطعم", "بدون أكل"]],
+ ["weekend_place","وين أحب أقضي الويكند؟",["البيت", "بيت الأهل", "كافيه", "حديقة", "سوق", "مكان جديد"]],
+ ["plan_change","لو انلغت طلعة شنو البديل؟",["أبقى بالبيت", "أطلع مكان ثاني", "أزور أحد", "أتابع فيلم", "ألعب", "أرتاح"]],
+ ["new_restaurant","إذا أجرب مطعم جديد شنو يهمني؟",["الطعم", "السعر", "النظافة", "المكان", "الخدمة", "التقييمات"]],
+ ["photos","شلون أتعامل ويا الصور؟",["أصور كثير", "أصور المناسبات", "أطلب صور من غيري", "أحتفظ بدون نشر", "أنشر أحياناً", "نادراً أصور"]],
+ ["phone_charge","متى أشحن الموبايل؟",["من يقل عن ٢٠٪", "قبل ما يخلص", "بالليل", "بأي وقت", "أخليه عالشحن", "حسب الحاجة"]],
+ ["phone_theme","شنو شكل شاشة الموبايل أفضل؟",["داكن", "فاتح", "تلقائي", "ملون", "بسيط", "ما أهتم"]],
+ ["online_order","بالطلب أونلاين شنو يهمني؟",["السعر", "سرعة التوصيل", "التقييم", "الماركة", "الإرجاع", "طريقة الدفع"]],
+ ["learning_style","شلون أتعلم شي جديد؟",["فيديو", "قراءة", "تجربة", "شخص يشرح", "دورة", "حسب الموضوع"]],
+ ["exercise_time","متى أفضل أتمرن؟",["الصبح", "الظهر", "العصر", "المساء", "الليل", "ما أتمرن"]],
+ ["break_time","وقت الاستراحة شنو أختار؟",["چاي", "مشي", "موبايل", "قيلولة", "حديث", "أقعد بهدوء"]],
+ ["car_seat","بالسيارة وين أقعد غالباً؟",["أسوق", "قدام", "وراء يم الشباك", "وراء بالنص", "حسب المكان", "ما تفرق"]],
+ ["navigation","إذا ضعت بمكان شسوي؟",["خرائط", "أسأل أحد", "أتصل", "أرجع من نفس الطريق", "أدور بنفسي", "حسب المكان"]],
+ ["birthday_plan","يوم ميلادي شنو أفضل؟",["طلعة", "قعدة بيت", "أكل", "هدية", "ما أحتفل", "حسب الظروف"]],
+ ["weekend_wake","بالويكند أصحى؟",["نفس وقت الدوام", "أبكر", "متأخر شوي", "متأخر هواي", "حسب الخطة", "ما عندي وقت ثابت"]],
 ];
 export const PROFILE_QUESTIONS: ReadonlyArray<Question> = entries.map(([id,text,choices]) => ({id,text,choices}));
 const questions = new Map(PROFILE_QUESTIONS.map(q => [q.id,q]));
@@ -64,6 +134,7 @@ const text = (value: unknown, max: number) => String(value ?? '').replace(/[\u00
 const userKey = (id: string) => `wkprofile:user:${id}`;
 const profileKey = (id: string) => `wkprofile:profile:${id}`;
 const resultKey = (id: string, uid: string) => `wkprofile:result:${id}:${uid}`;
+export const noticeKey = (id:string,uid:string) => `wkprofile:notice:${id}:${uid}`;
 const indexKey = (id: string) => `wkprofile:results:${id}`;
 const blank = (): UserData => ({profiles:[]});
 const err = (status: number, error: string) => ({status, data:{ok:false,error}});
@@ -83,10 +154,6 @@ function publicProfile(p: Profile) {
   return {id:p.id,name:p.name,title:p.title,theme:p.theme,questions:p.items.map(({id,text,choices})=>({id,text,choices})),createdAt:p.createdAt,revision:p.revision||0};
 }
 
-export async function syncProfileAnswer(tx:Pick<ProfileStore,'get'|'put'>,uid:string,profileId:string|undefined,q:{id:string;text:string;choices:string[]},value:number){
- if(!profileId)return;const p=await tx.get<Profile>(profileKey(profileId));if(!p||p.owner!==uid)return;const item=p.items.find(x=>x.id===q.id && x.text===q.text && JSON.stringify(x.choices)===JSON.stringify(q.choices));if(!item||item.correct===value)return;item.correct=value;p.revision=(p.revision||0)+1;await tx.put(profileKey(profileId),p);
-}
-
 // Linking is transactional so two interfaces cannot select different legacy links.
 async function linkProfile(tx:Pick<ProfileStore,'get'|'put'>,account:PersonalAccount,p:Profile){
  if(p.title===`اختبار ${p.name}`)p.title=`اختبار ${account.name}`;
@@ -101,6 +168,14 @@ export class WhoKnowsProfiles {
     if (!/^\d{1,20}$/.test(uid) || !validId(id)) return null;
     const p=await this.storage.get<Profile>(profileKey(id));
     return p && p.active && p.owner===uid ? {name:p.name,title:p.title} : null;
+  }
+  /** Private outbox; never returned to a player. A lease prevents concurrent duplicate sends. */
+  async notifyResult(id:string,uid:string,send:(owner:string,message:string)=>Promise<boolean>):Promise<void>{
+    if(!validId(id)||!/^\d{1,20}$/.test(uid))return;const key=noticeKey(id,uid),now=Date.now();
+    const job=await this.storage.transaction(async tx=>{const n=await tx.get<ResultNotice>(key);if(!n||n.sent||(n.leaseUntil||0)>now||(n.nextAt||0)>now)return null;n.leaseUntil=now+30000;await tx.put(key,n);return n;});
+    if(!job)return;let delivered=false;try{delivered=await send(job.owner,job.message);}catch{delivered=false;}
+    await this.storage.transaction(async tx=>{const n=await tx.get<ResultNotice>(key);if(!n||n.leaseUntil!==job.leaseUntil)return;n.leaseUntil=0;if(delivered)n.sent=true;else{n.attempts++;n.nextAt=Date.now()+300000;}await tx.put(key,n);});
+    if(delivered&&this.storage.delete)await this.storage.delete(key);
   }
   async handle(user: ProfileIdentity, action: string, body: any = {}) {
     const uid = String(user?.id || '');
@@ -164,9 +239,12 @@ export class WhoKnowsProfiles {
         const submitted=body.answers;
         if(!Array.isArray(submitted) || submitted.length!==10 || p.items.length!==10 || p.items.some((a,i)=>submitted[i]?.question!==a.id || !Number.isInteger(submitted[i]?.choice) || submitted[i].choice<0 || submitted[i].choice>=a.choices.length)) return err(400,'جاوب الأسئلة العشرة بالترتيب.');
         const hits=p.items.map((a,i)=>a.correct===submitted[i].choice);
-        const score=hits.filter(Boolean).length; const account=await getAccount(tx,uid);const result:Result={name:account?.name||name,score,at:Date.now()};
+        const score=hits.filter(Boolean).length; const account=await getAccount(tx,uid);const mistakes=p.items.flatMap((a,i)=>hits[i]?[]:[{question:a.text,guess:a.choices[submitted[i].choice],correct:a.choices[a.correct]}]);const result:Result={name:account?.name||name,score,at:Date.now(),mistakes};
+        const rows=mistakes.map((m,i)=>`${i+1}. ${m.question}\nاختار: ${m.guess}\nجوابك: ${m.correct}`).join('\n\n');
+        const message=`📊 ${result.name} جاوب على اختبارك\nالنتيجة: ${score}/${p.items.length}\n\n${rows?`الأسئلة اللي غلط بيها:\n${rows}`:'جاوب كلهن صح.'}`;
         const results=await tx.get<Result[]>(indexKey(id)) || [];
         if(results.length>=10000) return err(429,'وصل الاختبار لأعلى عدد مشاركات.');
+        await tx.put(noticeKey(id,uid),{owner:p.owner,message,attempts:0} satisfies ResultNotice);
         results.push(result);p.count++;p.total+=score;p.high=Math.max(p.high,score);p.perQuestion=p.perQuestion.map((v,i)=>v+(hits[i]?1:0));
         await tx.put(resultKey(id,uid),result);await tx.put(indexKey(id),results);await tx.put(profileKey(id),p);
         // Never return the correct answer, even for an incorrect response.

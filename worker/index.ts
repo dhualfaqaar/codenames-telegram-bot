@@ -16,6 +16,7 @@ import { InteractiveGameRooms } from '../src/services/interactiveGameRooms';
 import { StudyRooms } from '../src/services/studyRooms';
 import { WhoKnowsProfiles } from '../src/services/whoKnowsProfiles';
 import { WhoKnowsDuels } from '../src/services/whoKnowsDuels';
+import { WhoKnowsChallenges } from '../src/services/whoKnowsChallenges';
 import { guestKey } from '../src/services/whoKnowsAccount';
 import { WhoKnowsNative } from '../src/services/whoKnowsNative';
 import { AmongUsRooms } from '../src/services/amongUsRooms';
@@ -238,6 +239,7 @@ export class BotState {
   private readonly studyRooms: StudyRooms;
   private readonly whoKnowsProfiles: WhoKnowsProfiles;
   private readonly whoKnowsDuels: WhoKnowsDuels;
+  private readonly whoKnowsChallenges: WhoKnowsChallenges;
   private nativeWhoKnows: WhoKnowsNative | null = null;
   private bot: TelegramBotManager | null = null;
   private botLoading: Promise<TelegramBotManager> | null = null;
@@ -267,6 +269,7 @@ export class BotState {
     this.studyRooms = new StudyRooms(state.storage);
     this.whoKnowsProfiles = new WhoKnowsProfiles(state.storage);
     this.whoKnowsDuels = new WhoKnowsDuels(state.storage);
+    this.whoKnowsChallenges = new WhoKnowsChallenges(state.storage);
     // The player name always comes from the signed Telegram payload, never the client text.
     this.amongUsRooms = new AmongUsRooms(state.storage, async initData => {
       const user = await verifyTelegramWebAppInitData(initData, String(this.env.TELEGRAM_BOT_TOKEN || ''));
@@ -457,12 +460,23 @@ export class BotState {
       const result = await ensureWebhook(this.env, true);
       return Response.json(result, { headers: { 'Cache-Control': 'no-store' } });
     }
+    if (pathname === '/who-knows-notices' && request.method === 'POST') {
+      if(this.env.PREVIEW_MODE==='true')return new Response('disabled',{status:403});
+      const cursor=await this.state.storage.get('wkprofile:notice-cursor');
+      const jobs=await this.state.storage.list({prefix:'wkprofile:notice:',...(cursor?{startAfter:cursor}:{}),limit:20});
+      const bot=await this.getBot();let last='';for(const [key] of jobs){last=key;const match=key.match(/^wkprofile:notice:([A-Z2-9]{16}):(\d{1,20})$/);if(match)await this.whoKnowsProfiles.notifyResult(match[1],match[2],async(owner,message)=>!!(await bot.sendMessage(owner,message,undefined,'',6000))?.ok);}
+      await this.state.storage.put('wkprofile:notice-cursor',jobs.size===20?last:'');return Response.json({ok:true});
+    }
     if (pathname === '/who-knows-action' && request.method === 'POST') {
       const payload = await request.json() as { user: {id: string;guest?:boolean}; action: string; body: unknown; kind: string };
       if(payload.user.guest && payload.kind==='profile' && ['account','accountName'].includes(payload.action) && !await this.state.storage.get(guestKey(payload.user.id))) return Response.json({ok:false,error:'افتح رابط الدعوة أول.'},{status:403});
-      const service = payload.kind === 'duel' ? this.whoKnowsDuels : this.whoKnowsProfiles;
+      const service = payload.kind === 'duel' ? this.whoKnowsDuels : payload.kind==='challenge'?this.whoKnowsChallenges:this.whoKnowsProfiles;
       const result = await service.handle(payload.user, payload.action, payload.body);
-      if(payload.user.guest && result.status===200 && ((payload.kind==='profile' && payload.action==='view') || (payload.kind==='duel' && ['join','invite'].includes(payload.action) && (payload.action!=='invite' || (result.data as any).available)))) await this.state.storage.put(guestKey(payload.user.id),true);
+      if(payload.user.guest && result.status===200 && ((['profile','challenge'].includes(payload.kind) && payload.action==='view') || (payload.kind==='duel' && ['join','invite'].includes(payload.action) && (payload.action!=='invite' || (result.data as any).available)))) await this.state.storage.put(guestKey(payload.user.id),true);
+      if(['profile','challenge'].includes(payload.kind) && payload.action==='submit' && result.status===200 && this.env.PREVIEW_MODE!=='true'){
+        const body=payload.body as any;
+        try{const bot=await this.getBot();await this.whoKnowsProfiles.notifyResult(body?.id,String(payload.user.id),async(owner,message)=>!!(await bot.sendMessage(owner,message,undefined,'',6000))?.ok);}catch(e){logRuntimeFailure('WHO_KNOWS_NOTIFY_FAILED',e,this.env);}
+      }
       return Response.json(result.data, {status:result.status, headers:{'Cache-Control':'no-store'}});
     }
     if (pathname === '/study-action' && request.method === 'POST') {
@@ -607,7 +621,7 @@ export class BotState {
     // shared who-knows link; other updates remain private to the owner.
     if (this.env.DEPLOYMENT_ENV === 'test' && this.env.PREVIEW_MODE !== 'true') {
       const actor=update?.message?.from?.id ?? update?.callback_query?.from?.id ?? update?.inline_query?.from?.id ?? update?.my_chat_member?.from?.id;
-      const invite=update?.message?.chat?.type==='private' && typeof update?.message?.text==='string' && /^\/start(?:@\w+)?\s+wk[dp]_[A-Z2-9]{16}$/i.test(update.message.text.trim());
+      const invite=update?.message?.chat?.type==='private' && typeof update?.message?.text==='string' && /^\/start(?:@\w+)?\s+wk[dpq]_[A-Z2-9]{16}$/i.test(update.message.text.trim());
       if (!actor || (String(actor)!==String(this.env.OWNER_ID) && !invite)) return new Response('ok');
     }
     const changed = await bot.handleUpdate(update);
@@ -714,9 +728,9 @@ export default {
       const user=await verifyTelegramWebAppInitData(authorization.startsWith('tma ')?authorization.slice(4):'',String(env.TELEGRAM_BOT_TOKEN||''));
       if(!user) return Response.json({error:'unauthorized'},{status:401,headers:{'Cache-Control':'no-store'}});
       let body:any; try { const raw=await request.text(); if(raw.length>16384) return Response.json({error:'request too large'},{status:413}); body=JSON.parse(raw); } catch {return Response.json({error:'invalid JSON'},{status:400});}
-      if(!body || typeof body!=='object' || Array.isArray(body) || !['profile','duel'].includes(body.kind) || typeof body.action!=='string') return Response.json({error:'invalid request'},{status:400});
+      if(!body || typeof body!=='object' || Array.isArray(body) || !['profile','duel','challenge'].includes(body.kind) || typeof body.action!=='string') return Response.json({error:'invalid request'},{status:400});
       const guest=env.DEPLOYMENT_ENV==='test' && String(user.id)!==String(env.OWNER_ID||'');
-      const guestAllowed = body.kind==='profile' ? ['questions','view','submit','account','accountName'].includes(body.action) : ['invite','join','view','own','guess'].includes(body.action);
+      const guestAllowed = body.kind==='profile' ? ['questions','view','submit','account','accountName'].includes(body.action) : body.kind==='challenge'?['view','submit'].includes(body.action):['invite','join','view','own','guess'].includes(body.action);
       if(guest && !guestAllowed) return Response.json({error:'هذا القسم خاص بصاحب بوت التجربة'},{status:403});
       try {return await stub.fetch('https://bot.internal/who-knows-action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user:{id:user.id,guest},kind:body.kind,action:body.action,body:body.body})});}
       catch(error) {logRuntimeFailure('WHO_KNOWS_FAILED',error,env);return Response.json({error:'تعذّر الاتصال، حاول مجددًا'},{status:503});}
@@ -915,6 +929,7 @@ export default {
         try {
           await stub.fetch('https://bot.internal/status');
           await stub.fetch('https://bot.internal/football-alerts', { method: 'POST' });
+          await stub.fetch('https://bot.internal/who-knows-notices', { method: 'POST' });
         } catch {
           // ignore
         }

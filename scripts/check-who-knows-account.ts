@@ -32,7 +32,7 @@ await profile('10','accountName',{name:'جديد'});assert.equal((await profile(
 assert.equal((await room('123','setup',{mode:'rank'})).status,400);
 await profile('12','accountName',{name:'أول'});await profile('13','accountName',{name:'ثاني'});
 assert.equal((await room('12','saveSetup',{mode:'rank',index:0,value:[0,0,1,2]})).status,400);
-assert.equal((await room('12','saveSetup',{mode:'rank',index:25,value:[0,1,2,3]})).status,400);
+assert.equal((await room('12','saveSetup',{mode:'rank',index:50,value:[0,1,2,3]})).status,400);
 assert.equal((await room('12','saveSetup',{mode:'truth',value:{statements:['متكرر','متكرر','ثالث'],lie:0}})).status,400);
 assert.equal((await room('12','saveSetup',{mode:'truth',value:{statements:['واحد','اثنين','ثلاثة'],lie:3}})).status,400);
 assert.equal((await room('12','saveSetup',{mode:'rank',index:0,value:[2,0,3,1]})).status,200);
