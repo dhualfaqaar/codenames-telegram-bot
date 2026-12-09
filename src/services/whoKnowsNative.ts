@@ -53,11 +53,13 @@ export class WhoKnowsNative {
    ...(kind==='mine'?[[this.button(v,'➕ سوّي اختبار عنك','new')]]:[]),[this.button(v,'🔙 رجوع','settings')]
   ]);
  }
+ private async profileLink(id:string){const username=await this.bot.getBotUsername();return username && /^[A-Za-z0-9_]{5,32}$/.test(username) ? `https://t.me/${username}?start=wknp_${id}` : '';}
+ private shareLink(link:string,name:string):Btn {const text=`🤝 اختبار ${name} — شكد تعرفني؟`;return {text:'📤 دز الرابط',url:`https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(text)}`};}
  private async ownerFile(uid:string,s:Session,id:string){const data=await this.call(uid,'ownerDetails',{id});s.stage='file';s.profile=data.profile;
-  const username=await this.bot.getBotUsername();const link=username?`https://t.me/${username}?start=wknp_${id}`:'';
+  const link=await this.profileLink(id);
   const answers=data.profile.items.map((x:any,i:number)=>`${i+1}. ${esc(x.text)}\n   ${esc(x.answer)}`).join('\n');
-  await this.screen(uid,s,`📂 <b>${esc(data.profile.name)}</b>\n${link?`\nالرابط: ${esc(link)}\n`:''}\n<b>الأسئلة والأجوبة:</b>\n${answers}${data.profile.active?'':'\n\nالرابط موقوف.'}`,v=>[
-   ...(data.profile.active?[[{text:'📤 شارك الاختبار',switch_inline_query:`wknshare_${id}`}],[this.button(v,'⛔ وقّف الرابط','stop')]]:[]),[this.button(v,'🔙 ملفاتي','mine')]
+  await this.screen(uid,s,`📂 <b>${esc(data.profile.name)}</b>\n${link?`\nرابط الملف: <a href="${esc(link)}">${esc(link)}</a>\n`:'\nما كدرت أجهّز الرابط هسه، ارجع للملف وجرّب مرة ثانية.\n'}\n<b>الأسئلة والأجوبة:</b>\n${answers}${data.profile.active?'':'\n\nالرابط موقوف.'}`,v=>[
+   ...(data.profile.active?[...(link?[[this.shareLink(link,data.profile.name)]]:[]),[{text:'📨 شارك ببطاقة',switch_inline_query:`wknshare_${id}`}],[this.button(v,'⛔ وقّف الرابط','stop')]]:[]),[this.button(v,'🔙 ملفاتي','mine')]
   ]);
  }
  private async ownerProfile(uid:string,s:Session,id:string){const data=await this.call(uid,'stats',{id});s.stage='profile';s.profile=data.profile;const list=data.results.slice(0,20).map((x:any)=>`• ${esc(x.name)} — ${x.score}/10`).join('\n')||'ماكو مشاركات بعد.';await this.screen(uid,s,`📊 <b>${esc(data.profile.name)}</b>\n👥 اللي جاوبوا: ${data.count}\n📈 المعدّل: ${data.average}/10\n✨ أعلى نتيجة: ${data.high??'—'}\n\n${list}`,v=>[[this.button(v,'🔙 إحصائياتي','statslist')]]);}
@@ -124,7 +126,7 @@ export class WhoKnowsNative {
   if(op==='review' && s.draft){await this.review(uid,s);return;}
   if(op==='editq' && s.stage==='review'){const item=s.draft!.answers[Number(arg)];if(!item)throw Error('ما لكيت السؤال');s.index=PROFILE_QUESTIONS.findIndex(q=>q.id===item.question);s.stage='editq';const q=PROFILE_QUESTIONS[s.index];await this.screen(uid,s,`📝 ${esc(q.text)}\nجوابك: ${esc(q.choices[item.choice])}`,v=>[[this.button(v,'✏️ تعديل الجواب','build')],[this.button(v,'🗑 امسح السؤال','deleteq')],[this.button(v,'↩️ رجوع','review')]]);return;}
   if(op==='deleteq' && s.stage==='editq'){const id=PROFILE_QUESTIONS[s.index||0].id;s.draft!.answers=s.draft!.answers.filter(a=>a.question!==id);await this.call(uid,'saveDraft',s.draft);await this.review(uid,s);return;}
-  if(op==='publish' && s.stage==='review' && !s.guest){const data=await this.call(uid,'publish');s.profile=data.profile;s.draft=undefined;s.stage='published';const p=s.profile;await this.screen(uid,s,`🎉 <b>${esc(p.title)}</b>\nاختبار ${esc(p.name)} جاهز، تگدر تشاركه.`,v=>[[{text:'📤 شارك الاختبار',switch_inline_query:`wknshare_${p.id}`}],[this.button(v,'📊 إحصائياتي','mystats')],[this.button(v,'🏠 الرئيسية','cancel')]]);return;}
+  if(op==='publish' && s.stage==='review' && !s.guest){const data=await this.call(uid,'publish');s.profile=data.profile;s.draft=undefined;s.stage='published';const p=s.profile;const link=await this.profileLink(p.id);await this.screen(uid,s,`✅ ملف <b>${esc(p.name)}</b> صار جاهز!\nتگدر تشارك رابطه ويا الناس حتى يجاوبون على أسئلتك.\n${link?`\nرابط الملف: <a href="${esc(link)}">${esc(link)}</a>`:'\nما كدرت أجهّز الرابط هسه، افتح ملفك من إعداداتي وجرّب مرة ثانية.'}`,v=>[...(link?[[this.shareLink(link,p.name)]]:[]),[{text:'📨 شارك ببطاقة',switch_inline_query:`wknshare_${p.id}`}],[this.button(v,'📂 ملفي','myfile')],[this.button(v,'📊 إحصائياتي','mystats')],[this.button(v,'🏠 الرئيسية','cancel')]]);return;}
   if(op==='mystats' && s.profile && !s.guest){await this.ownerProfile(uid,s,s.profile.id);return;}
   if((op==='profile' && s.stage==='mine'||op==='statistics' && s.stage==='statslist') && !s.guest){const id=s.ids?.[Number(arg)];if(!id)throw Error('ما لكيت الملف');if(op==='profile')await this.ownerFile(uid,s,id);else await this.ownerProfile(uid,s,id);return;}
   if(op==='stop' && s.stage==='file' && !s.guest){s.stage='confirmStop';await this.screen(uid,s,'إذا توقف الرابط، محد يگدر يفتحه. متأكد؟',v=>[[this.button(v,'إي، وقّفه','stopconfirm')],[this.button(v,'رجوع','myfile')]]);return;}

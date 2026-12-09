@@ -5070,7 +5070,7 @@ export class TelegramBotManager {
       const info=this.whoKnowsShareInfo ? await this.whoKnowsShareInfo(deployerId,id) : null;
       const username=info ? await this.getBotUsername() : undefined;
       if(!info || !username) { await answer([]); return; }
-      await answer([{type:'article',id:`${native ? 'wknshare' : 'wkshare'}_${id}`,title:info.title,description:'انشر اختبارك بزر يفتح البوت',input_message_content:{message_text:`🤝 ${info.title}\nاختبار ${info.name} — تگدر تعرفه؟`},reply_markup:{inline_keyboard:[[{text:'🎮 ابدأ الاختبار',url:`https://t.me/${username}?start=${native ? 'wknp' : 'wkp'}_${id}`}]]}}]);
+      await answer([{type:'article',id:`${native ? 'wknshare' : 'wkshare'}_${id}`,title:info.title,description:'انشر اختبارك بزر يفتح البوت',input_message_content:{message_text:`🤝 ${info.title}\nملف ${info.name} صار جاهز، تگدر تجاوب على أسئلته من الزر.`},reply_markup:{inline_keyboard:[[{text:'🎮 ابدأ الاختبار',url:`https://t.me/${username}?start=${native ? 'wknp' : 'wkp'}_${id}`}]]}}]);
       return;
     }
 

@@ -54,6 +54,19 @@ try {
    const code=/wknd_([A-Z2-9]{16})/.exec(decodeURIComponent(invitation))?.[1];assert(code,'native room link');
    await nativeText(222,'/start wknd_'+code);await nativeText(222,'الضيف');
    assert(lastNative(222).text.includes('الجولة 1/10'),'guest can join native room');
+   // Publish a real profile through the Telegram UI; follow its direct link as
+   // a different user without relying on inline mode.
+   const pressNative=async(uid:number,op:string,arg?:string|number)=>{const suffix=arg===undefined?`:${op}`:`:${op}:${arg}`;const item=lastNative(uid).reply_markup.inline_keyboard.flat().find((b:any)=>b.callback_data?.endsWith(suffix));assert(item,`missing ${op} on ${lastNative(uid).text}`);await nativeCallback(uid,item.callback_data)};
+   await nativeCallback(111,'hub:g:who_knows');await pressNative(111,'settings');await pressNative(111,'mine');await pressNative(111,'new');await nativeText(111,'كرار');
+   for(let n=0;n<10;n++)await pressNative(111,'pick',0);
+   await pressNative(111,'publish');const ready=lastNative(111);assert(ready.text.includes('ملف <b>كرار</b> صار جاهز'));
+   const direct=ready.reply_markup.inline_keyboard.flat().find((b:any)=>b.url?.startsWith('https://t.me/share/url?'));assert(direct,'direct sharing does not depend on inline mode');
+   const link=new URL(direct.url).searchParams.get('url');assert(link);const target=new URL(link);assert.equal(target.hostname,'t.me');assert.equal(target.pathname,'/'+name);const start=target.searchParams.get('start');assert.match(start||'',/^wknp_[A-Z2-9]{16}$/);assert(ready.text.includes(link));
+   await nativeText(444,'/start '+start);assert(lastNative(444).text.includes('كرار'));await nativeText(444,'صديق');
+   for(let n=0;n<10;n++)await pressNative(444,'answer',0);await pressNative(444,'submit');assert(lastNative(444).text.includes('نتيجتك 10/10'));assert(!lastNative(444).text.includes('جوابك الصحيح'));
+   await nativeCallback(111,'hub:g:who_knows');await pressNative(111,'settings');await pressNative(111,'statslist');await pressNative(111,'statistics',0);assert(lastNative(111).text.includes('صديق'));
+   // Guessing an ID of a different game must not turn it into a profile.
+   await nativeText(555,'/start wknp_'+code);assert(lastNative(555).text.includes('مو موجود'));
    events.length=0;await nativeText(333,'/version');assert(!events.some(e=>e.method==='sendMessage'),'uninvited guests remain blocked');
    events.length=0;
    console.log('Testing owner'); assert.equal((await dispatch(mf,{update_id:3,callback_query:{id:'owner-callback',from:user(111),data:'svc:musicid',message:{message_id:3,date:1,chat:{id:111,type:'private'}}}})).status,200);
