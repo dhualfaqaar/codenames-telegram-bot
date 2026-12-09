@@ -15,7 +15,7 @@ const ok=(data:object)=>({status:200,data:{ok:true,...data}});
 const err=(status:number,error:string)=>({status,data:{ok:false,error}});
 const validId=(value:unknown)=>typeof value==='string'&&/^[A-Z2-9]{16}$/.test(value);
 const clean=(x:unknown,n:number)=>String(x??'').replace(/[\u0000-\u001f\u007f]/g,' ').replace(/\s+/g,' ').trim().slice(0,n);
-const validRank=(v:unknown):v is number[]=>Array.isArray(v)&&v.length===4&&v.every(x=>Number.isInteger(x)&&x>=0&&x<4)&&new Set(v).size===4;
+const validRank=(v:unknown,count=4):v is number[]=>Array.isArray(v)&&v.length===4&&v.every(x=>Number.isInteger(x)&&x>=0&&x<count)&&new Set(v).size===4;
 const validTruth=(v:any):v is {statements:string[];lie:number}=>!!v&&Array.isArray(v.statements)&&v.statements.length===3&&v.statements.every((x:unknown)=>typeof x==='string'&&clean(x,100)===x&&!!x)&&new Set(v.statements).size===3&&Number.isInteger(v.lie)&&v.lie>=0&&v.lie<3;
 const caps:Record<Mode,number>={personal:30,rank:25,truth:10};
 export const WHO_KNOWS_MINIMUM:Record<Mode,number>={personal:10,rank:5,truth:3};
@@ -27,7 +27,7 @@ function source(account:PersonalAccount,mode:Mode):Snapshot[]{
   return saved.filter(validTruth).map(x=>({id:x.id,text:x.text||'أي جملة كذبة؟',choices:[...x.statements],answer:x.lie}));
  }
  const bank=mode==='personal'?PROFILE_QUESTIONS:RANK_QUESTIONS, values=mode==='personal'?account.direct:account.rank;
- const builtIn=bank.flatMap(q=>{const saved=values?.[q.id];if(!saved||saved.text!==q.text||JSON.stringify(saved.choices)!==JSON.stringify(q.choices))return [];if(mode==='personal'&&(!Number.isInteger(saved.value)||Number(saved.value)<0||Number(saved.value)>=q.choices.length))return [];if(mode==='rank'&&!validRank(saved.value))return [];return [{id:q.id,text:q.text,choices:[...q.choices],answer:saved.value}];});
+ const builtIn=bank.flatMap(q=>{const saved=values?.[q.id];if(!saved||saved.text!==q.text||!Array.isArray(saved.choices))return [];const custom=saved.customOption;const matches=typeof custom==='string'&&custom.length>0&&clean(custom,60)===custom&&!q.choices.includes(custom)&&saved.choices.length===q.choices.length+1&&JSON.stringify([...saved.choices].sort())===JSON.stringify([...q.choices,custom].sort());if(!matches&&JSON.stringify(saved.choices)!==JSON.stringify(q.choices))return [];if(mode==='personal'&&(!Number.isInteger(saved.value)||Number(saved.value)<0||Number(saved.value)>=saved.choices.length))return [];if(mode==='rank'&&!validRank(saved.value,saved.choices.length))return [];return [{id:q.id,text:q.text,choices:[...saved.choices],answer:saved.value}];});
  const custom=mode==='personal'?account.customPersonal:account.customRank;
  for(const [id,q] of Object.entries(custom||{}))if(/^custom_[A-Z2-9]{16}$/.test(id)&&typeof q.text==='string'&&Array.isArray(q.choices)&&q.choices.length===4&&(mode==='rank'?validRank(q.value):Number.isInteger(q.value)&&Number(q.value)>=0&&Number(q.value)<4))builtIn.push({id,text:q.text,choices:[...q.choices],answer:q.value});
  return builtIn;
@@ -61,6 +61,20 @@ export class WhoKnowsChallenges {
     }
     await tx.put(accountKey(uid),a);return ok({saved:true});
    });
+  }
+  // Custom option is shuffled among the original choices so its position does not reveal the answer.
+  if(action==='saveOption'){
+   const mode=body.mode as Mode;if(mode!=='personal'&&mode!=='rank')return err(400,'نوع اللعبة مو صحيح.');
+   const bank=mode==='personal'?PROFILE_QUESTIONS:RANK_QUESTIONS,q=bank.find(x=>x.id===body.id),option=body.option;
+   if(!q||typeof option!=='string'||!option||clean(option,60)!==option)return err(400,'اكتب جواب واضح بحد ٦٠ حرف.');
+   if(q.choices.includes(option))return err(400,'الجواب موجود بالخيارات؛ اختاره مباشرة.');
+   const base=[...q.choices,option];if(mode==='rank'&&(!validRank(body.value,base.length)||!body.value.includes(base.length-1)))return err(400,'رتّب أربعة خيارات ويّا خيارك الخاص.');
+   return this.storage.transaction(async tx=>{const a=await getAccount(tx,uid);if(!a)return err(400,'اكتب اسمك أول.');const existing=source(a,mode);if(!existing.some(x=>x.id===q.id)&&existing.length>=caps[mode])return err(400,'وصلت الحد الأعلى.');const order=shuffle(base.map((_,i)=>i)),choices=order.map(i=>base[i]);const value=mode==='personal'?order.indexOf(base.length-1):body.value.map((n:number)=>order.indexOf(n));const bucket=mode==='personal'?(a.direct ||= {}):(a.rank ||= {});bucket[q.id]={text:q.text,choices,value,customOption:option};await tx.put(accountKey(uid),a);return ok({saved:true});});
+  }
+  // Edits use the saved snapshot's choice indexes, not the original bank's indexes.
+  if(action==='saveAnswer'){
+   const mode=body.mode as Mode;if(mode!=='personal'&&mode!=='rank')return err(400,'نوع اللعبة مو صحيح.');
+   return this.storage.transaction(async tx=>{const a=await getAccount(tx,uid);if(!a)return err(400,'اكتب اسمك أول.');const item=source(a,mode).find(x=>x.id===body.id);if(!item||String(body.id).startsWith('custom_'))return err(404,'ما لكيت السؤال.');if(!Array.isArray(body.expected)||JSON.stringify(body.expected)!==JSON.stringify(item.choices))return err(409,'تغيّرت خيارات السؤال؛ افتح التعديل من جديد.');if(mode==='rank'?!validRank(body.value,item.choices.length):!Number.isInteger(body.value)||body.value<0||body.value>=item.choices.length)return err(400,'الجواب مو صحيح.');const bucket=mode==='personal'?a.direct:a.rank;bucket[body.id].value=body.value;await tx.put(accountKey(uid),a);return ok({saved:true});});
   }
   if(action==='saveCustom'){
    const mode=body.mode as Mode;if(!Object.hasOwn(caps,mode))return err(400,'نوع اللعبة مو صحيح.');
@@ -108,7 +122,7 @@ export class WhoKnowsChallenges {
    const old=await tx.get<Result>(resultKey(id,uid));if(old)return ok({score:old.score,total:old.total,alreadyCompleted:true});
    const answers=body.answers;if(!Array.isArray(answers)||answers.length!==c.items.length)return err(400,'جاوب كل الأسئلة.');
    const mistakes:Result['mistakes']=[];let score=0;
-   for(let i=0;i<c.items.length;i++) {const item=c.items[i],v=answers[i];if(c.mode==='rank'?!validRank(v):!Number.isInteger(v)||v<0||v>=item.choices.length)return err(400,'الجواب مو صحيح.');const correct=JSON.stringify(v)===JSON.stringify(item.answer);if(correct)score++;else {const render=(x:number|number[])=>Array.isArray(x)?x.map(n=>item.choices[n]).join(' ← '):item.choices[x];mistakes.push({question:item.text,guess:render(v),correct:render(item.answer)});}}
+   for(let i=0;i<c.items.length;i++) {const item=c.items[i],v=answers[i];if(c.mode==='rank'?!validRank(v,item.choices.length):!Number.isInteger(v)||v<0||v>=item.choices.length)return err(400,'الجواب مو صحيح.');const correct=JSON.stringify(v)===JSON.stringify(item.answer);if(correct)score++;else {const render=(x:number|number[])=>Array.isArray(x)?x.map(n=>item.choices[n]).join(' ← '):item.choices[x];mistakes.push({question:item.text,guess:render(v),correct:render(item.answer)});}}
    const a=await getAccount(tx,uid),name=a?.name||clean(body.name,40);if(!name)return err(400,'اكتب اسمك أول.');const result:Result={name,score,total:c.items.length,mode:c.mode,at:Date.now(),mistakes};
    const history=await tx.get<Array<{id:string;uid:string}>>(historyKey(c.owner))||[];if(history.length>=10000)return err(429,'وصلنا حد النتائج.');history.push({id,uid});
    const rows=mistakes.map((m,i)=>`${i+1}. ${m.question}\nاختار: ${m.guess}\nجوابك: ${m.correct}`).join('\n\n');const summary=`📊 ${name} جاوب على رابطك\nالنتيجة: ${score}/${c.items.length}\n\n${rows?`الأسئلة اللي غلط بيها:\n${rows}`:'جاوب كلهن صح.'}`;const message=summary.length>3800?summary.slice(0,3700)+'\n\nبقية التفاصيل بإحصائياتك.':summary;

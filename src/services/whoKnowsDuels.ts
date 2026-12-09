@@ -106,7 +106,7 @@ export class WhoKnowsDuels {
    if(body.mode==='rank' && (!Number.isInteger(body.index)||body.index<0||body.index>=choices.length))return err(400,'السؤال مو صحيح.');
    return this.storage.transaction(async tx=>{const account=await getAccount(tx,uid);if(!account)return err(400,'اكتب اسمك أول.');
     if(body.mode==='truth')account.truth=body.value;
-    else {const q=choices[body.index];account.rank ||= {};account.rank['rank'+body.index]={text:q.text,choices:[...q.choices],value:body.value};}
+    else {const q=choices[body.index];account.rank ||= {};if(!account.rank['rank'+body.index]?.customOption)account.rank['rank'+body.index]={text:q.text,choices:[...q.choices],value:body.value};}
     await tx.put(accountKey(uid),account);return ok({saved:true});});
   }
   if(action==='create'){
@@ -141,7 +141,7 @@ export class WhoKnowsDuels {
     if(!canOwn(r.mode,body.value))return err(400,'الجواب مو صحيح.');me.own=body.value;
     const account=await getAccount(tx,uid);if(account){
      if(r.mode==='truth'){account.truth=body.value;const old=account.truthSets?.find(x=>x.id==='legacy');if(old){old.statements=[...body.value.statements];old.lie=body.value.lie;}}
-     else {const q=question(r);const bucket=r.mode==='direct'?(account.direct ||= {}):(account.rank ||= {});bucket[q.id]={text:q.text,choices:[...q.choices],value:body.value};}
+     else {const q=question(r);const bucket=r.mode==='direct'?(account.direct ||= {}):(account.rank ||= {});if(!bucket[q.id]?.customOption)bucket[q.id]={text:q.text,choices:[...q.choices],value:body.value};}
      await tx.put(accountKey(uid),account);
     }
     if(r.players.length===2&&r.players.every(p=>p.own!==undefined))r.phase='guess';

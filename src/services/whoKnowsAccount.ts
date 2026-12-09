@@ -1,6 +1,6 @@
 /** A single private identity for all who-knows modes, shared by both UIs. */
 import type {ProfileStore} from './whoKnowsProfiles';
-export type SavedQuestion = {text:string;choices:string[];value:number|number[]};
+export type SavedQuestion = {text:string;choices:string[];value:number|number[];customOption?:string};
 export type PersonalAccount = {
  name:string;
  profileId?:string;

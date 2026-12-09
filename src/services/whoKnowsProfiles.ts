@@ -158,7 +158,7 @@ function publicProfile(p: Profile) {
 async function linkProfile(tx:Pick<ProfileStore,'get'|'put'>,account:PersonalAccount,p:Profile){
  if(p.title===`اختبار ${p.name}`)p.title=`اختبار ${account.name}`;
  p.name=account.name;account.profileId=p.id;account.direct ||= {};
- for(const q of p.items)account.direct[q.id]={text:q.text,choices:[...q.choices],value:q.correct};
+ for(const q of p.items)if(!account.direct[q.id]?.customOption)account.direct[q.id]={text:q.text,choices:[...q.choices],value:q.correct};
  await tx.put(profileKey(p.id),p);await tx.put(accountKey(p.owner),account);
 }
 
@@ -218,7 +218,7 @@ export class WhoKnowsProfiles {
         let id=''; for(let i=0;i<5;i++){const candidate=makeId();if(!await tx.get(profileKey(candidate))){id=candidate;break;}}
         if(!id) return err(503,'ما كدرت أسوّي الرابط، جرّب مرة ثانية.');
         const p:Profile={id,owner:uid,name:account?.name||draft.name,title:draft.title,theme:draft.theme,items:draft.answers.map(a=>{const q=questions.get(a.question)!;return {id:q.id,text:q.text,choices:[...q.choices],correct:a.choice};}),createdAt:Date.now(),active:true,count:0,total:0,high:0,perQuestion:Array(10).fill(0)};
-        data.profiles.push(id);delete data.draft;await tx.put(profileKey(id),p);await tx.put(userKey(uid),data);if(account){account.profileId=id;account.direct ||= {};for(const q of p.items){account.direct[q.id]={text:q.text,choices:[...q.choices],value:q.correct};}await tx.put(accountKey(uid),account);}return ok({profile:publicProfile(p)});
+        data.profiles.push(id);delete data.draft;await tx.put(profileKey(id),p);await tx.put(userKey(uid),data);if(account){account.profileId=id;account.direct ||= {};for(const q of p.items){if(!account.direct[q.id]?.customOption)account.direct[q.id]={text:q.text,choices:[...q.choices],value:q.correct};}await tx.put(accountKey(uid),account);}return ok({profile:publicProfile(p)});
       });
     }
     const id=body.id;
@@ -258,7 +258,7 @@ export class WhoKnowsProfiles {
     }
     if (action === 'accountEditAnswer') {
       const index=body.index,choice=body.choice;
-      return this.storage.transaction(async tx=>{const p=await tx.get<Profile>(profileKey(id));const a=await getAccount(tx,uid);if(!p||p.owner!==uid||!a||a.profileId!==id)return err(404,'ما لكيت الملف.');if(!Number.isInteger(index)||index<0||index>=p.items.length||!Number.isInteger(choice)||choice<0||choice>=p.items[index].choices.length)return err(400,'الاختيار مو صحيح.');if(p.items[index].correct!==choice){p.items[index].correct=choice;p.revision=(p.revision||0)+1;}const q=p.items[index];a.direct ||= {};a.direct[q.id]={text:q.text,choices:[...q.choices],value:choice};await tx.put(accountKey(uid),a);await tx.put(profileKey(id),p);return ok({updated:true});});
+      return this.storage.transaction(async tx=>{const p=await tx.get<Profile>(profileKey(id));const a=await getAccount(tx,uid);if(!p||p.owner!==uid||!a||a.profileId!==id)return err(404,'ما لكيت الملف.');if(!Number.isInteger(index)||index<0||index>=p.items.length||!Number.isInteger(choice)||choice<0||choice>=p.items[index].choices.length)return err(400,'الاختيار مو صحيح.');if(p.items[index].correct!==choice){p.items[index].correct=choice;p.revision=(p.revision||0)+1;}const q=p.items[index];a.direct ||= {};if(!a.direct[q.id]?.customOption)a.direct[q.id]={text:q.text,choices:[...q.choices],value:choice};await tx.put(accountKey(uid),a);await tx.put(profileKey(id),p);return ok({updated:true});});
     }
     if (action === 'resume') {
       return this.storage.transaction(async tx=>{const p=await tx.get<Profile>(profileKey(id));if(!p||p.owner!==uid)return err(404,'ما لكيت الملف.');p.active=true;await tx.put(profileKey(id),p);return ok({active:true});});

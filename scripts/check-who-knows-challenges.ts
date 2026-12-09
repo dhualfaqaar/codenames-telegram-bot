@@ -37,3 +37,19 @@ const stale:any=await s.handle(owner,'prepare',{mode:'truth',method:'auto',count
 const pending:any=await create({mode:'personal',method:'auto',count:1});await s.handle({id:'444'},'submit',{id:pending.data.id,name:'صديق',answers:[0]});let tries=0;await p.notifyResult(pending.data.id,'444',async()=>{tries++;return false});await p.notifyResult(pending.data.id,'444',async()=>{tries++;return true});assert.equal(tries,1);const jobKey=`wkprofile:notice:${pending.data.id}:444`;const job:any=await storage.get(jobKey);job.nextAt=0;await storage.put(jobKey,job);await p.notifyResult(pending.data.id,'444',async()=>{tries++;return true});assert.equal(tries,2);assert.equal(await storage.get(jobKey),undefined);
 
 const exp:any=await s.handle(owner,'prepare',{mode:'personal',method:'auto',count:1});const record:any=await storage.get('wkchallenge:preview:111');record.createdAt=Date.now()-31*60*1000;await storage.put('wkchallenge:preview:111',record);assert.equal((await s.handle(owner,'create',{token:exp.data.token})).status,409);assert.equal((await s.handle(owner,'create',{mode:'personal',method:'auto',count:1})).status,400);
+
+// Added answers are private, survive edits/re-entry, and remain in old snapshots.
+for(const mode of ['personal','rank'] as const){
+ const lib0:any=await s.handle(owner,'library',{mode});const q=lib0.data.catalog[0];const option='خيار جديد '+mode;
+ assert.equal((await s.handle(owner,'saveOption',{mode,id:q.id,option:' '.repeat(3)})).status,400);
+ assert.equal((await s.handle(owner,'saveOption',{mode,id:q.id,option:q.choices[0]})).status,400);
+ assert.equal((await s.handle(owner,'saveOption',{mode,id:q.id,option,...(mode==='rank'?{value:[4,0,1,2]}:{})})).status,200);
+ const lib1:any=await s.handle(owner,'library',{mode});const item=lib1.data.items.find((x:any)=>x.id===q.id);assert.equal(item.choices.length,q.choices.length+1);assert(mode==='rank'?item.answer.map((n:number)=>item.choices[n]).join('|')===[option,...q.choices.slice(0,3)].join('|'):item.choices[item.answer]===option);
+ const draft:any=await s.handle(owner,'prepare',{mode,method:'manual',ids:[q.id],expected:[item]});const made2:any=await s.handle(owner,'create',{token:draft.data.token});const id2=made2.data.id;
+ const visible:any=await s.handle(friend,'view',{id:id2});assert(!JSON.stringify(visible.data).includes('answer'));assert(!JSON.stringify(visible.data).includes('customOption'));
+ assert.equal((await s.handle(owner,'saveAnswer',{mode,id:q.id,value:item.answer,expected:[]})).status,409);
+ const revised=mode==='rank'?[0,1,2,3]:0;assert.equal((await s.handle(owner,'saveAnswer',{mode,id:q.id,value:revised,expected:item.choices})).status,200);
+ const restart=new WhoKnowsChallenges(storage);const reopened:any=await restart.handle(owner,'library',{mode});assert.deepEqual(reopened.data.items.find((x:any)=>x.id===q.id).answer,revised);
+ assert.deepEqual((await s.handle(friend,'view',{id:id2}) as any).data.challenge.questions,visible.data.challenge.questions);
+ assert.equal((await s.handle(friend,'submit',{id:id2,answers:[item.answer]}) as any).data.score,1);
+}
