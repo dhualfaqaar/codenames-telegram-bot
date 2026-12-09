@@ -5063,13 +5063,14 @@ export class TelegramBotManager {
       await this.answerInlineQuery(iq.id, results, button);
     };
 
-    const knownShare=rawQ.match(/^wkshare_([A-Z2-9]{16})$/i);
+    const knownShare=rawQ.match(/^(wkshare|wknshare)_([A-Z2-9]{16})$/i);
     if(knownShare) {
-      const id=knownShare[1].toUpperCase();
+      const id=knownShare[2].toUpperCase();
+      const native=knownShare[1].toLowerCase() === 'wknshare';
       const info=this.whoKnowsShareInfo ? await this.whoKnowsShareInfo(deployerId,id) : null;
       const username=info ? await this.getBotUsername() : undefined;
       if(!info || !username) { await answer([]); return; }
-      await answer([{type:'article',id:`wkshare_${id}`,title:info.title,description:'انشر اختبارك بزر يفتح البوت',input_message_content:{message_text:`🤝 ${info.title}\nاختبار ${info.name} — تگدر تعرفه؟`},reply_markup:{inline_keyboard:[[{text:'🎮 ابدأ الاختبار',url:`https://t.me/${username}?start=wkp_${id}`}]]}}]);
+      await answer([{type:'article',id:`${native ? 'wknshare' : 'wkshare'}_${id}`,title:info.title,description:'انشر اختبارك بزر يفتح البوت',input_message_content:{message_text:`🤝 ${info.title}\nاختبار ${info.name} — تگدر تعرفه؟`},reply_markup:{inline_keyboard:[[{text:'🎮 ابدأ الاختبار',url:`https://t.me/${username}?start=${native ? 'wknp' : 'wkp'}_${id}`}]]}}]);
       return;
     }
 
@@ -8283,7 +8284,7 @@ export class TelegramBotManager {
       }
 
       if (game.id === 'who_knows' && this.whoKnowsShareInfo) {
-        return {text:'🤝 *منو يعرف الثاني أكثر؟*\nاختبارات شخصية، مواجهة مباشرة، ترتيب أولويات، وحقيقتين وكذبة.',keyboard:[[{text:'🎮 افتح اللعبة',web_app:{url:new URL('/who-knows',this.interactiveGamesUrl).toString()}}],[{text:'🔙 رجوع',callback_data:'hub:duo'}]]};
+        return {text:'🤝 *منو يعرف الثاني أكثر؟*\nاختبارات شخصية، مواجهة مباشرة، ترتيب أولويات، وحقيقتين وكذبة.',keyboard:[[{text:'🎮 العب داخل البوت',callback_data:'wn:home'}],[{text:'🔙 رجوع',callback_data:'hub:duo'}]]};
       }
 
       const gqKind: GG.QuizKind | null =

@@ -16,6 +16,7 @@ import { InteractiveGameRooms } from '../src/services/interactiveGameRooms';
 import { StudyRooms } from '../src/services/studyRooms';
 import { WhoKnowsProfiles } from '../src/services/whoKnowsProfiles';
 import { WhoKnowsDuels } from '../src/services/whoKnowsDuels';
+import { WhoKnowsNative } from '../src/services/whoKnowsNative';
 import { AmongUsRooms } from '../src/services/amongUsRooms';
 import { amongUsMiniAppHtml } from '../src/services/amongUsMiniApp';
 import { BOOKS_BUILD, BUILD_FEATURES, BUILD_STORAGE_KEY, BUILD_TAG, INTERACTIVE_APP_BUILD } from '../src/services/buildInfo';
@@ -236,6 +237,7 @@ export class BotState {
   private readonly studyRooms: StudyRooms;
   private readonly whoKnowsProfiles: WhoKnowsProfiles;
   private readonly whoKnowsDuels: WhoKnowsDuels;
+  private nativeWhoKnows: WhoKnowsNative | null = null;
   private bot: TelegramBotManager | null = null;
   private botLoading: Promise<TelegramBotManager> | null = null;
   private readonly stateStore: PartitionedBotState;
@@ -594,6 +596,9 @@ export class BotState {
         if (oldest !== undefined) (this as any)._seenIds.delete(oldest);
       }
     }
+
+    if (!this.nativeWhoKnows) this.nativeWhoKnows = new WhoKnowsNative(this.state.storage, this.whoKnowsProfiles, this.whoKnowsDuels, bot, String(this.env.OWNER_ID || ''), this.env.DEPLOYMENT_ENV === 'test' && this.env.PREVIEW_MODE !== 'true');
+    if (await this.nativeWhoKnows.handle(update)) return new Response('ok');
 
     // The test owner controls the bot. A guest may only open an explicitly
     // shared who-knows link; other updates remain private to the owner.

@@ -30,6 +30,7 @@ function view(r:Room,uid:string){
 }
 export class WhoKnowsDuels {
  constructor(private storage:ProfileStore){}
+ async memberIds(id:string):Promise<string[]> {if(!validCode(id))return [];const room=await this.storage.get<Room>(key(id));return room?.players.map(p=>p.id) || [];}
  async handle(user:ProfileIdentity,action:string,body:any={}){
   const uid=String(user?.id||'');if(!/^\d{1,20}$/.test(uid))return err(401,'افتح اللعبة من تيليگرام.');
   if(!body||typeof body!=='object'||Array.isArray(body))return err(400,'طلب غير صالح.');
