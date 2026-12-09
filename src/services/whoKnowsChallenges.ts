@@ -18,6 +18,7 @@ const clean=(x:unknown,n:number)=>String(x??'').replace(/[\u0000-\u001f\u007f]/g
 const validRank=(v:unknown):v is number[]=>Array.isArray(v)&&v.length===4&&v.every(x=>Number.isInteger(x)&&x>=0&&x<4)&&new Set(v).size===4;
 const validTruth=(v:any):v is {statements:string[];lie:number}=>!!v&&Array.isArray(v.statements)&&v.statements.length===3&&v.statements.every((x:unknown)=>typeof x==='string'&&clean(x,100)===x&&!!x)&&new Set(v.statements).size===3&&Number.isInteger(v.lie)&&v.lie>=0&&v.lie<3;
 const caps:Record<Mode,number>={personal:30,rank:25,truth:10};
+export const WHO_KNOWS_MINIMUM:Record<Mode,number>={personal:10,rank:5,truth:3};
 function newId(){const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);const alphabet='23456789ABCDEFGHJKLMNPQRSTUVWXYZ';return Array.from(bytes,b=>alphabet[b%alphabet.length]).join('');}
 function shuffle<T>(values:T[]){const copy=values.slice();for(let i=copy.length-1;i>0;i--){const r=new Uint32Array(1);crypto.getRandomValues(r);const j=r[0]%(i+1);[copy[i],copy[j]]=[copy[j],copy[i]];}return copy;}
 function source(account:PersonalAccount,mode:Mode):Snapshot[]{
@@ -78,7 +79,7 @@ export class WhoKnowsChallenges {
   if(action==='prepare'){
    const mode=body.mode as Mode;if(!Object.hasOwn(caps,mode))return err(400,'نوع اللعبة مو صحيح.');
    return this.storage.transaction(async tx=>{
-    const a=await getAccount(tx,uid);if(!a)return err(400,'اكتب اسمك أول.');const items=source(a,mode);let selected:Snapshot[];
+    const a=await getAccount(tx,uid);if(!a)return err(400,'اكتب اسمك أول.');const items=source(a,mode);if(items.length<WHO_KNOWS_MINIMUM[mode])return err(400,`جاوب ${WHO_KNOWS_MINIMUM[mode]} أسئلة بالمكتبة أول.`);let selected:Snapshot[];
     if(body.method==='auto'){const n=body.count;if(!Number.isInteger(n)||n<1||n>caps[mode]||n>items.length)return err(400,'اختار عدد من الأسئلة المحفوظة.');selected=shuffle(items).slice(0,n);}
     else if(body.method==='manual'){if(!Array.isArray(body.ids)||!body.ids.length||body.ids.length>caps[mode]||new Set(body.ids).size!==body.ids.length)return err(400,'اختار أسئلة مختلفة من مكتبتك.');const byId=new Map(items.map(x=>[x.id,x]));selected=body.ids.map((id:string)=>byId.get(id));if(selected.some(x=>!x))return err(400,'السؤال مو موجود بمكتبتك.');}
     else return err(400,'اختار طريقة المشاركة.');

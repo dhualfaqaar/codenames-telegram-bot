@@ -49,7 +49,7 @@ try {
    const nativeText=async(uid:number,text:string)=>dispatch(mf,{update_id:seq++,message:{message_id:seq,date:1,from:user(uid),chat:{id:uid,type:'private'},text}});
    const lastNative=(uid:number)=>events.filter(e=>(e.method==='sendMessage'||e.method==='editMessageText') && String(e.body.chat_id)===String(uid)).at(-1)?.body;
    const pressNative=async(uid:number,op:string,arg?:string|number)=>{const suffix=arg===undefined?`:${op}`:`:${op}:${arg}`;const item=lastNative(uid).reply_markup.inline_keyboard.flat().find((b:any)=>b.callback_data?.endsWith(suffix));assert(item,`missing ${op} on ${lastNative(uid).text}`);await nativeCallback(uid,item.callback_data)};
-   await nativeCallback(111,'hub:g:who_knows');await nativeText(111,'كرار');await pressNative(111,'personal');await pressNative(111,'libauto');for(let n=0;n<10;n++)await pressNative(111,'libpick',0);await pressNative(111,'libmanual');
+   await nativeCallback(111,'hub:g:who_knows');await nativeText(111,'كرار');await pressNative(111,'personal');for(let n=0;n<10;n++)await pressNative(111,'libpick',0);await pressNative(111,'libmanual');
    for(let n=0;n<5;n++)await pressNative(111,'libtoggle',n);await pressNative(111,'libpreview');await pressNative(111,'libcreate');const ready=lastNative(111);assert(ready.text.includes('رابطك جاهز'));
    const direct=ready.reply_markup.inline_keyboard.flat().find((b:any)=>b.url?.startsWith('https://t.me/share/url?'));assert(direct);
    const link=new URL(direct.url).searchParams.get('url');assert(link);const target=new URL(link);assert.equal(target.hostname,'t.me');assert.equal(target.pathname,'/'+name);const start=target.searchParams.get('start');assert.match(start||'',/^wknq_[A-Z2-9]{16}$/);

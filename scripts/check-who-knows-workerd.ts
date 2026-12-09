@@ -24,6 +24,7 @@ try{
  const create=await req(a,'duel','create',{name:'أحمد',mode:'direct'}),room=create.data.room.id;
  assert.equal((await req(b,'duel','join',{name:'علي',id:room})).status,200);
  await req(a,'profile','accountName',{name:'أحمد'});await req(b,'profile','accountName',{name:'علي'});
+ for(const mode of ['personal','rank','truth'])assert.equal((await req(a,'challenge','prepare',{mode,method:'auto',count:1})).status,400,'initial setup is required even via the signed API');
  for(const item of answers)assert.equal((await req(a,'challenge','save',{mode:'personal',id:item.question,value:item.choice})).status,200);
  const library=await req(a,'challenge','library',{mode:'personal'});const draft=await req(a,'challenge','prepare',{mode:'personal',method:'manual',ids:answers.slice(0,3).map((x:any)=>x.question)});assert.equal(draft.data.items.length,library.data.items.slice(0,3).length);const snapshot=await req(a,'challenge','create',{token:draft.data.token});const challengeId=snapshot.data.id;assert(challengeId);
  const preview=await req(b,'challenge','view',{id:challengeId});assert.equal(preview.data.challenge.questions.length,3);assert(!JSON.stringify(preview.data).includes('answer'));
