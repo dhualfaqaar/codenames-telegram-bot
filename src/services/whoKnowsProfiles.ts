@@ -1,3 +1,4 @@
+import { accountKey, getAccount, normalizeName, publicAccount } from './whoKnowsAccount';
 /** Private profile quizzes for «منو يعرف الثاني؟». No Telegram names are stored. */
 export interface ProfileStore {
   get<T = unknown>(key: string): Promise<T | undefined>;
@@ -8,7 +9,7 @@ export type ProfileIdentity = { id: string; guest?: boolean };
 type Question = { id: string; text: string; choices: string[] };
 type Answer = { question: string; choice: number };
 type Draft = { name: string; title: string; theme: string; answers: Answer[] };
-type Profile = { id: string; owner: string; name: string; title: string; theme: string; items: Array<Question & {correct:number}>; createdAt: number; active: boolean; count: number; total: number; high: number; perQuestion: number[] };
+type Profile = { id: string; owner: string; name: string; title: string; theme: string; items: Array<Question & {correct:number}>; createdAt: number; active: boolean; count: number; total: number; high: number; perQuestion: number[]; revision?:number };
 type Result = { name: string; score: number; at: number };
 type UserData = { draft?: Draft; profiles: string[] };
 
@@ -79,7 +80,11 @@ function validAnswers(raw: unknown, exact: boolean): Answer[] | null {
   return out;
 }
 function publicProfile(p: Profile) {
-  return {id:p.id,name:p.name,title:p.title,theme:p.theme,questions:p.items.map(({id,text,choices})=>({id,text,choices})),createdAt:p.createdAt};
+  return {id:p.id,name:p.name,title:p.title,theme:p.theme,questions:p.items.map(({id,text,choices})=>({id,text,choices})),createdAt:p.createdAt,revision:p.revision||0};
+}
+
+export async function syncProfileAnswer(tx:Pick<ProfileStore,'get'|'put'>,uid:string,profileId:string|undefined,q:{id:string;text:string;choices:string[]},value:number){
+ if(!profileId)return;const p=await tx.get<Profile>(profileKey(profileId));if(!p||p.owner!==uid)return;const item=p.items.find(x=>x.id===q.id && x.text===q.text && JSON.stringify(x.choices)===JSON.stringify(q.choices));if(!item||item.correct===value)return;item.correct=value;p.revision=(p.revision||0)+1;await tx.put(profileKey(profileId),p);
 }
 
 export class WhoKnowsProfiles {
@@ -93,6 +98,12 @@ export class WhoKnowsProfiles {
     const uid = String(user?.id || '');
     if (!/^\d{1,20}$/.test(uid)) return err(401,'افتح اللعبة من تيليگرام.');
     if (!body || typeof body !== 'object' || Array.isArray(body)) return err(400,'الطلب مو صحيح.');
+    if (action === 'account') return ok({account:publicAccount(await getAccount(this.storage,uid))});
+    if (action === 'accountName') {const name=normalizeName(body.name);if(!name)return err(400,'اكتب اسمك أول.');return this.storage.transaction(async tx=>{const account=await getAccount(tx,uid)||{name,direct:{},rank:{},stats:{}};const old=account.name;account.name=name;if(account.profileId){const p=await tx.get<Profile>(profileKey(account.profileId));if(p?.owner===uid){p.name=name;if(p.title===`اختبار ${old}`)p.title=`اختبار ${name}`;await tx.put(profileKey(p.id),p);}}await tx.put(accountKey(uid),account);return ok({account:publicAccount(account)});});}
+    if (action === 'accountProfile') {
+      const id=body.id;if(!validId(id))return err(400,'رابط الاختبار مو صحيح.');
+      return this.storage.transaction(async tx=>{const p=await tx.get<Profile>(profileKey(id));const a=await getAccount(tx,uid);if(!p||p.owner!==uid||!a)return err(404,'ما لكيت الملف.');if(a.profileId&&a.profileId!==id)return err(409,'عندك ملف مرتبط بحسابك.');if(p.title===`اختبار ${p.name}`)p.title=`اختبار ${a.name}`;p.name=a.name;await tx.put(profileKey(id),p);a.profileId=id;a.direct ||= {};for(const q of p.items){a.direct[q.id]={text:q.text,choices:[...q.choices],value:q.correct};}await tx.put(accountKey(uid),a);return ok({account:publicAccount(a)});});
+    }
     if (action === 'questions') return ok({questions:PROFILE_QUESTIONS,guestOnly:!!user.guest});
     if (action === 'mine') {
       const data = await this.storage.get<UserData>(userKey(uid)) || blank();
@@ -108,12 +119,13 @@ export class WhoKnowsProfiles {
     if (action === 'publish') {
       return this.storage.transaction(async tx=>{
         const data=await tx.get<UserData>(userKey(uid)) || blank(), draft=data.draft;
+        const account=await getAccount(tx,uid);if(account?.profileId)return err(409,'عندك ملف منشور، افتحه من اللعبة.');
         if (!draft || !draft.name || !draft.title || !validAnswers(draft.answers,true) || !themes.has(draft.theme)) return err(400,'اكتب الاسم والعنوان واختار ١٠ أسئلة.');
         if (data.profiles.length >= 50) return err(429,'وصلت حد الملفات.');
         let id=''; for(let i=0;i<5;i++){const candidate=makeId();if(!await tx.get(profileKey(candidate))){id=candidate;break;}}
         if(!id) return err(503,'ما كدرت أسوّي الرابط، جرّب مرة ثانية.');
-        const p:Profile={id,owner:uid,name:draft.name,title:draft.title,theme:draft.theme,items:draft.answers.map(a=>{const q=questions.get(a.question)!;return {id:q.id,text:q.text,choices:[...q.choices],correct:a.choice};}),createdAt:Date.now(),active:true,count:0,total:0,high:0,perQuestion:Array(10).fill(0)};
-        data.profiles.push(id);delete data.draft;await tx.put(profileKey(id),p);await tx.put(userKey(uid),data);return ok({profile:publicProfile(p)});
+        const p:Profile={id,owner:uid,name:account?.name||draft.name,title:draft.title,theme:draft.theme,items:draft.answers.map(a=>{const q=questions.get(a.question)!;return {id:q.id,text:q.text,choices:[...q.choices],correct:a.choice};}),createdAt:Date.now(),active:true,count:0,total:0,high:0,perQuestion:Array(10).fill(0)};
+        data.profiles.push(id);delete data.draft;await tx.put(profileKey(id),p);await tx.put(userKey(uid),data);if(account){account.profileId=id;account.direct ||= {};for(const q of p.items){account.direct[q.id]={text:q.text,choices:[...q.choices],value:q.correct};}await tx.put(accountKey(uid),account);}return ok({profile:publicProfile(p)});
       });
     }
     const id=body.id;
@@ -130,10 +142,11 @@ export class WhoKnowsProfiles {
         const p=await tx.get<Profile>(profileKey(id));if(!p || !p.active) return err(404,'الاختبار مو موجود أو رابطه موقوف.');
         if(p.owner===uid) return err(403,'هذا اختبارك؛ شاركه حتى غيرك يجاوب عليه.');
         const previous=await tx.get<Result>(resultKey(id,uid));if(previous) return ok({score:previous.score,alreadyCompleted:true});
+        if((p.revision||0)!==(body.revision??0))return err(409,'تغيّرت أجوبة الاختبار؛ افتح الرابط وابدأ من جديد.');
         const submitted=body.answers;
         if(!Array.isArray(submitted) || submitted.length!==10 || p.items.length!==10 || p.items.some((a,i)=>submitted[i]?.question!==a.id || !Number.isInteger(submitted[i]?.choice) || submitted[i].choice<0 || submitted[i].choice>=a.choices.length)) return err(400,'جاوب الأسئلة العشرة بالترتيب.');
         const hits=p.items.map((a,i)=>a.correct===submitted[i].choice);
-        const score=hits.filter(Boolean).length; const result:Result={name,score,at:Date.now()};
+        const score=hits.filter(Boolean).length; const account=await getAccount(tx,uid);const result:Result={name:account?.name||name,score,at:Date.now()};
         const results=await tx.get<Result[]>(indexKey(id)) || [];
         if(results.length>=10000) return err(429,'وصل الاختبار لأعلى عدد مشاركات.');
         results.push(result);p.count++;p.total+=score;p.high=Math.max(p.high,score);p.perQuestion=p.perQuestion.map((v,i)=>v+(hits[i]?1:0));
@@ -145,7 +158,14 @@ export class WhoKnowsProfiles {
     if (action === 'ownerDetails') {
       const p=await this.storage.get<Profile>(profileKey(id));
       if(!p || p.owner!==uid) return err(404,'ما لكيت الملف.');
-      return ok({profile:{id:p.id,name:p.name,title:p.title,active:p.active,items:p.items.map(({text,choices,correct})=>({text,answer:choices[correct]}))}});
+      return ok({profile:{id:p.id,name:p.name,title:p.title,active:p.active,items:p.items.map(({id,text,choices,correct})=>({id,text,choices:[...choices],choice:correct,answer:choices[correct]}))}});
+    }
+    if (action === 'accountEditAnswer') {
+      const index=body.index,choice=body.choice;
+      return this.storage.transaction(async tx=>{const p=await tx.get<Profile>(profileKey(id));const a=await getAccount(tx,uid);if(!p||p.owner!==uid||!a||a.profileId!==id)return err(404,'ما لكيت الملف.');if(!Number.isInteger(index)||index<0||index>=p.items.length||!Number.isInteger(choice)||choice<0||choice>=p.items[index].choices.length)return err(400,'الاختيار مو صحيح.');if(p.items[index].correct!==choice){p.items[index].correct=choice;p.revision=(p.revision||0)+1;}const q=p.items[index];a.direct ||= {};a.direct[q.id]={text:q.text,choices:[...q.choices],value:choice};await tx.put(accountKey(uid),a);await tx.put(profileKey(id),p);return ok({updated:true});});
+    }
+    if (action === 'resume') {
+      return this.storage.transaction(async tx=>{const p=await tx.get<Profile>(profileKey(id));if(!p||p.owner!==uid)return err(404,'ما لكيت الملف.');p.active=true;await tx.put(profileKey(id),p);return ok({active:true});});
     }
     if (action === 'stats') {
       const p=await this.storage.get<Profile>(profileKey(id));if(!p || p.owner!==uid) return err(404,'ما لكيت الملف.');

@@ -11,8 +11,8 @@ const dom=new JSDOM(readFileSync('public/who-knows-app.html','utf8'),{url:'https
 const w:any=dom.window;const tick=()=>new Promise(r=>setTimeout(r,10));
 async function click(label:string){for(let i=0;i<40;i++){const b=Array.from(w.document.querySelectorAll('button')).find((x:any)=>x.textContent.includes(label)) as any;if(b){b.click();await tick();return;}await tick();}throw Error('Missing button '+label+' on '+w.document.body.textContent.slice(0,300))}
 try{
- await tick();assert(w.document.body.textContent.includes('رتّب أولوياتي'));assert(w.document.body.textContent.includes('حقيقتين وكذبة'));
- await click('سوّي اختباري');let fields=w.document.querySelectorAll('input');fields[0].value='أحمد';fields[1].value='اختبار أحمد';await click('كمّل للأسئلة');
+ await tick();w.document.querySelector('input').value='أحمد';await click('حفظ');assert(w.document.body.textContent.includes('رتّب أولوياتي'));assert(w.document.body.textContent.includes('حقيقتين وكذبة'));
+ await click('منو يعرفني؟');
  await click('تخطّاه');assert(w.document.body.textContent.includes('مختار 0 من ١٠'));
  await click('اللي قبله');
  for(let i=0;i<10;i++){const choice=w.document.querySelector('button.choice');assert(choice);choice.click();await tick();}

@@ -16,6 +16,7 @@ import { InteractiveGameRooms } from '../src/services/interactiveGameRooms';
 import { StudyRooms } from '../src/services/studyRooms';
 import { WhoKnowsProfiles } from '../src/services/whoKnowsProfiles';
 import { WhoKnowsDuels } from '../src/services/whoKnowsDuels';
+import { guestKey } from '../src/services/whoKnowsAccount';
 import { WhoKnowsNative } from '../src/services/whoKnowsNative';
 import { AmongUsRooms } from '../src/services/amongUsRooms';
 import { amongUsMiniAppHtml } from '../src/services/amongUsMiniApp';
@@ -457,9 +458,11 @@ export class BotState {
       return Response.json(result, { headers: { 'Cache-Control': 'no-store' } });
     }
     if (pathname === '/who-knows-action' && request.method === 'POST') {
-      const payload = await request.json() as { user: {id: string}; action: string; body: unknown; kind: string };
+      const payload = await request.json() as { user: {id: string;guest?:boolean}; action: string; body: unknown; kind: string };
+      if(payload.user.guest && payload.kind==='profile' && ['account','accountName'].includes(payload.action) && !await this.state.storage.get(guestKey(payload.user.id))) return Response.json({ok:false,error:'افتح رابط الدعوة أول.'},{status:403});
       const service = payload.kind === 'duel' ? this.whoKnowsDuels : this.whoKnowsProfiles;
       const result = await service.handle(payload.user, payload.action, payload.body);
+      if(payload.user.guest && result.status===200 && ((payload.kind==='profile' && payload.action==='view') || (payload.kind==='duel' && ['join','invite'].includes(payload.action) && (payload.action!=='invite' || (result.data as any).available)))) await this.state.storage.put(guestKey(payload.user.id),true);
       return Response.json(result.data, {status:result.status, headers:{'Cache-Control':'no-store'}});
     }
     if (pathname === '/study-action' && request.method === 'POST') {
@@ -713,7 +716,7 @@ export default {
       let body:any; try { const raw=await request.text(); if(raw.length>16384) return Response.json({error:'request too large'},{status:413}); body=JSON.parse(raw); } catch {return Response.json({error:'invalid JSON'},{status:400});}
       if(!body || typeof body!=='object' || Array.isArray(body) || !['profile','duel'].includes(body.kind) || typeof body.action!=='string') return Response.json({error:'invalid request'},{status:400});
       const guest=env.DEPLOYMENT_ENV==='test' && String(user.id)!==String(env.OWNER_ID||'');
-      const guestAllowed = body.kind==='profile' ? ['questions','view','submit'].includes(body.action) : ['join','view','own','guess'].includes(body.action);
+      const guestAllowed = body.kind==='profile' ? ['questions','view','submit','account','accountName'].includes(body.action) : ['invite','join','view','own','guess'].includes(body.action);
       if(guest && !guestAllowed) return Response.json({error:'هذا القسم خاص بصاحب بوت التجربة'},{status:403});
       try {return await stub.fetch('https://bot.internal/who-knows-action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user:{id:user.id,guest},kind:body.kind,action:body.action,body:body.body})});}
       catch(error) {logRuntimeFailure('WHO_KNOWS_FAILED',error,env);return Response.json({error:'تعذّر الاتصال، حاول مجددًا'},{status:503});}
