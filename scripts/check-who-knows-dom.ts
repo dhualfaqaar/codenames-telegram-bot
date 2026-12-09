@@ -17,7 +17,7 @@ try{
  await click('اللي قبله');
  for(let i=0;i<10;i++){const choice=w.document.querySelector('button.choice');assert(choice);choice.click();await tick();}
  assert(w.document.body.textContent.includes('راجع اختبارك'));await click('انشر الاختبار');const link=w.document.querySelector('a.profile-link');assert(link && /^https:\/\/t.me\/test_bot\?start=wkp_[A-Z2-9]{16}$/.test(link.href));
- const app=w.document.getElementById('app');assert(!app.textContent.includes('ملفاتي'));assert(!app.textContent.includes('الأسئلة والأجوبة'));await click('دز الرابط');assert.equal(new URL(shared).searchParams.get('url'),link.href);
+ const app=w.document.getElementById('app');assert(!app.textContent.includes('ملفاتي'));assert(!Array.from(app.querySelectorAll('button')).some((b:any)=>/وقّف|بطاقة|ملفاتي/.test(b.textContent)));assert(!app.textContent.includes('الأسئلة والأجوبة'));await click('دز الرابط');assert.equal(new URL(shared).searchParams.get('url'),link.href);
  await click('عدّل أجوبتي');assert(app.textContent.includes('التعديل يأثر'));await click('✏️ تعديل');const option=w.document.querySelectorAll('button.choice')[1];option.click();await tick();assert.equal(w.document.querySelector('a.profile-link').href,link.href);
  await click('رجوع');await click('إحصائياتي');await click('نتائج اختباري');assert(app.textContent.includes('إحصائيات ملفك'));
  console.log('Who-knows DOM: modes menu, manual name, skipping/back, 10 choices, single link, answer editing and owner stats passed.');

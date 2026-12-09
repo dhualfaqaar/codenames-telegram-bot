@@ -28,6 +28,20 @@ assert.equal((await profile('9','view',{id:firstOld})).status,200);assert.equal(
 assert.equal((await profile('8','ownerDetails',{id:newestStopped})).data.profile.active,false);assert.equal((await profile('8','mine')).data.profiles.length,3);
 await profile('11','saveDraft',draft);const stoppedOnly=(await profile('11','publish')).data.profile;await profile('11','stop',{id:stoppedOnly.id});await profile('11','accountName',{name:'واقف'});assert.equal((await profile('11','ensureAccountProfile')).data.account.profileId,stoppedOnly.id);assert.equal((await profile('11','ownerDetails',{id:stoppedOnly.id})).data.profile.active,false);
 await profile('10','accountName',{name:'جديد'});assert.equal((await profile('10','ensureAccountProfile')).data.account.profileId,null);
+// Standalone setup is persisted before a room exists, validates input, and is private to each user.
+assert.equal((await room('123','setup',{mode:'rank'})).status,400);
+await profile('12','accountName',{name:'أول'});await profile('13','accountName',{name:'ثاني'});
+assert.equal((await room('12','saveSetup',{mode:'rank',index:0,value:[0,0,1,2]})).status,400);
+assert.equal((await room('12','saveSetup',{mode:'rank',index:25,value:[0,1,2,3]})).status,400);
+assert.equal((await room('12','saveSetup',{mode:'truth',value:{statements:['متكرر','متكرر','ثالث'],lie:0}})).status,400);
+assert.equal((await room('12','saveSetup',{mode:'truth',value:{statements:['واحد','اثنين','ثلاثة'],lie:3}})).status,400);
+assert.equal((await room('12','saveSetup',{mode:'rank',index:0,value:[2,0,3,1]})).status,200);
+assert.equal((await room('12','saveSetup',{mode:'truth',value:{statements:['واحد','اثنين','ثلاثة'],lie:1}})).status,200);
+assert.deepEqual((await room('12','setup',{mode:'rank'})).data.questions[0].saved,[2,0,3,1]);
+assert.equal((await room('13','setup',{mode:'rank'})).data.questions[0].saved,null);assert.equal((await room('13','setup',{mode:'truth'})).data.saved,null);
+assert.equal((await room('12','saveSetup',{mode:'truth',value:{statements:['جديد','ثاني','ثالث'],lie:0}})).status,200);
+assert.equal((await room('12','setup',{mode:'truth'})).data.saved.statements[0],'جديد');
+const prepared=(await room('12','create',{mode:'rank',name:'x',total:1})).data.room;await room('13','join',{id:prepared.id,name:'x'});assert.deepEqual((await room('12','view',{id:prepared.id})).data.room.mySaved,[2,0,3,1]);assert.equal((await room('13','view',{id:prepared.id})).data.room.mySaved,undefined);
 // Test saved ranking and truth are private to their respective owners and stats increment only once.
 for(const mode of ['rank','truth'] as const){const created=(await room('1','create',{mode,name:'قديم',total:1})).data.room;await room('2','join',{id:created.id,name:'قديم'});const value=mode==='rank'?[3,2,1,0]:{statements:['جملة ١','جملة ٢','جملة ٣'],lie:1};const second=mode==='rank'?[0,1,2,3]:{statements:['واحد','اثنين','ثلاثة'],lie:2};await room('1','own',{id:created.id,value});const other=(await room('2','view',{id:created.id})).data.room;assert(!JSON.stringify(other).includes('جملة ١'));assert(other.mySaved==null);await room('2','own',{id:created.id,value:second});const guess=mode==='rank'?[0,1,2,3]:2;await room('1','guess',{id:created.id,value:guess});await room('2','guess',{id:created.id,value:mode==='rank'?[3,2,1,0]:1});assert.equal((await room('2','guess',{id:created.id,value:1})).status,409);const again=(await room('1','create',{mode,name:'x',total:1})).data.room;await room('2','join',{id:again.id,name:'x'});assert.deepEqual((await room('1','view',{id:again.id})).data.room.mySaved,value);assert.deepEqual((await room('2','view',{id:again.id})).data.room.mySaved,second);}
 const account=(await profile('1','account')).data.account;assert.equal(account.stats.rank.games,1);assert.equal(account.stats.truth.games,1);assert.equal(account.direct,undefined);assert.equal(account.truth,undefined);

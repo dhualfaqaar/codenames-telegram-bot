@@ -68,6 +68,21 @@ export class WhoKnowsDuels {
  async handle(user:ProfileIdentity,action:string,body:any={}){
   const uid=String(user?.id||'');if(!/^\d{1,20}$/.test(uid))return err(401,'افتح اللعبة من تيليگرام.');
   if(!body||typeof body!=='object'||Array.isArray(body))return err(400,'الطلب مو صحيح.');
+  // Account setup belongs to the authenticated user, never to a room opponent.
+  if(action==='setup'){
+   const account=await getAccount(this.storage,uid);if(!account)return err(400,'اكتب اسمك أول.');
+   if(body.mode==='truth')return ok({mode:'truth',saved:account.truth||null});
+   if(body.mode==='rank')return ok({mode:'rank',questions:choices.map((q,i)=>{const id='rank'+i,saved=account.rank?.[id];return {id,text:q.text,choices:[...q.choices],saved:saved&&saved.text===q.text&&JSON.stringify(saved.choices)===JSON.stringify(q.choices)?saved.value:null};})});
+   return err(400,'نوع اللعبة مو صحيح.');
+  }
+  if(action==='saveSetup'){
+   if(!['rank','truth'].includes(body.mode)||!canOwn(body.mode,body.value))return err(400,'البيانات مو صحيحة.');
+   if(body.mode==='rank' && (!Number.isInteger(body.index)||body.index<0||body.index>=choices.length))return err(400,'السؤال مو صحيح.');
+   return this.storage.transaction(async tx=>{const account=await getAccount(tx,uid);if(!account)return err(400,'اكتب اسمك أول.');
+    if(body.mode==='truth')account.truth=body.value;
+    else {const q=choices[body.index];account.rank ||= {};account.rank['rank'+body.index]={text:q.text,choices:[...q.choices],value:body.value};}
+    await tx.put(accountKey(uid),account);return ok({saved:true});});
+  }
   if(action==='create'){
    const name=clean(body.name,40),mode=body.mode as Mode;if(!name||!['direct','rank','truth'].includes(mode))return err(400,'اكتب اسمك واختار القسم.');
    const total=body.total===undefined?(mode==='direct'?10:mode==='rank'?4:3):body.total;if(!Number.isInteger(total)||total<1||total>25)return err(400,'اختار عدد من ١ إلى ٢٥.');

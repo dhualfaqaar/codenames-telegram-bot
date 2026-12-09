@@ -23,12 +23,17 @@ try{
  assert.equal((await req(b,'profile','submit',{id,name:'علي',answers})).data.score,10);
  const create=await req(a,'duel','create',{name:'أحمد',mode:'direct'}),room=create.data.room.id;
  assert.equal((await req(b,'duel','join',{name:'علي',id:room})).status,200);
+ await req(a,'profile','accountName',{name:'أحمد'});await req(b,'profile','accountName',{name:'علي'});
+ assert.equal((await req(a,'duel','saveSetup',{mode:'rank',index:0,value:[3,2,1,0]})).status,200);
+ assert.equal((await req(a,'duel','saveSetup',{mode:'truth',value:{statements:['الأول','الثاني','الثالث'],lie:1}})).status,200);
+ assert.equal((await req(b,'duel','setup',{mode:'truth'})).data.saved,null);
  await mf.dispose();mf=new Miniflare(options);
+ assert.deepEqual((await req(a,'duel','setup',{mode:'rank'})).data.questions[0].saved,[3,2,1,0]);assert.equal((await req(a,'duel','setup',{mode:'truth'})).data.saved.lie,1);
  assert.equal((await req(a,'profile','stats',{id})).data.count,1);
  assert.equal((await req(a,'duel','view',{id:room})).data.room.phase,'own');
  assert.equal((await req('tma forged','duel','view',{id:room})).status,401);
  await mf.dispose(); mf=new Miniflare({...options,bindings:{TELEGRAM_BOT_TOKEN:token,PREVIEW_MODE:'true',DEPLOYMENT_ENV:'test',OWNER_ID:'123456'}});
- const c=auth(123458);assert.equal((await req(c,'profile','account')).status,403,'uninvited guest cannot use accounts');assert.equal((await req(c,'profile','accountName',{name:'x'})).status,403);assert.notEqual((await req(c,'duel','invite',{id:'ABCDEFGHJKLMNPQR'})).status,200);assert.equal((await req(c,'profile','accountName',{name:'x'})).status,403);assert.equal((await req(c,'profile','view',{id})).status,200);assert.equal((await req(c,'profile','accountName',{name:'صديق'})).status,200);assert.equal((await req(c,'profile','account')).data.account.name,'صديق');assert.equal((await req(c,'profile','mine')).status,403);assert.equal((await req(c,'profile','ensureAccountProfile')).status,403);
+ const c=auth(123458);assert.equal((await req(c,'profile','account')).status,403,'uninvited guest cannot use accounts');assert.equal((await req(c,'profile','accountName',{name:'x'})).status,403);assert.notEqual((await req(c,'duel','invite',{id:'ABCDEFGHJKLMNPQR'})).status,200);assert.equal((await req(c,'profile','accountName',{name:'x'})).status,403);assert.equal((await req(c,'profile','view',{id})).status,200);assert.equal((await req(c,'profile','accountName',{name:'صديق'})).status,200);assert.equal((await req(c,'profile','account')).data.account.name,'صديق');assert.equal((await req(c,'profile','mine')).status,403);assert.equal((await req(c,'profile','ensureAccountProfile')).status,403);assert.equal((await req(c,'duel','setup',{mode:'truth'})).status,403);assert.equal((await req(c,'duel','saveSetup',{mode:'truth',value:{statements:['a','b','c'],lie:1}})).status,403);
  assert.equal((await req(b,'profile','questions')).data.guestOnly,true,'invited guests receive restricted UI');
  assert.equal((await req(b,'profile','mine')).status,403,'guest cannot list personal profiles');
  assert.equal((await req(b,'duel','create',{name:'غير',mode:'direct'})).status,403,'guest cannot create games');
