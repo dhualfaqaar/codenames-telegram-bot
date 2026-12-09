@@ -51,6 +51,7 @@ const DEFAULT_WEBHOOK_URL = 'https://codenames-telegram-bot.codenames-dhualfaqaa
 // this token is the separately created test bot. No network calls use the main bot.
 const TEST_BOT_USERNAME = 'hshshshshhshshhhdhbot';
 const TEST_WEBHOOK_URL = 'https://codenames-telegram-bot-test.m85-iraq.workers.dev';
+const testerKey=(uid:string)=>`test:approved:${uid}`;
 async function testBotConfigured(env: Env): Promise<boolean> {
   if (env.DEPLOYMENT_ENV !== 'test' || env.PREVIEW_MODE === 'true') return true;
   if (env.WEBHOOK_URL !== TEST_WEBHOOK_URL || !env.TELEGRAM_BOT_TOKEN ||
@@ -315,6 +316,7 @@ export class BotState {
       interactiveGamesUrl: interactiveGamesUrl.toString(),
       whoKnowsShareInfo: (uid,id)=>this.whoKnowsProfiles.shareInfo(uid,id),
       testWhoKnowsInvites: this.env.DEPLOYMENT_ENV === 'test',
+      testUserAccess: this.env.DEPLOYMENT_ENV === 'test' && this.env.PREVIEW_MODE !== 'true' ? async uid => (await this.state.storage.get(testerKey(uid))) === true : undefined,
       // Atomic reservation before reporting, separate from the game snapshot.
       nextYoutIssueNumber: async () => this.state.storage.transaction(async (txn:any) => {
         const previous=await txn.get('yout:issue-counter');
@@ -469,7 +471,11 @@ export class BotState {
     }
     if (pathname === '/who-knows-action' && request.method === 'POST') {
       const payload = await request.json() as { user: {id: string;guest?:boolean}; action: string; body: unknown; kind: string };
-      if(payload.user.guest && payload.kind==='profile' && ['account','accountName'].includes(payload.action) && !await this.state.storage.get(guestKey(payload.user.id))) return Response.json({ok:false,error:'افتح رابط الدعوة أول.'},{status:403});
+      const uid=String(payload.user.id),guest=this.env.DEPLOYMENT_ENV==='test' && uid!==String(this.env.OWNER_ID||'') && (await this.state.storage.get(testerKey(uid)))!==true;
+      payload.user.guest=guest;
+      const guestAllowed=payload.kind==='profile'?['questions','view','submit','account','accountName'].includes(payload.action):payload.kind==='challenge'?['view','submit'].includes(payload.action):['invite','join','view','own','guess'].includes(payload.action);
+      if(guest&&!guestAllowed)return Response.json({ok:false,error:'هذا القسم خاص بصاحب بوت التجربة'},{status:403});
+      if(guest && payload.kind==='profile' && ['account','accountName'].includes(payload.action) && !await this.state.storage.get(guestKey(uid))) return Response.json({ok:false,error:'افتح رابط الدعوة أول.'},{status:403});
       const service = payload.kind === 'duel' ? this.whoKnowsDuels : payload.kind==='challenge'?this.whoKnowsChallenges:this.whoKnowsProfiles;
       const result = await service.handle(payload.user, payload.action, payload.body);
       if(payload.user.guest && result.status===200 && ((['profile','challenge'].includes(payload.kind) && payload.action==='view') || (payload.kind==='duel' && ['join','invite'].includes(payload.action) && (payload.action!=='invite' || (result.data as any).available)))) await this.state.storage.put(guestKey(payload.user.id),true);
@@ -614,7 +620,20 @@ export class BotState {
       }
     }
 
-    if (!this.nativeWhoKnows) this.nativeWhoKnows = new WhoKnowsNative(this.state.storage, this.whoKnowsProfiles, this.whoKnowsDuels, bot, String(this.env.OWNER_ID || ''), this.env.DEPLOYMENT_ENV === 'test' && this.env.PREVIEW_MODE !== 'true');
+    // Owner-only test access management; IDs stay in private DO storage, not Git.
+    if(this.env.DEPLOYMENT_ENV==='test' && this.env.PREVIEW_MODE!=='true'){
+      const m=update?.message,txt=typeof m?.text==='string'?m.text.trim():'';
+      const cmd=txt.match(/^\/(testadd|testremove)(?:@\w+)?\s+([1-9]\d{4,19})$/i);
+      if(cmd){
+        if(m?.chat?.type==='private' && String(m.chat.id)===String(m.from?.id) && String(m.from.id)===String(this.env.OWNER_ID||'')){
+          await this.state.storage.put(testerKey(cmd[2]),cmd[1].toLowerCase()==='testadd');
+          await bot.sendMessage(String(m.from.id),cmd[1].toLowerCase()==='testadd'?'✅ تم تفعيل وصول المجرب.':'✅ تم إيقاف وصول المجرب.',undefined,'');
+        }
+        return new Response('ok');
+      }
+    }
+
+    if (!this.nativeWhoKnows) this.nativeWhoKnows = new WhoKnowsNative(this.state.storage, this.whoKnowsProfiles, this.whoKnowsDuels, bot, String(this.env.OWNER_ID || ''), this.env.DEPLOYMENT_ENV === 'test' && this.env.PREVIEW_MODE !== 'true',async uid => (await this.state.storage.get(testerKey(uid)))===true);
     if (await this.nativeWhoKnows.handle(update)) return new Response('ok');
 
     // The test owner controls the bot. A guest may only open an explicitly
@@ -622,7 +641,7 @@ export class BotState {
     if (this.env.DEPLOYMENT_ENV === 'test' && this.env.PREVIEW_MODE !== 'true') {
       const actor=update?.message?.from?.id ?? update?.callback_query?.from?.id ?? update?.inline_query?.from?.id ?? update?.my_chat_member?.from?.id;
       const invite=update?.message?.chat?.type==='private' && typeof update?.message?.text==='string' && /^\/start(?:@\w+)?\s+wk[dpq]_[A-Z2-9]{16}$/i.test(update.message.text.trim());
-      if (!actor || (String(actor)!==String(this.env.OWNER_ID) && !invite)) return new Response('ok');
+      if (!actor || (String(actor)!==String(this.env.OWNER_ID) && (await this.state.storage.get(testerKey(String(actor))))!==true && !invite)) return new Response('ok');
     }
     const changed = await bot.handleUpdate(update);
 
@@ -729,10 +748,7 @@ export default {
       if(!user) return Response.json({error:'unauthorized'},{status:401,headers:{'Cache-Control':'no-store'}});
       let body:any; try { const raw=await request.text(); if(raw.length>16384) return Response.json({error:'request too large'},{status:413}); body=JSON.parse(raw); } catch {return Response.json({error:'invalid JSON'},{status:400});}
       if(!body || typeof body!=='object' || Array.isArray(body) || !['profile','duel','challenge'].includes(body.kind) || typeof body.action!=='string') return Response.json({error:'invalid request'},{status:400});
-      const guest=env.DEPLOYMENT_ENV==='test' && String(user.id)!==String(env.OWNER_ID||'');
-      const guestAllowed = body.kind==='profile' ? ['questions','view','submit','account','accountName'].includes(body.action) : body.kind==='challenge'?['view','submit'].includes(body.action):['invite','join','view','own','guess'].includes(body.action);
-      if(guest && !guestAllowed) return Response.json({error:'هذا القسم خاص بصاحب بوت التجربة'},{status:403});
-      try {return await stub.fetch('https://bot.internal/who-knows-action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user:{id:user.id,guest},kind:body.kind,action:body.action,body:body.body})});}
+      try {return await stub.fetch('https://bot.internal/who-knows-action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user:{id:user.id},kind:body.kind,action:body.action,body:body.body})});}
       catch(error) {logRuntimeFailure('WHO_KNOWS_FAILED',error,env);return Response.json({error:'تعذّر الاتصال، حاول مجددًا'},{status:503});}
     }
     if (requestUrl.pathname === '/api/study') {

@@ -1252,6 +1252,7 @@ export class TelegramBotManager {
   private readonly interactiveGamesUrl: string;
   private readonly whoKnowsShareInfo?: (uid:string,id:string)=>Promise<{name:string;title:string}|null>;
   private readonly testWhoKnowsInvites: boolean;
+  private readonly testUserAccess?: (uid:string)=>Promise<boolean>;
   private pendingConvert: Map<string, { fileId: string; kind: string }> = new Map();
   private shapeVideos: Map<string, { fileId: string; session: string; at: number; directCircle?: boolean }> = new Map();
   private directCircleUploads = new Set<string>();
@@ -1281,6 +1282,7 @@ export class TelegramBotManager {
       interactiveGamesUrl?: string;
       whoKnowsShareInfo?: (uid:string,id:string)=>Promise<{name:string;title:string}|null>;
       testWhoKnowsInvites?: boolean;
+      testUserAccess?: (uid:string)=>Promise<boolean>;
       /** تخزين Durable Object لمكتبة الكتب الكبيرة (اختياري). */
       bookStorage?: BookStorageAdapter;
       scheduleChannelImport?: () => Promise<void>;
@@ -1294,6 +1296,7 @@ export class TelegramBotManager {
     this.externalScheduler = externalScheduler;
     this.whoKnowsShareInfo = serviceConfig.whoKnowsShareInfo;
     this.testWhoKnowsInvites = serviceConfig.testWhoKnowsInvites === true;
+    this.testUserAccess = serviceConfig.testUserAccess;
     this.nextYoutIssueNumber = serviceConfig.nextYoutIssueNumber;
     this.geminiApiKey = String(serviceConfig.geminiApiKey || process.env.GEMINI_API_KEY || '').trim();
     this.openSubtitlesApiKey = String(serviceConfig.openSubtitlesApiKey || process.env.OPEN_SUBTITLES_API_KEY || '').trim();
@@ -2849,7 +2852,7 @@ export class TelegramBotManager {
     }
 
     const testKnownInvite = this.testWhoKnowsInvites && /^\/start(?:@\w+)?\s+wk[dpq]_[A-Z2-9]{16}$/i.test(text);
-    if (sender && !this.isOwner(sender.id) && message.chat.type === 'private' && !testKnownInvite) {
+    if (sender && !this.isOwner(sender.id) && message.chat.type === 'private' && !testKnownInvite && !(await this.testUserAccess?.(String(sender.id)))) {
       const member = await this.hasRequiredChannelMembership(String(sender.id), isStartCommand);
       if (member === null) {
         await this.sendSubscriptionCheckUnavailable(chatId);
@@ -3468,7 +3471,7 @@ export class TelegramBotManager {
       return;
     }
     // الاشتراك الإجباري يخص استخدام البوت بالخاص فقط؛ لا يمنع ضغط أزرار الألعاب بالكروبات أو القنوات.
-    if (cb.message?.chat.type === 'private' && !this.isOwner(userId)) {
+    if (cb.message?.chat.type === 'private' && !this.isOwner(userId) && !(await this.testUserAccess?.(String(userId)))) {
       const member = await this.hasRequiredChannelMembership(String(userId));
       if (member === null) {
         await this.answerCallbackQuery(cb.id, 'ما گدرت أتحقق من اشتراكك هسه. جرّب مرة ثانية بعد شوي.', true);

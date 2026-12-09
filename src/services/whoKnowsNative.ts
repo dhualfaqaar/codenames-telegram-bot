@@ -17,7 +17,7 @@ export class WhoKnowsNative {
  private challenges:WhoKnowsChallenges;
  private queues=new Map<string,Promise<unknown>>();
  private notifications=new Map<string,Set<string>>();
- constructor(private store:ProfileStore,private profiles:WhoKnowsProfiles,private duels:WhoKnowsDuels,private bot:Transport,private ownerId:string,private testMode:boolean){this.challenges=new WhoKnowsChallenges(store);}
+ constructor(private store:ProfileStore,private profiles:WhoKnowsProfiles,private duels:WhoKnowsDuels,private bot:Transport,private ownerId:string,private testMode:boolean,private isTester:(uid:string)=>Promise<boolean>=async()=>false){this.challenges=new WhoKnowsChallenges(store);}
  private async call(uid:string,action:string,body:any={}){const r=await this.profiles.handle({id:uid},action,body);if(r.status!==200)throw new Error(String((r.data as any).error||'ما كدرت أنفّذ الطلب'));return r.data as any;}
  private async duel(uid:string,action:string,body:any={}){const r=await this.duels.handle({id:uid},action,body);if(r.status!==200)throw new Error(String((r.data as any).error||'ما كدرت أنفّذ الطلب'));return r.data as any;}
  private cb(rev:number,op:string,arg?:string|number):Btn{return {text:'',callback_data:`wn:${rev}:${op}${arg===undefined?'':':'+arg}`}}
@@ -137,6 +137,7 @@ export class WhoKnowsNative {
   const result=await this.duel(uid,before.phase==='own'?'own':'guess',{id:s.roomId,value});s.rank=[];s.truth=[];await this.showRoom(uid,s);if(result.room.phase!==before.phase||result.room.round!==before.round)await this.noticeOthers(uid,s.roomId!,'الطرف الثاني كمّل؛ اضغط تحديث حتى تكملون.');
  }
  private async textInput(uid:string,s:Session,value:string){
+  if(s.guest && !['playerName','joinName','truthText','challengeName'].includes(s.stage))throw Error('هذا القسم خاص بصاحب بوت التجربة.');
   const t=clean(value,s.stage==='title'?80:100);if(!t){await this.tell(uid,'اكتب شي أول.');return;}
   if(s.stage==='accountName'||s.stage==='changeName'){await this.call(uid,'accountName',{name:t});await this.home(uid,s.guest);return;}
   if(s.stage==='name'){s.draft=s.draft||{name:'',title:'',theme:'night',answers:[]};s.draft.name=t.slice(0,40);s.draft.title=`اختبار ${s.draft.name}`;await this.call(uid,'saveDraft',s.draft);s.index=0;await this.builder(uid,s);return;}
@@ -241,7 +242,7 @@ export class WhoKnowsNative {
   const cb=update?.callback_query,msg=update?.message;
   const id=cb?.from?.id??msg?.from?.id, chat=cb?.message?.chat??msg?.chat;
   if(!id || chat?.type!=='private' || String(chat.id)!==String(id))return false;
-  const uid=String(id),guest=this.testMode&&uid!==this.ownerId;
+  const uid=String(id),guest=this.testMode&&uid!==this.ownerId&&!await this.isTester(uid);
   const value=String(msg?.text||'').trim(),payload=value.match(/^\/start(?:@\w+)?\s+wkn([pdq])_([A-Z2-9]{16})$/i);
   const data=String(cb?.data||'');
   const session=await this.store.get<Session>(sk(uid));
@@ -251,6 +252,7 @@ export class WhoKnowsNative {
   const previous=this.queues.get(uid)||Promise.resolve();
   const run=previous.catch(()=>{}).then(async()=>{
    let s=await this.store.get<Session>(sk(uid));
+   if(s)s.guest=guest; // Re-evaluate access for persisted sessions after revocation.
    try{
     if(payload){s={rev:s?.rev||0,stage:'invite',guest,roomId:payload[1].toLowerCase()==='d'?payload[2].toUpperCase():undefined};if(payload[1].toLowerCase()==='p')await this.openProfile(uid,s,payload[2].toUpperCase());else if(payload[1].toLowerCase()==='q')await this.openChallenge(uid,s,payload[2].toUpperCase());else {if(!await this.duels.inviteExists(s.roomId!))throw Error('ما لكيت الغرفة.');if(guest)await this.store.put(guestKey(uid),true);const account=(await this.call(uid,'account')).account;if(!account)await this.ask(uid,s,'joinName','🤝 وصلتك دعوة لعب! اكتب اسمك حتى نسوّي ملفك:');else{s.name=account.name;await this.duel(uid,'join',{id:s.roomId,name:s.name});await this.showRoom(uid,s);await this.noticeOthers(uid,s.roomId!,'');}}return;}
     if(cb){
