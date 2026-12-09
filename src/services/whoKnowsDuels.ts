@@ -2,12 +2,34 @@
 import { PROFILE_QUESTIONS, type ProfileStore, type ProfileIdentity } from './whoKnowsProfiles';
 type Mode = 'direct' | 'rank' | 'truth';
 type Player = { id:string; name:string; own?:number | number[] | {statements:string[];lie:number}; guess?:number | number[]; score:number };
-type Room = {id:string; mode:Mode; owner:string; players:Player[]; questionSets:Array<{id:string;text:string;choices:string[]}>; round:number; phase:'lobby'|'own'|'guess'|'done'; createdAt:number};
+type Room = {id:string; mode:Mode; owner:string; players:Player[]; questionSets:Array<{id:string;text:string;choices:string[]}>; round:number; phase:'lobby'|'own'|'guess'|'done'; total?:number; createdAt:number};
 const choices=[
  {text:'رتّب طلعاتك المفضلة',choices:['كافيه','سينما','سفرة','قعدة بالبيت']},
  {text:'رتّب أوقات يومك المفضلة',choices:['الصبح','الظهر','الغروب','الليل']},
  {text:'رتّب طرق قضاء الوقت',choices:['اللعب','المشاهدة','القراءة','الطلعة']},
  {text:'رتّب الهدايا اللي تفرحك',choices:['كتاب','حلوى','رسالة','طلعة']},
+ {text:'رتّب مشروباتك المفضلة',choices:['شاي','قهوة','عصير','مشروب غازي']},
+ {text:'رتّب فصول السنة',choices:['الربيع','الصيف','الخريف','الشتاء']},
+ {text:'رتّب أماكن السفر',choices:['البحر','الجبل','المدينة','الريف']},
+ {text:'رتّب أنواع الأفلام',choices:['كوميدي','أكشن','غموض','دراما']},
+ {text:'رتّب وجبات اليوم',choices:['الفطور','الغداء','العشاء','وجبة خفيفة']},
+ {text:'رتّب أجواء الطقس',choices:['مطر','شمس','غيم','نسمة باردة']},
+ {text:'رتّب الحلويات',choices:['كعك','آيس كريم','شوكولاتة','بقلاوة']},
+ {text:'رتّب وسائل التواصل',choices:['مكالمة','رسائل','لقاء','رسالة صوتية']},
+ {text:'رتّب أنواع الموسيقى',choices:['هادئة','شعبية','طربية','سريعة']},
+ {text:'رتّب أماكن القعدة',choices:['حديقة','سطح','كافيه','غرفة']},
+ {text:'رتّب نشاطات العطلة',choices:['نوم','زيارة','طلعة','لعب']},
+ {text:'رتّب الروائح المفضلة',choices:['قهوة','مطر','ورد','عطر']},
+ {text:'رتّب أنواع الكتب',choices:['روايات','تاريخ','خيال','علم']},
+ {text:'رتّب الأشياء اللي تحب تتعلمها',choices:['لغة','طبخ','رسم','تصوير']},
+ {text:'رتّب الوجبات السريعة',choices:['بيتزا','برگر','شاورما','فلافل']},
+ {text:'رتّب الألعاب',choices:['ورق','ألغاز','ألعاب فيديو','ألعاب طاولة']},
+ {text:'رتّب وسائل السفر',choices:['سيارة','قطار','طائرة','سفينة']},
+ {text:'رتّب أنواع الصور',choices:['طبيعة','أشخاص','أماكن','ذكريات']},
+ {text:'رتّب ألوانك المفضلة',choices:['أزرق','أخضر','أحمر','أسود']},
+ {text:'رتّب الأشياء اللي تريحك',choices:['هدوء','موسيقى','مشي','قعدة مع الأصدقاء']},
+ {text:'رتّب أوقات اللقاء',choices:['الصبح','العصر','المساء','آخر الليل']},
+
 ];
 const key=(id:string)=>`wkduel:room:${id}`;
 const clean=(v:unknown,n:number)=>String(v??'').replace(/[\u0000-\u001f\u007f]/g,' ').replace(/\s+/g,' ').trim().slice(0,n);
@@ -18,12 +40,13 @@ function makeId(){const chars='23456789ABCDEFGHJKLMNPQRSTUVWXYZ',b=new Uint8Arra
 const validRank=(x:unknown):x is number[]=>Array.isArray(x)&&x.length===4&&x.every(n=>Number.isInteger(n)&&n>=0&&n<4)&&new Set(x).size===4;
 const canOwn=(mode:Mode,v:any)=>mode==='direct'?Number.isInteger(v)&&v>=0&&v<6:mode==='rank'?validRank(v):!!v&&typeof v==='object'&&Array.isArray(v.statements)&&v.statements.length===3&&v.statements.every((x:unknown)=>typeof x==='string'&&clean(x,100).length>0&&clean(x,100)===x)&&new Set(v.statements).size===3&&Number.isInteger(v.lie)&&v.lie>=0&&v.lie<3;
 const canGuess=(mode:Mode,v:unknown)=>mode==='rank'?validRank(v):Number.isInteger(v)&&Number(v)>=0&&Number(v)<(mode==='truth'?3:6);
+const roomTotal=(r:Room)=>r.total??(r.mode==='direct'?10:r.mode==='rank'?4:3);
 const question=(r:Room)=>r.mode==='truth'?{text:'اكتب حقيقتين وكذبة',choices:[] as string[]}:r.questionSets[r.round];
 function view(r:Room,uid:string){
  const me=r.players.find(p=>p.id===uid),other=r.players.find(p=>p.id!==uid);
  if(!me) return null;
  const q=r.phase==='done'?null:question(r);
- return {id:r.id,mode:r.mode,phase:r.phase,round:r.round+1,total:r.mode==='direct'?10:r.mode==='rank'?4:3,
+ return {id:r.id,mode:r.mode,phase:r.phase,round:r.round+1,total:roomTotal(r),
   players:r.players.map(p=>({name:p.name,score:p.score,ready:r.phase==='own'?p.own!==undefined:r.phase==='guess'?p.guess!==undefined:false})),
   mineReady:r.phase==='own'?me.own!==undefined:r.phase==='guess'?me.guess!==undefined:false,
   question:q,truthStatements:r.mode==='truth'&&r.phase==='guess'&&other&&typeof other.own==='object'&&!Array.isArray(other.own)?other.own?.statements:undefined};
@@ -36,12 +59,13 @@ export class WhoKnowsDuels {
   if(!body||typeof body!=='object'||Array.isArray(body))return err(400,'طلب غير صالح.');
   if(action==='create'){
    const name=clean(body.name,40),mode=body.mode as Mode;if(!name||!['direct','rank','truth'].includes(mode))return err(400,'اكتب اسمك واختار القسم.');
+   const total=body.total===undefined?(mode==='direct'?10:mode==='rank'?4:3):body.total;if(!Number.isInteger(total)||total<1||total>25)return err(400,'اختار عدد من ١ إلى ٢٥.');
    return this.storage.transaction(async tx=>{
     let id='';for(let i=0;i<5;i++){const x=makeId();if(!await tx.get(key(x))){id=x;break;}}if(!id)return err(503,'تعذر إنشاء الغرفة.');
     // Random order, stored in room so both players always see identical questions.
     const ids=PROFILE_QUESTIONS.map(q=>q.id);for(let i=ids.length-1;i>0;i--){const b=new Uint32Array(1);crypto.getRandomValues(b);const j=b[0]%(i+1);[ids[i],ids[j]]=[ids[j],ids[i]];}
-    const questionSets=mode==='direct'?ids.slice(0,10).map(id=>{const q=PROFILE_QUESTIONS.find(x=>x.id===id)!;return {id:q.id,text:q.text,choices:[...q.choices]};}):mode==='rank'?choices.map((q,i)=>({id:'rank'+i,text:q.text,choices:[...q.choices]})):[];
-    const room:Room={id,mode,owner:uid,players:[{id:uid,name,score:0}],questionSets,round:0,phase:'lobby',createdAt:Date.now()};
+    const questionSets=mode==='direct'?ids.slice(0,total).map(id=>{const q=PROFILE_QUESTIONS.find(x=>x.id===id)!;return {id:q.id,text:q.text,choices:[...q.choices]};}):mode==='rank'?choices.slice(0,total).map((q,i)=>({id:'rank'+i,text:q.text,choices:[...q.choices]})):[];
+    const room:Room={id,mode,owner:uid,players:[{id:uid,name,score:0}],questionSets,total,round:0,phase:'lobby',createdAt:Date.now()};
     await tx.put(key(id),room);return ok({room:view(room,uid)});
    });
   }
@@ -71,7 +95,7 @@ export class WhoKnowsDuels {
       else if(r.mode==='truth'){if(p.guess===(other.own as {lie:number}).lie)p.score++;}
       else if(p.guess===other.own)p.score++;
      }
-     r.round++;const total=r.mode==='direct'?10:r.mode==='rank'?4:3;
+     r.round++;const total=roomTotal(r);
      if(r.round>=total)r.phase='done';else {r.phase='own';for(const p of r.players){delete p.own;delete p.guess;}}
     }
     await tx.put(key(id),r);return ok({room:view(r,uid)});

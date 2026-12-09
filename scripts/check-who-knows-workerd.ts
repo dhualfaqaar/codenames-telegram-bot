@@ -19,7 +19,7 @@ try{
  assert.equal((await req(a,'profile','saveDraft',{name:'أحمد',title:'اختبار',theme:'blue',answers})).status,200);
  const pub=await req(a,'profile','publish');const id=pub.data.profile.id;
  const read=await req(b,'profile','view',{id});assert.equal(read.status,200);assert(!JSON.stringify(read.data).includes('"choice"'));
- assert.equal((await req(b,'profile','stats',{id})).status,404);
+ assert.equal((await req(b,'profile','stats',{id})).status,404);assert.equal((await req(b,'profile','ownerDetails',{id})).status,404);assert.equal((await req(a,'profile','ownerDetails',{id})).data.profile.items.length,10);
  assert.equal((await req(b,'profile','submit',{id,name:'علي',answers})).data.score,10);
  const create=await req(a,'duel','create',{name:'أحمد',mode:'direct'}),room=create.data.room.id;
  assert.equal((await req(b,'duel','join',{name:'علي',id:room})).status,200);
@@ -32,7 +32,7 @@ try{
  assert.equal((await req(b,'profile','mine')).status,403,'guest cannot list personal profiles');
  assert.equal((await req(b,'duel','create',{name:'غير',mode:'direct'})).status,403,'guest cannot create games');
  assert.equal((await req(b,'profile','view',{id})).status,200,'invited guest can view the shared profile');
- assert.equal((await req(b,'profile','stats',{id})).status,403,'guest cannot view statistics');
+ assert.equal((await req(b,'profile','stats',{id})).status,403,'guest cannot view statistics');assert.equal((await req(b,'profile','ownerDetails',{id})).status,403,'guest cannot view answers');
  assert.equal((await req(a,'profile','questions')).status,200,'test owner remains permitted');
  console.log('Who-knows Worker: asset, signed Telegram identity, secrecy, owner stats, rooms and SQLite restart passed (simulated Telegram).');
 }finally{await mf.dispose();await rm(disk,{recursive:true,force:true})}

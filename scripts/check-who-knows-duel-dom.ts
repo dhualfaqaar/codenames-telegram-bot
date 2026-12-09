@@ -9,7 +9,7 @@ const store=new Store(),profiles=new WhoKnowsProfiles(store),duels=new WhoKnowsD
 const tick=()=>new Promise(r=>setTimeout(r,8));
 function makeBrowser(uid:string,url:string){let timer:(()=>void)|undefined;const dom=new JSDOM(html,{url:'https://example.test/who-knows'+url,runScripts:'dangerously',beforeParse(w:any){w.Telegram={WebApp:{initData:'signed',ready(){},expand(){}}};w.scrollTo=()=>{};w.setInterval=(f:()=>void)=>{timer=f;return 1};w.clearInterval=()=>{timer=undefined};w.fetch=async(_url:string,opts:any)=>{const x=JSON.parse(opts.body),res=await(x.kind==='profile'?profiles:duels).handle({id:uid},x.action,x.body);if(x.kind==='duel'&&x.action==='create'&&res.status===200)lastId=(res.data as any).room.id;return {ok:res.status===200,status:res.status,json:async()=>res.data}};}});const w:any=dom.window;return {dom,w,async poll(){timer?.();await tick()},async click(label:string){const button=Array.from(w.document.querySelectorAll('button')).find((x:any)=>x.textContent.includes(label)) as any;assert(button,`missing ${label}: ${w.document.body.textContent.slice(0,200)}`);button.click();await tick()},async choose(i:number){const b=w.document.querySelectorAll('button.choice')[i];assert(b);b.click();await tick()}}}
 for(const [mode,label,rounds] of [['direct','المواجهة المباشرة',10],['rank','رتّب أولوياتي',4],['truth','حقيقتين وكذبة',3]] as const){
- const a=makeBrowser('123456','');await tick();await a.click(label);a.w.document.querySelector('input').value='أحمد';await a.click('أنشئ غرفة');assert(lastId);
+ const a=makeBrowser('123456','');await tick();await a.click(label);a.w.document.querySelector('input').value='أحمد';a.w.document.querySelectorAll('input')[1].value=String(rounds);await a.click('أنشئ غرفة');assert(lastId);
  const b=makeBrowser('123457','?duel='+lastId);await tick();b.w.document.querySelector('input').value='علي';await b.click('ادخل الغرفة');await a.poll();
  for(let i=0;i<rounds;i++){
   if(mode==='truth'){
@@ -25,3 +25,12 @@ for(const [mode,label,rounds] of [['direct','المواجهة المباشرة',
  assert(!a.w.document.body.textContent.includes('الفائز'));a.dom.window.close();b.dom.window.close();
 }
 console.log('Who-knows DOM: two simulated Telegram users complete all three modes without a winner.');
+const c=makeBrowser('123458','');await tick();
+assert(!c.w.document.body.textContent.includes('بدون فائز'));assert(!c.w.document.body.textContent.includes('وقت حلو'));
+await c.click('المواجهة المباشرة');assert(c.w.document.body.textContent.includes('رجوع'));
+const fields=c.w.document.querySelectorAll('input');fields[0].value='كرار';fields[1].value='26';await c.click('أنشئ غرفة');assert(c.w.document.body.textContent.includes('من ١ إلى ٢٥'));
+fields[1].value='٢٥';await c.click('أنشئ غرفة');assert(lastId);const selected:any=await duels.handle({id:'123458'},'view',{id:lastId});assert.equal(selected.data.room.total,25);
+c.dom.window.close();
+console.log('Interactive setup: concise home, back navigation and Arabic-number 25 limit passed.');
+const writer=makeBrowser('123450','');await tick();await writer.click('حقيقتين وكذبة');writer.w.document.querySelector('input').value='كرار';writer.w.document.querySelectorAll('input')[1].value='5';await writer.click('أنشئ غرفة');const writingRoom=lastId;
+const partner=makeBrowser('123451','?duel='+writingRoom);await tick();partner.w.document.querySelector('input').value='صديق';await partner.click('ادخل الغرفة');await writer.poll();writer.w.document.querySelectorAll('input')[0].value='جملة لم تنتهِ';partner.w.document.querySelectorAll('input').forEach((x:any,i:number)=>x.value='جملة '+i);await partner.click('ثبّت');await writer.poll();assert.equal(writer.w.document.querySelectorAll('input')[0].value,'جملة لم تنتهِ','other player readiness must not erase an in-progress answer');writer.dom.window.close();partner.dom.window.close();

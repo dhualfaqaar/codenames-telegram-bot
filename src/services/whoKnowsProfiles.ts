@@ -142,6 +142,11 @@ export class WhoKnowsProfiles {
         return ok({score,alreadyCompleted:false});
       });
     }
+    if (action === 'ownerDetails') {
+      const p=await this.storage.get<Profile>(profileKey(id));
+      if(!p || p.owner!==uid) return err(404,'الملف غير موجود.');
+      return ok({profile:{id:p.id,name:p.name,title:p.title,active:p.active,items:p.items.map(({text,choices,correct})=>({text,answer:choices[correct]}))}});
+    }
     if (action === 'stats') {
       const p=await this.storage.get<Profile>(profileKey(id));if(!p || p.owner!==uid) return err(404,'الملف غير موجود.');
       const results=await this.storage.get<Result[]>(indexKey(id)) || [];

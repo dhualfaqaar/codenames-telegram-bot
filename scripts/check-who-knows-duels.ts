@@ -23,3 +23,21 @@ for(const mode of ['direct','rank','truth'] as const){
  const end:any=await new WhoKnowsDuels(store).handle(a,'view',{id});assert.deepEqual(end.data.room.players.map((p:any)=>p.score),mode==='rank'?[16,16]:[total,total]);assert(!JSON.stringify(end.data).includes('winner'));
 }
 console.log('Simultaneous duels: 10 matching questions, ranking, two truths, server-held answers, no winner and restart passed.');
+// The host chooses a total for every mode; old rooms remain readable.
+for(const mode of ['direct','rank','truth'] as const){
+ for(const total of [1,5,10,25]){
+  const created:any=await s.handle(a,'create',{mode,name:'أحمد',total});assert.equal(created.status,200);const id=created.data.room.id;assert.equal(created.data.room.total,total);
+  await s.handle(b,'join',{id,name:'علي'});const seen=new Set<string>();
+  for(let round=0;round<total;round++){
+   const av:any=await s.handle(a,'view',{id}),bv:any=await s.handle(b,'view',{id});assert.equal(av.data.room.total,total);assert.deepEqual(av.data.room.question,bv.data.room.question);
+   if(mode!=='truth'){assert(!seen.has(av.data.room.question.id));seen.add(av.data.room.question.id)}
+   const own=mode==='rank'?[0,1,2,3]:mode==='truth'?{statements:['واحد','اثنين','ثلاثة'],lie:0}:0;
+   const guess=mode==='rank'?[0,1,2,3]:0;
+   await s.handle(a,'own',{id,value:own});await s.handle(b,'own',{id,value:own});await s.handle(a,'guess',{id,value:guess});const next:any=await s.handle(b,'guess',{id,value:guess});assert.equal(next.data.room.phase,round===total-1?'done':'own');
+  }
+  const afterRestart:any=await new WhoKnowsDuels(store).handle(a,'view',{id});assert.equal(afterRestart.data.room.total,total);
+ }
+ for(const invalid of [0,26,-1,2.5,'10',null])assert.equal((await s.handle(a,'create',{mode,name:'أحمد',total:invalid})).status,400);
+ const legacy:any=await s.handle(a,'create',{mode,name:'أحمد'});const oldId=legacy.data.room.id;const old:any=store.data.get('wkduel:room:'+oldId);delete old.total;store.data.set('wkduel:room:'+oldId,old);const restored:any=await s.handle(a,'view',{id:oldId});assert.equal(restored.data.room.total,mode==='direct'?10:mode==='rank'?4:3);
+}
+console.log('All three modes: custom lengths 1–25, unique questions, invalid limits and legacy room persistence passed.');

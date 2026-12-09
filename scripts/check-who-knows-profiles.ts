@@ -20,6 +20,7 @@ const view:any=await service.handle(friend,'view',{id});assert.equal(view.status
 assert.equal(view.data.profile.questions[0].text,savedText,'published text is immutable');assert.equal(view.data.profile.questions[0].choices[0],savedChoice,'published options are immutable');
 PROFILE_QUESTIONS[0].text=savedText;PROFILE_QUESTIONS[0].choices[0]=savedChoice;
 assert.equal((await service.handle(stranger,'stats',{id})).status,404);
+assert.equal((await service.handle(stranger,'ownerDetails',{id})).status,404);const details:any=await service.handle(owner,'ownerDetails',{id});assert.equal(details.data.profile.items.length,10);assert.equal(details.data.profile.items[0].answer,savedChoice);
 assert.equal((await service.handle(stranger,'stop',{id})).status,404);
 assert.equal((await service.handle(owner,'submit',{id,name:'أحمد',answers:ask})).status,403);
 assert.equal((await service.handle(friend,'submit',{id,name:'',answers:ask})).status,400);
