@@ -1,0 +1,27 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+// @ts-expect-error jsdom has no bundled declarations in this project.
+import { JSDOM } from 'jsdom';
+import { WhoKnowsProfiles, type ProfileStore } from '../src/services/whoKnowsProfiles';
+import { WhoKnowsDuels } from '../src/services/whoKnowsDuels';
+class Store implements ProfileStore {data=new Map<string,unknown>();q:Promise<unknown>=Promise.resolve();async get<T>(k:string):Promise<T|undefined>{const v=this.data.get(k);return v===undefined?undefined:structuredClone(v) as T;}async put(k:string,v:unknown){this.data.set(k,structuredClone(v))}transaction<T>(f:(t:Pick<ProfileStore,'get'|'put'>)=>Promise<T>):Promise<T>{const p=this.q.then(()=>f(this));this.q=p.catch(()=>{});return p;}}
+const store=new Store(),profiles=new WhoKnowsProfiles(store),duels=new WhoKnowsDuels(store),html=readFileSync('public/who-knows-app.html','utf8');let lastId='';
+const tick=()=>new Promise(r=>setTimeout(r,8));
+function makeBrowser(uid:string,url:string){let timer:(()=>void)|undefined;const dom=new JSDOM(html,{url:'https://example.test/who-knows'+url,runScripts:'dangerously',beforeParse(w:any){w.Telegram={WebApp:{initData:'signed',ready(){},expand(){}}};w.scrollTo=()=>{};w.setInterval=(f:()=>void)=>{timer=f;return 1};w.clearInterval=()=>{timer=undefined};w.fetch=async(_url:string,opts:any)=>{const x=JSON.parse(opts.body),res=await(x.kind==='profile'?profiles:duels).handle({id:uid},x.action,x.body);if(x.kind==='duel'&&x.action==='create'&&res.status===200)lastId=(res.data as any).room.id;return {ok:res.status===200,status:res.status,json:async()=>res.data}};}});const w:any=dom.window;return {dom,w,async poll(){timer?.();await tick()},async click(label:string){const button=Array.from(w.document.querySelectorAll('button')).find((x:any)=>x.textContent.includes(label)) as any;assert(button,`missing ${label}: ${w.document.body.textContent.slice(0,200)}`);button.click();await tick()},async choose(i:number){const b=w.document.querySelectorAll('button.choice')[i];assert(b);b.click();await tick()}}}
+for(const [mode,label,rounds] of [['direct','المواجهة المباشرة',10],['rank','رتّب أولوياتي',4],['truth','حقيقتين وكذبة',3]] as const){
+ const a=makeBrowser('123456','');await tick();await a.click(label);a.w.document.querySelector('input').value='أحمد';await a.click('أنشئ غرفة');assert(lastId);
+ const b=makeBrowser('123457','?duel='+lastId);await tick();b.w.document.querySelector('input').value='علي';await b.click('ادخل الغرفة');await a.poll();
+ for(let i=0;i<rounds;i++){
+  if(mode==='truth'){
+   for(const browser of [a,b]){const inputs=browser.w.document.querySelectorAll('input');inputs.forEach((x:any,j:number)=>x.value='جملة '+j);await browser.click('ثبّت')}
+  }else if(mode==='rank'){
+   for(const browser of [a,b]){for(let j=0;j<4;j++)await browser.choose(j);await browser.click('ثبّت الترتيب')}
+  }else{await a.choose(0);await b.choose(1)}
+  await a.poll();
+  if(mode==='rank'){for(const browser of [a,b]){for(let j=0;j<4;j++)await browser.choose(j);await browser.click('ثبّت الترتيب')}}else{await a.choose(0);await b.choose(0)}
+  await a.poll();
+ }
+ assert(a.w.document.body.textContent.includes('خلصت اللعبة'));assert(b.w.document.body.textContent.includes('خلصت اللعبة'));
+ assert(!a.w.document.body.textContent.includes('الفائز'));a.dom.window.close();b.dom.window.close();
+}
+console.log('Who-knows DOM: two simulated Telegram users complete all three modes without a winner.');

@@ -14,6 +14,8 @@ import { BOT_AVATAR_JPG_BASE64 } from '../src/assets/botAvatarBase64';
 import { CHESS_HERO_JPG_BASE64, DRAWING_HERO_JPG_BASE64, SUDOKU_HERO_JPG_BASE64 } from '../src/assets/gameArtBase64';
 import { InteractiveGameRooms } from '../src/services/interactiveGameRooms';
 import { StudyRooms } from '../src/services/studyRooms';
+import { WhoKnowsProfiles } from '../src/services/whoKnowsProfiles';
+import { WhoKnowsDuels } from '../src/services/whoKnowsDuels';
 import { AmongUsRooms } from '../src/services/amongUsRooms';
 import { amongUsMiniAppHtml } from '../src/services/amongUsMiniApp';
 import { BOOKS_BUILD, BUILD_FEATURES, BUILD_STORAGE_KEY, BUILD_TAG, INTERACTIVE_APP_BUILD } from '../src/services/buildInfo';
@@ -232,6 +234,8 @@ export class BotState {
   private readonly interactiveRooms: InteractiveGameRooms;
   private readonly amongUsRooms: AmongUsRooms;
   private readonly studyRooms: StudyRooms;
+  private readonly whoKnowsProfiles: WhoKnowsProfiles;
+  private readonly whoKnowsDuels: WhoKnowsDuels;
   private bot: TelegramBotManager | null = null;
   private botLoading: Promise<TelegramBotManager> | null = null;
   private readonly stateStore: PartitionedBotState;
@@ -258,6 +262,8 @@ export class BotState {
     this.stateStore = new PartitionedBotState(state.storage);
     this.interactiveRooms = new InteractiveGameRooms(state.storage);
     this.studyRooms = new StudyRooms(state.storage);
+    this.whoKnowsProfiles = new WhoKnowsProfiles(state.storage);
+    this.whoKnowsDuels = new WhoKnowsDuels(state.storage);
     // The player name always comes from the signed Telegram payload, never the client text.
     this.amongUsRooms = new AmongUsRooms(state.storage, async initData => {
       const user = await verifyTelegramWebAppInitData(initData, String(this.env.TELEGRAM_BOT_TOKEN || ''));
@@ -301,6 +307,8 @@ export class BotState {
       openSubtitlesApiKey: this.env.OPEN_SUBTITLES_API_KEY,
       openSubtitlesUserAgent: this.env.OPEN_SUBTITLES_USER_AGENT,
       interactiveGamesUrl: interactiveGamesUrl.toString(),
+      whoKnowsShareInfo: (uid,id)=>this.whoKnowsProfiles.shareInfo(uid,id),
+      testWhoKnowsInvites: this.env.DEPLOYMENT_ENV === 'test',
       // Atomic reservation before reporting, separate from the game snapshot.
       nextYoutIssueNumber: async () => this.state.storage.transaction(async (txn:any) => {
         const previous=await txn.get('yout:issue-counter');
@@ -446,6 +454,12 @@ export class BotState {
       const result = await ensureWebhook(this.env, true);
       return Response.json(result, { headers: { 'Cache-Control': 'no-store' } });
     }
+    if (pathname === '/who-knows-action' && request.method === 'POST') {
+      const payload = await request.json() as { user: {id: string}; action: string; body: unknown; kind: string };
+      const service = payload.kind === 'duel' ? this.whoKnowsDuels : this.whoKnowsProfiles;
+      const result = await service.handle(payload.user, payload.action, payload.body);
+      return Response.json(result.data, {status:result.status, headers:{'Cache-Control':'no-store'}});
+    }
     if (pathname === '/study-action' && request.method === 'POST') {
       const payload = await request.json() as { user: { id: string; name: string }; action: string; body: unknown };
       const result = await this.studyRooms.handle(payload.user, payload.action === 'snapshot' ? 'GET' : 'POST', payload.body);
@@ -581,11 +595,12 @@ export class BotState {
       }
     }
 
-    // Only the owner can use the test bot. Unknown senders and channel posts
-    // without a verifiable sender are silently ignored, not forwarded to anyone.
+    // The test owner controls the bot. A guest may only open an explicitly
+    // shared who-knows link; other updates remain private to the owner.
     if (this.env.DEPLOYMENT_ENV === 'test' && this.env.PREVIEW_MODE !== 'true') {
       const actor=update?.message?.from?.id ?? update?.callback_query?.from?.id ?? update?.inline_query?.from?.id ?? update?.my_chat_member?.from?.id;
-      if (!actor || String(actor)!==String(this.env.OWNER_ID)) return new Response('ok');
+      const invite=update?.message?.chat?.type==='private' && typeof update?.message?.text==='string' && /^\/start(?:@\w+)?\s+wk[dp]_[A-Z2-9]{16}$/i.test(update.message.text.trim());
+      if (!actor || (String(actor)!==String(this.env.OWNER_ID) && !invite)) return new Response('ok');
     }
     const changed = await bot.handleUpdate(update);
 
@@ -610,6 +625,12 @@ export class BotState {
 export default {
   async fetch(request: Request, env: any, ctx: ExecutionContext): Promise<Response> {
     const requestUrl = new URL(request.url);
+    if ((requestUrl.pathname === '/who-knows' || requestUrl.pathname === '/who-knows/') && request.method === 'GET') {
+      if (!env.ASSETS) return new Response('unavailable', {status:503});
+      const page=await env.ASSETS.fetch(new Request(new URL('/who-knows-app', request.url),request));
+      const headers=new Headers(page.headers);headers.set('Cache-Control','no-store');headers.set('X-Content-Type-Options','nosniff');
+      return new Response(page.body,{status:page.status,headers});
+    }
     if ((requestUrl.pathname === '/study' || requestUrl.pathname === '/study/') && request.method === 'GET') {
       if (!env.ASSETS) return new Response('Study assets unavailable', {status:503});
       const page = await env.ASSETS.fetch(new Request(new URL('/study-app', request.url), request));
@@ -679,6 +700,19 @@ export default {
 
     const id = env.BOT_STATE.idFromName('main');
     const stub = env.BOT_STATE.get(id);
+    if (requestUrl.pathname === '/api/who-knows') {
+      if(request.method !== 'POST') return Response.json({error:'method not allowed'},{status:405});
+      const authorization=request.headers.get('Authorization') || '';
+      const user=await verifyTelegramWebAppInitData(authorization.startsWith('tma ')?authorization.slice(4):'',String(env.TELEGRAM_BOT_TOKEN||''));
+      if(!user) return Response.json({error:'unauthorized'},{status:401,headers:{'Cache-Control':'no-store'}});
+      let body:any; try { const raw=await request.text(); if(raw.length>16384) return Response.json({error:'request too large'},{status:413}); body=JSON.parse(raw); } catch {return Response.json({error:'invalid JSON'},{status:400});}
+      if(!body || typeof body!=='object' || Array.isArray(body) || !['profile','duel'].includes(body.kind) || typeof body.action!=='string') return Response.json({error:'invalid request'},{status:400});
+      const guest=env.DEPLOYMENT_ENV==='test' && String(user.id)!==String(env.OWNER_ID||'');
+      const guestAllowed = body.kind==='profile' ? ['questions','view','submit'].includes(body.action) : ['join','view','own','guess'].includes(body.action);
+      if(guest && !guestAllowed) return Response.json({error:'هذا القسم خاص بصاحب بوت التجربة'},{status:403});
+      try {return await stub.fetch('https://bot.internal/who-knows-action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user:{id:user.id,guest},kind:body.kind,action:body.action,body:body.body})});}
+      catch(error) {logRuntimeFailure('WHO_KNOWS_FAILED',error,env);return Response.json({error:'تعذّر الاتصال، حاول مجددًا'},{status:503});}
+    }
     if (requestUrl.pathname === '/api/study') {
       if (request.method !== 'GET' && request.method !== 'POST') return Response.json({error:'method not allowed'}, {status:405});
       const authorization = request.headers.get('Authorization') || '';

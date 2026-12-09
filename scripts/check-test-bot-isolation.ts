@@ -39,9 +39,13 @@ try {
    assert.equal((await dispatch(mf,{update_id:2,channel_post:{message_id:2,date:1,chat:{id:-100,type:'channel'},text:'/version'}})).status,200);
    assert(!events.some(e=>e.method==='sendMessage'),'unverifiable channel sender ignored');
    await mf.dispatchFetch('https://local.test/setup');
+   const guestStart={update_id:4,message:{message_id:4,date:1,from:user(222),chat:{id:222,type:'private'},text:'/start wkp_ABCDEFGHJKLMNPQR'}};
+   assert.equal((await dispatch(mf,guestStart)).status,200);
+   assert(events.some(e=>e.method==='sendMessage' && String(e.body.chat_id)==='222' && e.body.reply_markup?.inline_keyboard?.[0]?.[0]?.web_app?.url?.includes('profile=ABCDEFGHJKLMNPQR')),'shared invitation reaches guest');
+   events.length=0;
    console.log('Testing owner'); assert.equal((await dispatch(mf,{update_id:3,callback_query:{id:'owner-callback',from:user(111),data:'svc:musicid',message:{message_id:3,date:1,chat:{id:111,type:'private'}}}})).status,200);
    assert(events.some(e=>e.method==='answerCallbackQuery' && e.body.callback_query_id==='owner-callback'),'owner can use test bot');
    assert(!events.some(e=>e.method==='sendMessage' && String(e.body.chat_id)==='222'));
  });
- console.log('Isolated test bot: URL, identity, missing secrets, owner-only updates and wrong-token fail-closed passed (mocked).');
+ console.log('Isolated test bot: URL, identity, missing secrets, private owner mode, invitation-only guests and wrong-token fail-closed passed (mocked).');
 } finally {returnedName=name;}

@@ -3,6 +3,8 @@ name = "codenames-telegram-bot-test"
 main = "worker/index.ts"
 compatibility_date = "2025-09-23"
 compatibility_flags = ["nodejs_compat"]
+# Preserve the test owner ID if configured as a dashboard variable.
+keep_vars = true
 
 [observability]
 enabled = true
@@ -15,7 +17,7 @@ WEBHOOK_URL = "https://codenames-telegram-bot-test.m85-iraq.workers.dev"
 [assets]
 directory = "./public"
 binding = "ASSETS"
-run_worker_first = ["/stockfish/*", "/study", "/study/"]
+run_worker_first = ["/stockfish/*", "/study", "/study/", "/who-knows", "/who-knows/"]
 
 [previews.vars]
 PREVIEW_MODE = "true"

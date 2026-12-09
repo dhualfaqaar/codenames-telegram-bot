@@ -1250,6 +1250,8 @@ export class TelegramBotManager {
   private readonly openSubtitlesApiKey: string;
   private readonly openSubtitlesUserAgent: string;
   private readonly interactiveGamesUrl: string;
+  private readonly whoKnowsShareInfo?: (uid:string,id:string)=>Promise<{name:string;title:string}|null>;
+  private readonly testWhoKnowsInvites: boolean;
   private pendingConvert: Map<string, { fileId: string; kind: string }> = new Map();
   private shapeVideos: Map<string, { fileId: string; session: string; at: number; directCircle?: boolean }> = new Map();
   private directCircleUploads = new Set<string>();
@@ -1277,6 +1279,8 @@ export class TelegramBotManager {
       openSubtitlesApiKey?: string;
       openSubtitlesUserAgent?: string;
       interactiveGamesUrl?: string;
+      whoKnowsShareInfo?: (uid:string,id:string)=>Promise<{name:string;title:string}|null>;
+      testWhoKnowsInvites?: boolean;
       /** تخزين Durable Object لمكتبة الكتب الكبيرة (اختياري). */
       bookStorage?: BookStorageAdapter;
       scheduleChannelImport?: () => Promise<void>;
@@ -1288,6 +1292,8 @@ export class TelegramBotManager {
     }
     if (ownerId) this.ownerId = String(ownerId);
     this.externalScheduler = externalScheduler;
+    this.whoKnowsShareInfo = serviceConfig.whoKnowsShareInfo;
+    this.testWhoKnowsInvites = serviceConfig.testWhoKnowsInvites === true;
     this.nextYoutIssueNumber = serviceConfig.nextYoutIssueNumber;
     this.geminiApiKey = String(serviceConfig.geminiApiKey || process.env.GEMINI_API_KEY || '').trim();
     this.openSubtitlesApiKey = String(serviceConfig.openSubtitlesApiKey || process.env.OPEN_SUBTITLES_API_KEY || '').trim();
@@ -2543,6 +2549,15 @@ export class TelegramBotManager {
           !/^(?:\/?(?:يوت|yout))(?:\s+|:)(.+)$/i.test((update.channel_post.text || '').trim()) &&
           !this.isPublishedWhisperCard(update.channel_post)) return false; // no persisted state was touched
 
+      // A test invitation is a narrow guest flow. Do not persist Telegram names
+      // or profile metadata when the quiz only asks the guest for a chosen name.
+      const invitation=update.message;
+      if (this.testWhoKnowsInvites && invitation?.chat?.type==='private' && invitation.from &&
+          !this.isOwner(invitation.from.id) && /^\/start(?:@\w+)?\s+wk[dp]_[A-Z2-9]{16}$/i.test(String(invitation.text || '').trim())) {
+        const existing=this.users.get(String(invitation.from.id));
+        if (!existing?.banned && !existing?.blocked) await this.handleMessage(invitation);
+        return false;
+      }
       await this.ensureCommandsSynced();
       const incoming = update.message || update.channel_post;
 
@@ -2833,7 +2848,8 @@ export class TelegramBotManager {
       return;
     }
 
-    if (sender && !this.isOwner(sender.id) && message.chat.type === 'private') {
+    const testKnownInvite = this.testWhoKnowsInvites && /^\/start(?:@\w+)?\s+wk[dp]_[A-Z2-9]{16}$/i.test(text);
+    if (sender && !this.isOwner(sender.id) && message.chat.type === 'private' && !testKnownInvite) {
       const member = await this.hasRequiredChannelMembership(String(sender.id), isStartCommand);
       if (member === null) {
         await this.sendSubscriptionCheckUnavailable(chatId);
@@ -3264,6 +3280,13 @@ export class TelegramBotManager {
         const payload = rawPayload.toLowerCase();
         if (payload === 'spy') {
           await this.handleSpymasterReady(chatId, sender);
+          return;
+        }
+        const knownInvite = rawPayload.match(/^wk([pd])_([A-Z2-9]{16})$/i);
+        if (knownInvite) {
+          const appUrl=new URL('/who-knows',this.interactiveGamesUrl);
+          appUrl.searchParams.set(knownInvite[1].toLowerCase()==='p'?'profile':'duel',knownInvite[2].toUpperCase());
+          await this.sendMessage(chatId,'🤝 وصلت دعوة لعبة منو يعرف الثاني، افتحها حتى تلعب.',[[{text:'🎮 افتح الدعوة',web_app:{url:appUrl.toString()}}]],'HTML');
           return;
         }
         if (rawPayload.startsWith('st_')) {
@@ -5039,6 +5062,16 @@ export class TelegramBotManager {
       if (collector) { collector.push(...results); return; }
       await this.answerInlineQuery(iq.id, results, button);
     };
+
+    const knownShare=rawQ.match(/^wkshare_([A-Z2-9]{16})$/i);
+    if(knownShare) {
+      const id=knownShare[1].toUpperCase();
+      const info=this.whoKnowsShareInfo ? await this.whoKnowsShareInfo(deployerId,id) : null;
+      const username=info ? await this.getBotUsername() : undefined;
+      if(!info || !username) { await answer([]); return; }
+      await answer([{type:'article',id:`wkshare_${id}`,title:info.title,description:'انشر اختبارك بزر يفتح البوت',input_message_content:{message_text:`🤝 ${info.title}\nاختبار ${info.name} — تگدر تعرفه؟`},reply_markup:{inline_keyboard:[[{text:'🎮 ابدأ الاختبار',url:`https://t.me/${username}?start=wkp_${id}`}]]}}]);
+      return;
+    }
 
     if (!internal && !q) {
       const rec = this.users.get(deployerId);
@@ -8247,6 +8280,10 @@ export class TelegramBotManager {
           text: `ما لكيت هاي اللعبة — ارجع واختار من القائمة.`,
           keyboard: [[{ text: 'رجوع', callback_data: 'hub:main' }]]
         };
+      }
+
+      if (game.id === 'who_knows' && this.whoKnowsShareInfo) {
+        return {text:'🤝 *منو يعرف الثاني أكثر؟*\nاختبارات شخصية، مواجهة مباشرة، ترتيب أولويات، وحقيقتين وكذبة.',keyboard:[[{text:'🎮 افتح اللعبة',web_app:{url:new URL('/who-knows',this.interactiveGamesUrl).toString()}}],[{text:'🔙 رجوع',callback_data:'hub:duo'}]]};
       }
 
       const gqKind: GG.QuizKind | null =

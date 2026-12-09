@@ -1,0 +1,38 @@
+import assert from 'node:assert/strict';
+import { build } from 'esbuild';
+import { Miniflare } from 'miniflare';
+import { createHmac } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+const bundle=await build({entryPoints:['scripts/fixtures/study-runtime-worker.mjs'],bundle:true,write:false,platform:'browser',format:'esm',target:'es2022',external:['node:*'],logLevel:'silent'});
+const disk=await mkdtemp(join(tmpdir(),'wk-do-')),token='123:TEST';
+const options:ConstructorParameters<typeof Miniflare>[0]={modules:true,script:bundle.outputFiles[0].text,compatibilityDate:'2025-09-23',compatibilityFlags:['nodejs_compat'],durableObjects:{BOT_STATE:{className:'BotState',useSQLite:true}},durableObjectsPersist:disk,assets:{directory:'./public',binding:'ASSETS',routerConfig:{invoke_user_worker_ahead_of_assets:true,has_user_worker:true}},bindings:{TELEGRAM_BOT_TOKEN:token,PREVIEW_MODE:'true'}};
+let mf=new Miniflare(options);
+function auth(id:number){const p=new URLSearchParams({auth_date:String(Math.floor(Date.now()/1000)),user:JSON.stringify({id,first_name:'ignored name'})});const check=[...p.entries()].sort(([a],[b])=>a<b?-1:a>b?1:0).map(([k,v])=>`${k}=${v}`).join('\n');const secret=createHmac('sha256','WebAppData').update(token).digest();p.set('hash',createHmac('sha256',secret).update(check).digest('hex'));return `tma ${p}`;}
+async function req(header:string,kind:string,action:string,body:any={}){const r=await mf.dispatchFetch('https://example.test/api/who-knows',{method:'POST',headers:{Authorization:header,'Content-Type':'application/json'},body:JSON.stringify({kind,action,body})});return {status:r.status,data:await r.json() as any};}
+try{
+ const page=await mf.dispatchFetch('https://example.test/who-knows');assert.equal(page.status,200);const pageText=await page.text();assert(pageText.includes('منو يعرف الثاني'));
+ assert.equal((await req('tma forged','profile','questions')).status,401);
+ const a=auth(123456),b=auth(123457),q=await req(a,'profile','questions');assert(q.data.questions.length>=30);
+ const answers=q.data.questions.slice(0,10).map((x:any,i:number)=>({question:x.id,choice:i%6}));
+ assert.equal((await req(a,'profile','saveDraft',{name:'أحمد',title:'اختبار',theme:'blue',answers})).status,200);
+ const pub=await req(a,'profile','publish');const id=pub.data.profile.id;
+ const read=await req(b,'profile','view',{id});assert.equal(read.status,200);assert(!JSON.stringify(read.data).includes('"choice"'));
+ assert.equal((await req(b,'profile','stats',{id})).status,404);
+ assert.equal((await req(b,'profile','submit',{id,name:'علي',answers})).data.score,10);
+ const create=await req(a,'duel','create',{name:'أحمد',mode:'direct'}),room=create.data.room.id;
+ assert.equal((await req(b,'duel','join',{name:'علي',id:room})).status,200);
+ await mf.dispose();mf=new Miniflare(options);
+ assert.equal((await req(a,'profile','stats',{id})).data.count,1);
+ assert.equal((await req(a,'duel','view',{id:room})).data.room.phase,'own');
+ assert.equal((await req('tma forged','duel','view',{id:room})).status,401);
+ await mf.dispose(); mf=new Miniflare({...options,bindings:{TELEGRAM_BOT_TOKEN:token,PREVIEW_MODE:'true',DEPLOYMENT_ENV:'test',OWNER_ID:'123456'}});
+ assert.equal((await req(b,'profile','questions')).data.guestOnly,true,'invited guests receive restricted UI');
+ assert.equal((await req(b,'profile','mine')).status,403,'guest cannot list personal profiles');
+ assert.equal((await req(b,'duel','create',{name:'غير',mode:'direct'})).status,403,'guest cannot create games');
+ assert.equal((await req(b,'profile','view',{id})).status,200,'invited guest can view the shared profile');
+ assert.equal((await req(b,'profile','stats',{id})).status,403,'guest cannot view statistics');
+ assert.equal((await req(a,'profile','questions')).status,200,'test owner remains permitted');
+ console.log('Who-knows Worker: asset, signed Telegram identity, secrecy, owner stats, rooms and SQLite restart passed (simulated Telegram).');
+}finally{await mf.dispose();await rm(disk,{recursive:true,force:true})}
