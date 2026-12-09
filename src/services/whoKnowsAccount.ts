@@ -7,7 +7,9 @@ export type PersonalAccount = {
  direct:Record<string,SavedQuestion>;
  rank:Record<string,SavedQuestion>;
  truth?:{statements:string[];lie:number};
- truthSets?:Array<{id:string;statements:string[];lie:number}>;
+ truthSets?:Array<{id:string;statements:string[];lie:number;text?:string}>;
+ customPersonal?:Record<string,SavedQuestion>;
+ customRank?:Record<string,SavedQuestion>;
  stats:Record<string,{games:number;points:number}>;
 };
 export const accountKey=(uid:string)=>`wkaccount:${uid}`;

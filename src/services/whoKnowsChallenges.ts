@@ -3,7 +3,6 @@ import { PROFILE_QUESTIONS, noticeKey, type ProfileStore, type ProfileIdentity }
 import { RANK_QUESTIONS } from './whoKnowsDuels';
 
 type Mode='personal'|'rank'|'truth';
-type Truth={id:string;statements:string[];lie:number};
 type Snapshot={id:string;text:string;choices:string[];answer:number|number[]};
 type Challenge={id:string;owner:string;name:string;mode:Mode;items:Snapshot[];createdAt:number};
 type Result={name:string;score:number;total:number;mode:Mode;at:number;mistakes:Array<{question:string;guess:string;correct:string}>};
@@ -24,10 +23,13 @@ function shuffle<T>(values:T[]){const copy=values.slice();for(let i=copy.length-
 function source(account:PersonalAccount,mode:Mode):Snapshot[]{
  if(mode==='truth'){
   const saved=account.truthSets?.length?account.truthSets:(account.truth?[{id:'legacy',...account.truth}]:[]);
-  return saved.filter(validTruth).map(x=>({id:x.id,text:'أي جملة كذبة؟',choices:[...x.statements],answer:x.lie}));
+  return saved.filter(validTruth).map(x=>({id:x.id,text:x.text||'أي جملة كذبة؟',choices:[...x.statements],answer:x.lie}));
  }
  const bank=mode==='personal'?PROFILE_QUESTIONS:RANK_QUESTIONS, values=mode==='personal'?account.direct:account.rank;
- return bank.flatMap(q=>{const saved=values?.[q.id];if(!saved||saved.text!==q.text||JSON.stringify(saved.choices)!==JSON.stringify(q.choices))return [];if(mode==='personal'&&(!Number.isInteger(saved.value)||Number(saved.value)<0||Number(saved.value)>=q.choices.length))return [];if(mode==='rank'&&!validRank(saved.value))return [];return [{id:q.id,text:q.text,choices:[...q.choices],answer:saved.value}];});
+ const builtIn=bank.flatMap(q=>{const saved=values?.[q.id];if(!saved||saved.text!==q.text||JSON.stringify(saved.choices)!==JSON.stringify(q.choices))return [];if(mode==='personal'&&(!Number.isInteger(saved.value)||Number(saved.value)<0||Number(saved.value)>=q.choices.length))return [];if(mode==='rank'&&!validRank(saved.value))return [];return [{id:q.id,text:q.text,choices:[...q.choices],answer:saved.value}];});
+ const custom=mode==='personal'?account.customPersonal:account.customRank;
+ for(const [id,q] of Object.entries(custom||{}))if(/^custom_[A-Z2-9]{16}$/.test(id)&&typeof q.text==='string'&&Array.isArray(q.choices)&&q.choices.length===4&&(mode==='rank'?validRank(q.value):Number.isInteger(q.value)&&Number(q.value)>=0&&Number(q.value)<4))builtIn.push({id,text:q.text,choices:[...q.choices],answer:q.value});
+ return builtIn;
 }
 /** Independent immutable snapshots; old published links and in-flight attempts are never rewritten. */
 export class WhoKnowsChallenges {
@@ -56,6 +58,20 @@ export class WhoKnowsChallenges {
      const bucket=mode==='personal'?(a.direct ||= {}):(a.rank ||= {});if(!existing.some(x=>x.id===q.id)&&existing.length>=caps[mode])return err(400,'وصلت الحد الأعلى.');
      bucket[q.id]={text:q.text,choices:[...q.choices],value:body.value};
     }
+    await tx.put(accountKey(uid),a);return ok({saved:true});
+   });
+  }
+  if(action==='saveCustom'){
+   const mode=body.mode as Mode;if(!Object.hasOwn(caps,mode))return err(400,'نوع اللعبة مو صحيح.');
+   const text=body.text,choices=body.choices;
+   if(typeof text!=='string'||!text||clean(text,100)!==text||!Array.isArray(choices)||choices.length!==(mode==='truth'?3:4)||choices.some((x:unknown)=>typeof x!=='string'||!x||clean(x,60)!==x)||new Set(choices).size!==choices.length)return err(400,'اكتب السؤال والخيارات المختلفة، كل خيار بحد ٦٠ حرف.');
+   if(mode==='truth'&&(!Number.isInteger(body.lie)||body.lie<0||body.lie>2))return err(400,'حدد الجملة الكذبة.');
+   return this.storage.transaction(async tx=>{
+    const a=await getAccount(tx,uid);if(!a)return err(400,'اكتب اسمك أول.');const items=source(a,mode);const old=body.id?items.find(x=>x.id===body.id):undefined;
+    if(body.id&&(!old||(mode!=='truth'&&!String(body.id).startsWith('custom_'))))return err(404,'ما لكيت السؤال المخصص.');
+    if(!old&&items.length>=caps[mode])return err(400,'وصلت الحد الأعلى.');
+    if(mode==='truth'){a.truthSets ||= a.truth?[{id:'legacy',...a.truth}]:[];const item=old?a.truthSets.find(x=>x.id===body.id):undefined;if(item){item.text=text;item.statements=[...choices];item.lie=body.lie;}else a.truthSets.push({id:newId(),text,statements:[...choices],lie:body.lie});}
+    else {const order=shuffle([0,1,2,3]);const shuffled=order.map(i=>choices[i]);const value=mode==='personal'?order.indexOf(0):[0,1,2,3].map(i=>order.indexOf(i));const bucket=mode==='personal'?(a.customPersonal ||= {}):(a.customRank ||= {});let id=old?.id||'';if(!id){for(let i=0;i<5;i++){const candidate='custom_'+newId();if(!bucket[candidate]){id=candidate;break;}}if(!id)return err(503,'ما كدرت أحفظ السؤال.');}bucket[id]={text,choices:shuffled,value};}
     await tx.put(accountKey(uid),a);return ok({saved:true});
    });
   }

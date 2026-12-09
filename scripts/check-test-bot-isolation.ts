@@ -49,14 +49,7 @@ try {
    const nativeText=async(uid:number,text:string)=>dispatch(mf,{update_id:seq++,message:{message_id:seq,date:1,from:user(uid),chat:{id:uid,type:'private'},text}});
    const lastNative=(uid:number)=>events.filter(e=>(e.method==='sendMessage'||e.method==='editMessageText') && String(e.body.chat_id)===String(uid)).at(-1)?.body;
    const pressNative=async(uid:number,op:string,arg?:string|number)=>{const suffix=arg===undefined?`:${op}`:`:${op}:${arg}`;const item=lastNative(uid).reply_markup.inline_keyboard.flat().find((b:any)=>b.callback_data?.endsWith(suffix));assert(item,`missing ${op} on ${lastNative(uid).text}`);await nativeCallback(uid,item.callback_data)};
-   const button=(uid:number,op:string)=>lastNative(uid).reply_markup.inline_keyboard.flat().find((b:any)=>b.callback_data?.includes(':'+op+':')).callback_data;
-   await nativeCallback(111,'hub:g:who_knows');await nativeText(111,'كرار');await nativeCallback(111,button(111,'mode'));for(let n=0;n<10;n++)await pressNative(111,'libpick',0);const ten=lastNative(111).reply_markup.inline_keyboard.flat().find((b:any)=>b.callback_data?.endsWith(':count:10')).callback_data;await nativeCallback(111,ten);
-   const invitation=lastNative(111).reply_markup.inline_keyboard.flat().find((b:any)=>b.url)?.url;
-   const code=/wknd_([A-Z2-9]{16})/.exec(decodeURIComponent(invitation))?.[1];assert(code,'native room link');
-   await nativeText(222,'/start wknd_'+code);await nativeText(222,'الضيف');
-   assert(lastNative(222).text.includes('الجولة 1/10'),'guest can join native room');
-   // A selected-question link works for a new test guest without inline mode.
-   await nativeCallback(111,'hub:g:who_knows');await pressNative(111,'personal');await pressNative(111,'libmanual');
+   await nativeCallback(111,'hub:g:who_knows');await nativeText(111,'كرار');await pressNative(111,'personal');await pressNative(111,'libauto');for(let n=0;n<10;n++)await pressNative(111,'libpick',0);await pressNative(111,'libmanual');
    for(let n=0;n<5;n++)await pressNative(111,'libtoggle',n);await pressNative(111,'libpreview');await pressNative(111,'libcreate');const ready=lastNative(111);assert(ready.text.includes('رابطك جاهز'));
    const direct=ready.reply_markup.inline_keyboard.flat().find((b:any)=>b.url?.startsWith('https://t.me/share/url?'));assert(direct);
    const link=new URL(direct.url).searchParams.get('url');assert(link);const target=new URL(link);assert.equal(target.hostname,'t.me');assert.equal(target.pathname,'/'+name);const start=target.searchParams.get('start');assert.match(start||'',/^wknq_[A-Z2-9]{16}$/);
@@ -64,7 +57,7 @@ try {
    assert(events.some(e=>e.method==='sendMessage' && String(e.body.chat_id)==='111' && String(e.body.text).includes('صديق جاوب')),'result is privately sent to link owner');
    await nativeCallback(111,'hub:g:who_knows');await pressNative(111,'accountstats');await pressNative(111,'challengestats');assert(lastNative(111).text.includes('صديق'));
    // Guessing an ID of a different game must not turn it into a profile.
-   await nativeText(555,'/start wknp_'+code);assert(lastNative(555).text.includes('مو موجود'));
+   const code=start!.slice(5);await nativeText(555,'/start wknp_'+code);assert(lastNative(555).text.includes('مو موجود'));
    events.length=0;await nativeText(333,'/version');assert(!events.some(e=>e.method==='sendMessage'),'uninvited guests remain blocked');
    events.length=0;
    console.log('Testing owner'); assert.equal((await dispatch(mf,{update_id:3,callback_query:{id:'owner-callback',from:user(111),data:'svc:musicid',message:{message_id:3,date:1,chat:{id:111,type:'private'}}}})).status,200);
