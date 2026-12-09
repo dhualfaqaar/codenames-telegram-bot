@@ -92,7 +92,7 @@ export class WhoKnowsProfiles {
   async handle(user: ProfileIdentity, action: string, body: any = {}) {
     const uid = String(user?.id || '');
     if (!/^\d{1,20}$/.test(uid)) return err(401,'افتح اللعبة من تيليگرام.');
-    if (!body || typeof body !== 'object' || Array.isArray(body)) return err(400,'طلب غير صالح.');
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return err(400,'الطلب مو صحيح.');
     if (action === 'questions') return ok({questions:PROFILE_QUESTIONS,guestOnly:!!user.guest});
     if (action === 'mine') {
       const data = await this.storage.get<UserData>(userKey(uid)) || blank();
@@ -102,7 +102,7 @@ export class WhoKnowsProfiles {
     }
     if (action === 'saveDraft') {
       const answers=validAnswers(body.answers,false), name=text(body.name,40), title=text(body.title,80), theme=String(body.theme || 'night');
-      if (!answers || !themes.has(theme)) return err(400,'بيانات المسودة غير صالحة.');
+      if (!answers || !themes.has(theme)) return err(400,'بيانات المسودة مو صحيحة.');
       return this.storage.transaction(async tx=>{const data=await tx.get<UserData>(userKey(uid)) || blank();data.draft={name,title,theme,answers};await tx.put(userKey(uid),data);return ok({draft:data.draft});});
     }
     if (action === 'publish') {
@@ -111,31 +111,31 @@ export class WhoKnowsProfiles {
         if (!draft || !draft.name || !draft.title || !validAnswers(draft.answers,true) || !themes.has(draft.theme)) return err(400,'اكتب الاسم والعنوان واختار ١٠ أسئلة.');
         if (data.profiles.length >= 50) return err(429,'وصلت حد الملفات.');
         let id=''; for(let i=0;i<5;i++){const candidate=makeId();if(!await tx.get(profileKey(candidate))){id=candidate;break;}}
-        if(!id) return err(503,'تعذر إنشاء الرابط، حاول مجددًا.');
+        if(!id) return err(503,'ما كدرت أسوّي الرابط، جرّب مرة ثانية.');
         const p:Profile={id,owner:uid,name:draft.name,title:draft.title,theme:draft.theme,items:draft.answers.map(a=>{const q=questions.get(a.question)!;return {id:q.id,text:q.text,choices:[...q.choices],correct:a.choice};}),createdAt:Date.now(),active:true,count:0,total:0,high:0,perQuestion:Array(10).fill(0)};
         data.profiles.push(id);delete data.draft;await tx.put(profileKey(id),p);await tx.put(userKey(uid),data);return ok({profile:publicProfile(p)});
       });
     }
     const id=body.id;
-    if (!validId(id)) return err(400,'رابط الاختبار غير صالح.');
+    if (!validId(id)) return err(400,'رابط الاختبار مو صحيح.');
     if (action === 'view') {
       const p=await this.storage.get<Profile>(profileKey(id));
-      if(!p || !p.active) return err(404,'الاختبار غير موجود أو متوقف.');
+      if(!p || !p.active) return err(404,'الاختبار مو موجود أو رابطه موقوف.');
       const previous=await this.storage.get<Result>(resultKey(id,uid));
       return ok({profile:publicProfile(p),alreadyCompleted:!!previous, result:previous ? {score:previous.score} : null, isOwner:p.owner===uid});
     }
     if (action === 'submit') {
       const name=text(body.name,40);if(!name) return err(400,'اكتب اسمك أولاً.');
       return this.storage.transaction(async tx=>{
-        const p=await tx.get<Profile>(profileKey(id));if(!p || !p.active) return err(404,'الاختبار غير موجود أو متوقف.');
-        if(p.owner===uid) return err(403,'هذا اختبارك؛ شاركه حتى يجاوب عليه غيرك.');
+        const p=await tx.get<Profile>(profileKey(id));if(!p || !p.active) return err(404,'الاختبار مو موجود أو رابطه موقوف.');
+        if(p.owner===uid) return err(403,'هذا اختبارك؛ شاركه حتى غيرك يجاوب عليه.');
         const previous=await tx.get<Result>(resultKey(id,uid));if(previous) return ok({score:previous.score,alreadyCompleted:true});
         const submitted=body.answers;
         if(!Array.isArray(submitted) || submitted.length!==10 || p.items.length!==10 || p.items.some((a,i)=>submitted[i]?.question!==a.id || !Number.isInteger(submitted[i]?.choice) || submitted[i].choice<0 || submitted[i].choice>=a.choices.length)) return err(400,'جاوب الأسئلة العشرة بالترتيب.');
         const hits=p.items.map((a,i)=>a.correct===submitted[i].choice);
         const score=hits.filter(Boolean).length; const result:Result={name,score,at:Date.now()};
         const results=await tx.get<Result[]>(indexKey(id)) || [];
-        if(results.length>=10000) return err(429,'وصل الاختبار الحد الحالي للمشاركات.');
+        if(results.length>=10000) return err(429,'وصل الاختبار لأعلى عدد مشاركات.');
         results.push(result);p.count++;p.total+=score;p.high=Math.max(p.high,score);p.perQuestion=p.perQuestion.map((v,i)=>v+(hits[i]?1:0));
         await tx.put(resultKey(id,uid),result);await tx.put(indexKey(id),results);await tx.put(profileKey(id),p);
         // Never return the correct answer, even for an incorrect response.
@@ -144,17 +144,17 @@ export class WhoKnowsProfiles {
     }
     if (action === 'ownerDetails') {
       const p=await this.storage.get<Profile>(profileKey(id));
-      if(!p || p.owner!==uid) return err(404,'الملف غير موجود.');
+      if(!p || p.owner!==uid) return err(404,'ما لكيت الملف.');
       return ok({profile:{id:p.id,name:p.name,title:p.title,active:p.active,items:p.items.map(({text,choices,correct})=>({text,answer:choices[correct]}))}});
     }
     if (action === 'stats') {
-      const p=await this.storage.get<Profile>(profileKey(id));if(!p || p.owner!==uid) return err(404,'الملف غير موجود.');
+      const p=await this.storage.get<Profile>(profileKey(id));if(!p || p.owner!==uid) return err(404,'ما لكيت الملف.');
       const results=await this.storage.get<Result[]>(indexKey(id)) || [];
       return ok({profile:{id:p.id,name:p.name,title:p.title,theme:p.theme,active:p.active},count:p.count,average:p.count ? Math.round(p.total/p.count*10)/10 : 0,high:p.count?p.high:null,perQuestion:p.perQuestion,results:results.slice(-100).reverse()});
     }
     if (action === 'stop') {
-      return this.storage.transaction(async tx=>{const p=await tx.get<Profile>(profileKey(id));if(!p || p.owner!==uid) return err(404,'الملف غير موجود.');p.active=false;await tx.put(profileKey(id),p);return ok({active:false});});
+      return this.storage.transaction(async tx=>{const p=await tx.get<Profile>(profileKey(id));if(!p || p.owner!==uid) return err(404,'ما لكيت الملف.');p.active=false;await tx.put(profileKey(id),p);return ok({active:false});});
     }
-    return err(400,'طلب غير معروف.');
+    return err(400,'ما عرفت الطلب.');
   }
 }

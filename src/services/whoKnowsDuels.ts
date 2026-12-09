@@ -56,12 +56,12 @@ export class WhoKnowsDuels {
  async memberIds(id:string):Promise<string[]> {if(!validCode(id))return [];const room=await this.storage.get<Room>(key(id));return room?.players.map(p=>p.id) || [];}
  async handle(user:ProfileIdentity,action:string,body:any={}){
   const uid=String(user?.id||'');if(!/^\d{1,20}$/.test(uid))return err(401,'افتح اللعبة من تيليگرام.');
-  if(!body||typeof body!=='object'||Array.isArray(body))return err(400,'طلب غير صالح.');
+  if(!body||typeof body!=='object'||Array.isArray(body))return err(400,'الطلب مو صحيح.');
   if(action==='create'){
    const name=clean(body.name,40),mode=body.mode as Mode;if(!name||!['direct','rank','truth'].includes(mode))return err(400,'اكتب اسمك واختار القسم.');
    const total=body.total===undefined?(mode==='direct'?10:mode==='rank'?4:3):body.total;if(!Number.isInteger(total)||total<1||total>25)return err(400,'اختار عدد من ١ إلى ٢٥.');
    return this.storage.transaction(async tx=>{
-    let id='';for(let i=0;i<5;i++){const x=makeId();if(!await tx.get(key(x))){id=x;break;}}if(!id)return err(503,'تعذر إنشاء الغرفة.');
+    let id='';for(let i=0;i<5;i++){const x=makeId();if(!await tx.get(key(x))){id=x;break;}}if(!id)return err(503,'ما كدرت أسوّي الغرفة.');
     // Random order, stored in room so both players always see identical questions.
     const ids=PROFILE_QUESTIONS.map(q=>q.id);for(let i=ids.length-1;i>0;i--){const b=new Uint32Array(1);crypto.getRandomValues(b);const j=b[0]%(i+1);[ids[i],ids[j]]=[ids[j],ids[i]];}
     const questionSets=mode==='direct'?ids.slice(0,total).map(id=>{const q=PROFILE_QUESTIONS.find(x=>x.id===id)!;return {id:q.id,text:q.text,choices:[...q.choices]};}):mode==='rank'?choices.slice(0,total).map((q,i)=>({id:'rank'+i,text:q.text,choices:[...q.choices]})):[];
@@ -69,26 +69,26 @@ export class WhoKnowsDuels {
     await tx.put(key(id),room);return ok({room:view(room,uid)});
    });
   }
-  const id=body.id;if(!validCode(id))return err(400,'رابط الغرفة غير صالح.');
+  const id=body.id;if(!validCode(id))return err(400,'رابط الغرفة مو صحيح.');
   return this.storage.transaction(async tx=>{
-   const r=await tx.get<Room>(key(id));if(!r)return err(404,'الغرفة غير موجودة.');
+   const r=await tx.get<Room>(key(id));if(!r)return err(404,'ما لكيت الغرفة.');
    if(action==='join'){
     const name=clean(body.name,40);if(!name)return err(400,'اكتب اسمك أولاً.');
     let p=r.players.find(x=>x.id===uid);
-    if(!p){if(r.phase!=='lobby'||r.players.length>=2)return err(409,'الغرفة ممتلئة.');p={id:uid,name,score:0};r.players.push(p);r.phase='own';await tx.put(key(id),r);}
+    if(!p){if(r.phase!=='lobby'||r.players.length>=2)return err(409,'الغرفة مليانة.');p={id:uid,name,score:0};r.players.push(p);r.phase='own';await tx.put(key(id),r);}
     return ok({room:view(r,uid)});
    }
    const me=r.players.find(p=>p.id===uid);if(!me)return err(403,'لازم تنضم للغرفة أولاً.');
    if(action==='view')return ok({room:view(r,uid)});
    if(action==='own'){
-    if(r.phase!=='own'||me.own!==undefined)return err(409,'الإجابة مثبتة أو الجولة انتهت.');
-    if(!canOwn(r.mode,body.value))return err(400,'الإجابة غير صالحة.');me.own=body.value;
+    if(r.phase!=='own'||me.own!==undefined)return err(409,'جوابك متثبّت أو الجولة خلصت.');
+    if(!canOwn(r.mode,body.value))return err(400,'الجواب مو صحيح.');me.own=body.value;
     if(r.players.length===2&&r.players.every(p=>p.own!==undefined))r.phase='guess';
     await tx.put(key(id),r);return ok({room:view(r,uid)});
    }
    if(action==='guess'){
-    if(r.phase!=='guess'||me.guess!==undefined)return err(409,'التوقع مثبت أو الجولة انتهت.');
-    if(!canGuess(r.mode,body.value))return err(400,'التوقع غير صالح.');me.guess=body.value;
+    if(r.phase!=='guess'||me.guess!==undefined)return err(409,'توقّعك متثبّت أو الجولة خلصت.');
+    if(!canGuess(r.mode,body.value))return err(400,'التوقّع مو صحيح.');me.guess=body.value;
     if(r.players.every(p=>p.guess!==undefined)){
      for(const p of r.players){const other=r.players.find(x=>x.id!==p.id)!;
       if(r.mode==='rank'){const own=other.own as number[],guess=p.guess as number[];p.score+=own.filter((v,i)=>v===guess[i]).length;}
@@ -100,7 +100,7 @@ export class WhoKnowsDuels {
     }
     await tx.put(key(id),r);return ok({room:view(r,uid)});
    }
-   return err(400,'طلب غير معروف.');
+   return err(400,'ما عرفت الطلب.');
   });
  }
 }

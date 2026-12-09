@@ -13,8 +13,8 @@ async function click(label:string){for(let i=0;i<40;i++){const b=Array.from(w.do
 try{
  await tick();assert(w.document.body.textContent.includes('رتّب أولوياتي'));assert(w.document.body.textContent.includes('حقيقتين وكذبة'));
  await click('سوّي اختباري');let fields=w.document.querySelectorAll('input');fields[0].value='أحمد';fields[1].value='اختبار أحمد';await click('كمّل للأسئلة');
- await click('تخطّي');assert(w.document.body.textContent.includes('تم اختيار 0 من ١٠'));
- await click('السابق');
+ await click('تخطّاه');assert(w.document.body.textContent.includes('مختار 0 من ١٠'));
+ await click('اللي قبله');
  for(let i=0;i<10;i++){const choice=w.document.querySelector('button.choice');assert(choice);choice.click();await tick();}
  assert(w.document.body.textContent.includes('راجع اختبارك'));await click('انشر الاختبار');assert(w.document.body.textContent.includes('ملفك جاهز'));
  await click('شارك بطاقة الاختبار');assert(/^wkshare_[A-Z2-9]{16}$/.test(shared));
