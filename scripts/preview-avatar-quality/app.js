@@ -9,7 +9,7 @@ import {createTrialClothes} from '../experiments/clothes-overlay-trial.js';
 
 const root=new URL('.',location.href).pathname.replace(/\/$/,'');
 const view=document.querySelector('#view'),room=document.querySelector('#room'),drawer=document.querySelector('#drawer'),loading=document.querySelector('#loading');
-const renderer=new THREE.WebGLRenderer({alpha:true,antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.25));renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.05;view.append(renderer.domElement);
+let renderer;try{renderer=new THREE.WebGLRenderer({alpha:true,antialias:true})}catch(error){loading.textContent='تعذّر عرض الشخصية على جهازك. أغلقها وحاول من جديد.';throw error}renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.25));renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.05;view.append(renderer.domElement);renderer.domElement.addEventListener('webglcontextlost',event=>{event.preventDefault();loading.hidden=false;loading.textContent='توقف عرض الشخصية. أغلقها وافتحها من جديد.'});
 const scene=new THREE.Scene(),camera=new THREE.OrthographicCamera(-2,2,2,-2,.1,30);camera.position.set(0,1.60,8);camera.lookAt(0,1.60,0);scene.add(new THREE.HemisphereLight(0xffffff,0xa09a9a,2.1));const light=new THREE.DirectionalLight(0xffffff,2);light.position.set(-3,3,4);scene.add(light);
 const avatar=new THREE.Group();scene.add(avatar);
 const allowed={hair:['short','bob','long','none'],top:['original','short','long'],bottom:['original','loose','trousers'],foot:['sandals','shoes','boots'],color:['blue','rose','sage','dark']};
@@ -18,9 +18,9 @@ const draw=()=>{if(!frame)frame=requestAnimationFrame(()=>{frame=0;avatar.rotati
 function resize(){const w=view.clientWidth,h=view.clientHeight;if(!w||!h)return;renderer.setSize(w,h,false);const height=3.55,width=height*w/h;camera.left=-width/2;camera.right=width/2;camera.top=height/2;camera.bottom=-height/2;camera.updateProjectionMatrix();draw()}
 new ResizeObserver(resize).observe(view);
 function cleanTree(rootNode){rootNode.traverse(o=>{o.geometry?.dispose();for(const m of (Array.isArray(o.material)?o.material:[o.material]))if(m){for(const t of Object.values(m))if(t?.isTexture)t.dispose();m.dispose()}})}
-const key=name=>'who-quality-wardrobe-v1:'+name;
+const key=name=>'who-quality-wardrobe-v2:'+name;
 function readState(name){
- const defaults={hair:name==='girl'?'long':'short',top:'original',bottom:'original',foot:'sandals',color:'blue'};let saved={};try{saved=JSON.parse(localStorage.getItem(key(name))||'{}')||{}}catch{}
+ const defaults={hair:name==='girl'?'long':'short',top:'original',bottom:name==='girl'?'loose':'original',foot:'sandals',color:'blue'};let saved={};try{const current=localStorage.getItem(key(name));saved=JSON.parse(current||localStorage.getItem('who-quality-wardrobe-v1:'+name)||'{}')||{};if(!current&&name==='girl'&&saved.bottom==='original')saved.bottom='loose'}catch{}
  for(const slot of Object.keys(allowed))if(allowed[slot].includes(saved[slot]))defaults[slot]=saved[slot];return defaults;
 }
 function saveState(){try{localStorage.setItem(key(gender),JSON.stringify(state))}catch{}}
@@ -47,9 +47,13 @@ async function load(next){
   loading.hidden=true;apply();resize();
  }catch(e){if(token===request){release();draw();loading.hidden=false;loading.textContent='تعذّر تحميل المجسم. حدّث المعاينة وحاول مرة ثانية.';console.error(e)}}
 }
-function setOpen(open){drawer.hidden=!open;room.classList.toggle('editing',open);document.querySelector('#customize').setAttribute('aria-expanded',String(open));requestAnimationFrame(resize)}
+function selectTab(name){for(const tab of document.querySelectorAll('[data-tab]'))tab.setAttribute('aria-selected',String(tab.dataset.tab===name));for(const panel of document.querySelectorAll('[data-panel]'))panel.hidden=panel.dataset.panel!==name}
+document.querySelectorAll('[data-tab]').forEach(tab=>tab.onclick=()=>selectTab(tab.dataset.tab));selectTab('top');
+const previous=document.querySelector('#previous');if(window.parent!==window){previous.hidden=false;previous.onclick=()=>window.parent.postMessage({type:'avatar-return-previous'},location.origin)}
+function setOpen(open){drawer.hidden=!open;room.classList.toggle('editing',open);document.querySelector('#customize').setAttribute('aria-expanded',String(open));if(window.parent!==window)window.parent.postMessage({type:'avatar-drawer-state',open},location.origin);requestAnimationFrame(resize)}
+window.addEventListener('message',event=>{if(event.origin===location.origin&&event.source===window.parent&&event.data?.type==='avatar-close-drawer')setOpen(false)});
 document.querySelector('#customize').onclick=()=>setOpen(drawer.hidden);document.querySelector('#close').onclick=()=>setOpen(false);
 document.querySelectorAll('[data-gender]').forEach(b=>b.onclick=()=>load(b.dataset.gender));
 for(const slot of Object.keys(allowed))document.querySelectorAll(`[data-${slot}]`).forEach(b=>b.onclick=()=>{if(allowed[slot].includes(b.dataset[slot])){state[slot]=b.dataset[slot];apply()}});
 view.addEventListener('pointerdown',e=>{drag=e.clientX;view.setPointerCapture(e.pointerId)});view.addEventListener('pointermove',e=>{if(drag===null)return;angle+=(e.clientX-drag)*.012;drag=e.clientX;draw()});view.addEventListener('pointerup',()=>{drag=null});view.addEventListener('pointercancel',()=>{drag=null});
-load(new URLSearchParams(location.search).get('gender')==='boy'?'boy':'girl');
+setOpen(true);load(new URLSearchParams(location.search).get('gender')==='boy'?'boy':'girl');

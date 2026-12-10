@@ -691,7 +691,7 @@ export default {
       const qualityView=requestUrl.pathname==='/assets/who-knows-avatar-test/quality/view';
       const assetRequest=qualityView?new Request(new URL('/assets/who-knows-avatar-test/quality/view.txt',request.url),request):request;
       const asset = await env.ASSETS.fetch(assetRequest);
-      const headers = new Headers(asset.headers);if(qualityView&&asset.ok)headers.set('Content-Type','text/html; charset=utf-8');headers.set('Cache-Control',asset.ok?'private, max-age=86400':'no-store');headers.set('X-Content-Type-Options','nosniff');
+      const headers = new Headers(asset.headers);if(qualityView&&asset.ok)headers.set('Content-Type','text/html; charset=utf-8');headers.set('Cache-Control',qualityView?'no-store':asset.ok?'private, max-age=86400':'no-store');headers.set('X-Content-Type-Options','nosniff');
       return new Response(asset.body,{status:asset.status,headers});
     }
     if ((requestUrl.pathname === '/who-knows' || requestUrl.pathname === '/who-knows/') && request.method === 'GET') {
@@ -702,7 +702,7 @@ export default {
       const html=await page.text();
       const style='</style></head>', end='})();</script></body></html>';
       if(!html.includes(style)||!html.includes(end)) return new Response('Test avatar app unavailable', {status:503});
-      const dir='/assets/who-knows-avatar-test/',version='?v=149';
+      const dir='/assets/who-knows-avatar-test/',version='?v=151';
       const art={boy:dir+'boy.webp'+version,girl:dir+'girl.webp'+version,roomBoy:dir+'room-boy.webp'+version,roomGirl:dir+'room-girl.webp'+version,roomBoyWide:dir+'room-boy-wide.webp'+version,roomGirlWide:dir+'room-girl-wide.webp'+version};
       const result=html.replace(style,`</style><link rel="stylesheet" href="${dir}styles.css${version}"></head>`)
         .replace(end,()=>`window.__whoPreview={home,clear,accountStats,api,stopPoll,cancelPendingScreen,showError};})();</script><script>window.__previewAvatarArt=${JSON.stringify(art)}</script><script src="${dir}bundle.js${version}" defer></script></body></html>`);

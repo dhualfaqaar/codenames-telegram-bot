@@ -51,7 +51,7 @@ const telegramBack=window.Telegram?.WebApp?.BackButton;
 if(telegramBack&&typeof telegramBack.show==='function'&&typeof telegramBack.hide==='function'){
  let shown=false;
  const syncBack=()=>{if(shown)return;shown=true;try{telegramBack.show()}catch(_){shown=false}};
- const handleBack=()=>{const quality=document.querySelector('.avatar-quality-overlay');if(quality){quality.remove();return}const drawer=app.querySelector('.room-drawer');if(drawer&&!drawer.hidden){app.querySelector('.drawer-close')?.click();return}const backLink=app.querySelector('button.back-link');if(backLink){backLink.click();return}if(document.body.classList.contains('home-screen')){window.Telegram.WebApp.close?.();return}nav.querySelector('[data-nav=home]')?.click()};
+ const handleBack=()=>{const quality=document.querySelector('.avatar-quality-overlay');if(quality){if(quality.drawerOpen&&quality.avatarFrame)quality.avatarFrame.contentWindow?.postMessage({type:'avatar-close-drawer'},location.origin);else if(typeof quality.returnToPrevious==='function')quality.returnToPrevious();else quality.remove();return}const drawer=app.querySelector('.room-drawer');if(drawer&&!drawer.hidden){app.querySelector('.drawer-close')?.click();return}const backLink=app.querySelector('button.back-link');if(backLink){backLink.click();return}if(document.body.classList.contains('home-screen')){window.Telegram.WebApp.close?.();return}nav.querySelector('[data-nav=home]')?.click()};
  if(typeof telegramBack.onClick==='function')telegramBack.onClick(handleBack);else window.Telegram.WebApp.onEvent?.('backButtonClicked',handleBack);
  new MutationObserver(syncBack).observe(app,{childList:true,subtree:true});new MutationObserver(syncBack).observe(document.body,{attributes:true,attributeFilter:['class']});syncBack();
 }
@@ -72,10 +72,14 @@ function profile(){
 
  app.querySelector('.new-avatar').onclick=()=>{
   if(document.querySelector('.avatar-quality-overlay'))return;
-  const overlay=document.createElement('section');overlay.className='avatar-quality-overlay';overlay.setAttribute('aria-label','معاينة الشخصيات الجديدة');
-  const close=document.createElement('button');close.type='button';close.className='quality-return';close.textContent='← رجوع للملف';close.setAttribute('aria-label','الرجوع للملف');
-  const frame=document.createElement('iframe');frame.title='معاينة الشخصيات الجديدة التجريبية';frame.src='/assets/who-knows-avatar-test/quality/view?gender='+encodeURIComponent(state.gender);
-  close.onclick=()=>overlay.remove();overlay.append(close,frame);document.body.append(overlay);
+  cleanup();cleanup=()=>{}; // Release the previous WebGL scene before loading the new one.
+  const overlay=document.createElement('section');overlay.className='avatar-quality-overlay';overlay.setAttribute('aria-label','تخصيص الشخصية الجديدة');
+  const frame=document.createElement('iframe');frame.title='الشخصية الجديدة';frame.src='/assets/who-knows-avatar-test/quality/view?v=151&gender='+encodeURIComponent(state.gender);
+  overlay.avatarFrame=frame;overlay.drawerOpen=true;
+  const onMessage=event=>{if(event.origin!==location.origin||event.source!==frame.contentWindow)return;if(event.data?.type==='avatar-return-previous')overlay.returnToPrevious();else if(event.data?.type==='avatar-drawer-state')overlay.drawerOpen=event.data.open===true};
+  const remove=()=>{window.removeEventListener('message',onMessage);overlay.remove()};
+  overlay.returnToPrevious=()=>{remove();profile()};window.addEventListener('message',onMessage);
+  cleanup=remove;overlay.append(frame);room.append(overlay);
  };
  const panel=app.querySelector('.room-drawer'), toggle=app.querySelector('.customize');
  const room=app.querySelector('.room-screen');const syncDrawer=()=>{if(!panel.hidden&&panel.isConnected)room.style.setProperty('--drawer-top',Math.round(panel.getBoundingClientRect().top)+'px')};const panelObserver=new ResizeObserver(syncDrawer);panelObserver.observe(panel);window.addEventListener('resize',syncDrawer);const setPanel=show=>{panel.hidden=!show;room.classList.toggle('editing',show);toggle.setAttribute('aria-expanded',String(show));if(show){loadWideRoom();syncDrawer();requestAnimationFrame(syncDrawer)}updateRoomImage()};

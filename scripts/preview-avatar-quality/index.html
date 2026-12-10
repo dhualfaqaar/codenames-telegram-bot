@@ -1,32 +1,31 @@
 <!doctype html>
 <html lang="ar" dir="rtl">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>معاينة الشخصيات الجديدة</title><link rel="stylesheet" href="./style.css?v=150"></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>معاينة الشخصيات الجديدة</title><link rel="stylesheet" href="./style.css?v=151"></head>
 <body>
-<header><div><strong>معاينة الشخصيات الجديدة</strong><small>خزانة تجريبية وغير مكتملة</small></div><div class="gender"><button data-gender="boy">ولد</button><button data-gender="girl">بنية</button></div></header>
+<header><strong>شخصيتي</strong><div class="gender"><button data-gender="boy">ولد</button><button data-gender="girl">بنية</button><button id="previous" hidden>القديمة</button></div></header>
 <main>
- <div class="notice">الملابس الأصلية مدموجة بالجسم؛ الخيارات الجديدة قطع أو طبقات تجريبية فوقها، وقد تتداخل من بعض الزوايا.</div>
- <section class="room" id="room"><div class="background" id="normal"></div><div class="background wide" id="wide"></div><div id="view" aria-label="الشخصية، اسحب لتدويرها"></div><div class="loading" id="loading" role="status">دا نحمّل الشخصية…</div><button id="customize" class="customize" aria-expanded="false">✦ تخصيص تجريبي</button><div class="help">اسحب الشخصية حتى تدورها ↔</div></section>
+ <section class="room" id="room"><div class="background" id="normal"></div><div class="background wide" id="wide"></div><div id="view" aria-label="الشخصية، اسحب لتدويرها"></div><div class="loading" id="loading" role="status">دا نحمّل الشخصية…</div><button id="customize" class="customize" aria-expanded="false">✦ الملابس والشعر</button><div class="help">اسحب لتدوير الشخصية ↔</div></section>
  <section class="drawer" id="drawer" hidden>
-  <div class="drawer-title"><b>خزانتي التجريبية</b><button id="close" aria-label="إغلاق التخصيص">×</button></div>
-  <p>خياراتك تنحفظ بهذا المتصفح فقط. الملابس الأصلية ما تنشال بعد.</p>
-  <div class="choice-section"><span>فوك</span><div class="buttons">
+  <div class="drawer-title"><b>تخصيص شخصيتي</b><button id="close" aria-label="إغلاق الملابس والشعر">تم ✓</button></div>
+  <div class="tabs" role="tablist" aria-label="أقسام التخصيص"><button role="tab" data-tab="top">الملابس</button><button role="tab" data-tab="bottom">الجزء السفلي</button><button role="tab" data-tab="foot">الأحذية</button><button role="tab" data-tab="hair">الشعر</button></div>
+  <div class="choice-section" data-panel="top"><span>اختار القطعة ولونها</span><div class="buttons">
    <button data-top="original" class="piece"><svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#eee5d5" d="M16 7h5q3 5 6 0h5l5 8-3 5-2-2v22H16V18l-2 2-3-5z"/></svg><small>الأصلي</small></button>
    <button data-top="short" class="piece"><svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#87adca" d="m15 8 6-2q3 5 6 0l6 2 10 9-6 7-4-3v19H15V21l-4 3-6-7z"/></svg><small>تيشيرت</small></button>
    <button data-top="long" class="piece"><svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#a18db7" d="m15 8 6-2q3 5 6 0l6 2 8 11 4 14-8 2-4-11v16H15V24l-4 11-8-2 4-14z"/></svg><small>كم طويل</small></button>
-  </div></div>
-  <div class="choice-section"><span>جوه</span><div class="buttons">
+  </div><div class="color-section"><span>اللون</span><div class="buttons colors">
+   <button data-color="blue" style="--swatch:#83aeca" aria-label="أزرق"></button><button data-color="rose" style="--swatch:#ce91aa" aria-label="وردي"></button><button data-color="sage" style="--swatch:#94b09a" aria-label="أخضر"></button><button data-color="dark" style="--swatch:#65718d" aria-label="داكن"></button>
+  </div></div></div>
+  <div class="choice-section" data-panel="bottom" hidden><span>اختار القطعة</span><div class="buttons">
    <button data-bottom="original" class="piece"><svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#eadfce" d="M12 9h24l2 25H27l-3-10-3 10H10z"/></svg><small>الشورت الأصلي</small></button>
    <button data-bottom="loose" class="piece"><svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#8b9eb1" d="M15 9h18l8 29H7z"/><path d="M15 16h18" fill="none" stroke="#687e96"/></svg><small>تنورة واسعة</small></button>
    <button data-bottom="trousers" class="piece"><svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#687b98" d="M12 8h24l2 32h-9l-5-21-5 21h-9z"/></svg><small>بنطلون</small></button>
   </div></div>
-  <div class="choice-section"><span>القدم</span><div class="buttons">
+  <div class="choice-section" data-panel="foot" hidden><span>اختار للقدم</span><div class="buttons">
    <button data-foot="sandals" class="piece"><svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#c8a690" d="M8 33q2-13 10-17l19 1 4 15-3 5H10z"/><path d="m14 28 6-9m3 11 7-11" stroke="#c17e87" stroke-width="5"/></svg><small>نعال</small></button>
    <button data-foot="shoes" class="piece"><svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#b9cad8" d="M9 33q1-7 7-13l8-2 6 7 10 3 2 6z"/><path d="M8 34h35" stroke="#fff" stroke-width="4"/><path d="m19 23 8 2m-9 2 8 2" stroke="#fff"/></svg><small>حذاء</small></button>
    <button data-foot="boots" class="piece"><svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#9c7969" d="M15 8h18v18l8 4v6H9v-5l6-6z"/><path d="M9 37h33" stroke="#e9ddd1" stroke-width="4"/></svg><small>بوت</small></button>
   </div></div>
-  <div class="choice-section"><span>لون الفوك</span><div class="buttons colors">
-   <button data-color="blue" style="--swatch:#83aeca" aria-label="أزرق"></button><button data-color="rose" style="--swatch:#ce91aa" aria-label="وردي"></button><button data-color="sage" style="--swatch:#94b09a" aria-label="أخضر"></button><button data-color="dark" style="--swatch:#65718d" aria-label="داكن"></button>
-  </div></div>
-  <div class="choice-section"><span>الشعر التجريبي</span><div class="buttons hair-options"><button data-hair="short">قصير</button><button data-hair="bob">قصّة قصيرة</button><button data-hair="long">طويل</button><button data-hair="none">بدون</button></div></div>
+  <div class="choice-section" data-panel="hair" hidden><span>اختار الشعر</span><div class="buttons hair-options"><button data-hair="short">قصير</button><button data-hair="bob">قصّة قصيرة</button><button data-hair="long">طويل</button><button data-hair="none">بدون</button></div></div>
+  <p class="drawer-note">خيارات تجريبية فوق الملابس الأصلية، وتنحفظ بهذا المتصفح فقط.</p>
  </section>
-</main><script src="./app.js?v=150"></script></body></html>
+</main><script src="./app.js?v=151"></script></body></html>

@@ -78,3 +78,12 @@ body.home-screen:has(.preview-nav) main{padding-bottom:calc(90px + env(safe-area
 
 /* Isolated, opt-in preview: existing profile remains intact underneath. */
 .avatar-quality-overlay{position:fixed;inset:0;z-index:1000;background:#f4ebeb;display:flex;flex-direction:column;direction:rtl}.avatar-quality-overlay iframe{display:block;flex:1;width:100%;min-height:0;border:0}.quality-return{flex:none;align-self:flex-start;margin:calc(6px + env(safe-area-inset-top,0px)) 12px 6px;background:#fffaf9;border:1px solid #dbcbd3;border-radius:12px;color:#745c6b;padding:7px 14px;min-height:36px;font-weight:700;font-size:12px}
+
+/* Solid drawer and a sharp room background, including on WebViews with blur support. */
+.room-drawer{background:#fffbf5;backdrop-filter:none;-webkit-backdrop-filter:none}
+.room-screen.wide-ready .room-background-fill{filter:none}
+/* The new avatar lives in the room, above the old scene but below main navigation. */
+.avatar-quality-overlay{position:absolute;inset:0 0 88px;z-index:8;display:block;direction:rtl;background:#f4ebeb}
+.avatar-quality-overlay iframe{display:block;width:100%;height:100%;border:0}
+@media(max-height:600px){.avatar-quality-overlay{bottom:65px}}
+.avatar-quality-overlay{top:max(env(safe-area-inset-top,0px),var(--tg-content-safe-area-inset-top,0px))}
