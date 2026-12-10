@@ -15,7 +15,7 @@ try{
    const frame=page.frameLocator('.avatar-quality-overlay iframe');await frame.locator('#loading[hidden]').waitFor({state:'attached',timeout:60000});
    assert.equal(await frame.locator(`[data-gender=${gender}].active`).count(),1,'opens selected gender');
    await frame.locator('#customize').click();await frame.locator('#wide.ready').waitFor();await frame.locator('[data-hair=bob]').click();assert.equal(await frame.locator('[data-hair=bob]').getAttribute('aria-pressed'),'true');
-   await frame.locator('[data-skirt=loose]').click();assert.equal(await frame.locator('[data-skirt=loose]').getAttribute('aria-pressed'),'true');await frame.locator('#close').click();assert.equal(await frame.locator('.room.editing').count(),0);
+   await frame.locator('[data-bottom=loose]').click();assert.equal(await frame.locator('[data-bottom=loose]').getAttribute('aria-pressed'),'true');await frame.locator('[data-top=long]').click();assert.equal(await frame.locator('[data-top=long]').getAttribute('aria-pressed'),'true');await frame.locator('[data-foot=shoes]').click();assert.equal(await frame.locator('[data-foot=shoes]').getAttribute('aria-pressed'),'true');await frame.locator('#close').click();assert.equal(await frame.locator('.room.editing').count(),0);
    await page.getByRole('button',{name:'الرجوع للملف'}).click();assert.equal(await page.locator('.avatar-quality-overlay').count(),0);assert.equal(await page.locator('.room-screen').count(),1);assert.deepEqual(errors,[]);
   }finally{await page.close()}
  }

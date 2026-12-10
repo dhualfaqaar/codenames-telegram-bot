@@ -12,10 +12,17 @@ try{
    await page.goto(base);await page.locator('#loading[hidden]').waitFor({state:'attached',timeout:45000});assert.equal(await page.locator('#view canvas').count(),1);
    await page.locator('#customize').click();assert.equal(await page.locator('#customize').getAttribute('aria-expanded'),'true');await page.locator('#wide.ready').waitFor();
    const dim=await page.evaluate(()=>{const v=document.querySelector('#view').getBoundingClientRect(),d=document.querySelector('#drawer').getBoundingClientRect();return {top:v.top,bottom:v.bottom,left:v.left,right:v.right,drawerTop:d.top,drawerLeft:d.left,drawerRight:d.right}});assert(dim.bottom<=dim.drawerTop+1||dim.left>=dim.drawerRight-1||dim.right<=dim.drawerLeft+1,JSON.stringify(dim));
-   await page.locator('[data-skirt=loose]').click();assert.equal(await page.locator('[data-skirt=loose]').getAttribute('aria-pressed'),'true');await page.locator('[data-hair=bob]').click();assert.equal(await page.locator('[data-hair=bob]').getAttribute('aria-pressed'),'true');
+   await page.locator('[data-bottom=loose]').click();assert.equal(await page.locator('[data-bottom=loose]').getAttribute('aria-pressed'),'true');await page.locator('[data-hair=bob]').click();assert.equal(await page.locator('[data-hair=bob]').getAttribute('aria-pressed'),'true');await page.locator('[data-top=short]').click();assert.equal(await page.locator('[data-top=short]').getAttribute('aria-pressed'),'true');await page.locator('[data-foot=shoes]').click();assert.equal(await page.locator('[data-foot=shoes]').getAttribute('aria-pressed'),'true');await page.locator('[data-foot=sandals]').click();assert.equal(await page.locator('[data-foot=sandals]').getAttribute('aria-pressed'),'true');
    if(process.env.AVATAR_SAVE_COMPARISONS==='1')await page.screenshot({path:`.arena/avatar-new-validation/quality-preview-${width}.png`});
    await page.locator('#close').click();assert.equal(await page.locator('#customize').getAttribute('aria-expanded'),'false');assert.equal(await page.locator('.room.editing').count(),0);
-   await page.locator('[data-gender=boy]').click();await page.locator('#loading[hidden]').waitFor({state:'attached',timeout:45000});assert.equal(await page.locator('[data-gender=boy].active').count(),1);assert.deepEqual(errors,[]);
+   await page.locator('[data-gender=boy]').click();await page.locator('#loading[hidden]').waitFor({state:'attached',timeout:45000});assert.equal(await page.locator('[data-gender=boy].active').count(),1);
+   await page.locator('#customize').click();await page.locator('[data-bottom=trousers]').click();await page.locator('[data-foot=boots]').click();
+   await page.locator('[data-gender=girl]').click();await page.locator('#loading[hidden]').waitFor({state:'attached',timeout:45000});
+   assert.equal(await page.locator('[data-bottom=loose]').getAttribute('aria-pressed'),'true');assert.equal(await page.locator('[data-foot=sandals]').getAttribute('aria-pressed'),'true');
+   await page.locator('[data-gender=boy]').click();await page.locator('#loading[hidden]').waitFor({state:'attached',timeout:45000});
+   assert.equal(await page.locator('[data-bottom=trousers]').getAttribute('aria-pressed'),'true');assert.equal(await page.locator('[data-foot=boots]').getAttribute('aria-pressed'),'true');
+   if(width===390){await page.reload();await page.locator('#loading[hidden]').waitFor({state:'attached',timeout:45000});await page.locator('[data-gender=boy]').click();await page.locator('#loading[hidden]').waitFor({state:'attached',timeout:45000});assert.equal(await page.locator('[data-foot=boots]').getAttribute('aria-pressed'),'true');}
+   assert.deepEqual(errors,[]);
   }finally{await page.close()}
  }
  console.log('Experimental preview: both models, room transition, controls and layout passed in simulated browser.');
