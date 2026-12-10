@@ -144,7 +144,7 @@ export function createAvatar(holder,state,unlocked){
   }
   avatar.rotation.y=previousRotation;avatar.updateMatrixWorld(true);requestRender();
  }
- holder.dataset.modelStatus='loading';new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).load('/assets/who-knows-avatar-test/'+state.gender+'.glb?v=148',gltf=>{
+ holder.dataset.modelStatus='loading';new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).load('/assets/who-knows-avatar-test/'+state.gender+'.glb?v=149',gltf=>{
   const model=gltf.scene;if(disposed){disposeTree(model);return}const bounds=new THREE.Box3().setFromObject(model),size=bounds.getSize(new THREE.Vector3()),center=bounds.getCenter(new THREE.Vector3());if(!Number.isFinite(size.y)||size.y<=0){holder.dataset.modelStatus='error';return}
   // The source includes a flat generated plinth. Omit its bottom triangles in this preview.
   model.traverse(o=>{if(!o.isMesh||!o.geometry.index||!o.geometry.attributes.position)return;const g=o.geometry,pos=g.attributes.position,idx=g.index,keep=[],cut=bounds.min.y+size.y*(state.gender==='boy'?.010:.055),e=o.matrixWorld.elements,y=k=>e[1]*pos.getX(k)+e[5]*pos.getY(k)+e[9]*pos.getZ(k)+e[13];for(let i=0;i<idx.count;i+=3){const ai=idx.getX(i),bi=idx.getX(i+1),ci=idx.getX(i+2),mid=(y(ai)+y(bi)+y(ci))/3;if(mid>=cut)keep.push(ai,bi,ci)}g.setIndex(keep);for(const m of (Array.isArray(o.material)?o.material:[o.material]))if(m)bodyMaterials.push(m)});
@@ -182,7 +182,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, shirtTint * brightness * 1.2, shirtStre
   if(targets.length!==1||typeof Worker==='undefined'){fitTimer=setTimeout(fallback,0);return}
   const target=targets[0],geometry=target.geometry,pos=geometry.attributes.position;
   try{
-   fitWorker=new Worker('/assets/who-knows-avatar-test/bvh-worker.js?v=148');
+   fitWorker=new Worker('/assets/who-knows-avatar-test/bvh-worker.js?v=149');
    const values=new Float32Array(pos.count*3);for(let i=0;i<pos.count;i++){values[i*3]=pos.getX(i);values[i*3+1]=pos.getY(i);values[i*3+2]=pos.getZ(i)}
    const indices=geometry.index.array.slice();
    const fail=()=>{if(fitWorker){fitWorker.terminate();fitWorker=null}clearTimeout(fitTimer);fitTimer=setTimeout(fallback,0)};
