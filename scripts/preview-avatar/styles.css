@@ -88,3 +88,17 @@ body.home-screen:has(.preview-nav) main{padding-bottom:calc(90px + env(safe-area
 @media(max-width:699px){.room-screen.using-new.editing .room-character{top:calc(max(8px,var(--tg-content-safe-area-inset-top,0px)) + 12px);height:max(75px,calc(var(--drawer-top,60vh) - max(8px,var(--tg-content-safe-area-inset-top,0px)) - 22px))}}
 /* On narrow screens, align the wide room's floor with the space above the drawer. */
 @media(max-width:699px){.room-screen.wide-ready{background:#987d69}.room-screen.wide-ready .room-background-wide{height:var(--drawer-top,60vh);bottom:auto;background-position:center bottom}}
+/* A single crisp room image spans the whole screen in both states. */
+.room-screen,.room-screen.wide-ready{background:#e8d8c9}
+.room-background-fill,.room-vignette{display:none!important}
+.room-background,.room-screen.wide-ready .room-background-wide{position:absolute;inset:0;width:100%;height:100%;background-size:cover;background-position:center center;filter:none;pointer-events:none}
+.room-screen.wide-ready .room-background:not(.room-background-wide){opacity:0}
+@media(max-width:699px){.room-screen.editing .room-background-wide,.room-screen.wide-ready .room-background-wide{inset:0;width:100%;height:100%;background-size:cover;background-position:center center}}
+.room-drawer{background:#fffbf5;backdrop-filter:none;-webkit-backdrop-filter:none}
+.drawer-back{display:block;border:0;background:transparent;color:#71546e;font-size:12px;font-weight:800;padding:3px 0 7px}
+.drawer-back[hidden],.drawer-sections[hidden],.drawer-tabs[hidden],.drawer-options[hidden]{display:none}
+.drawer-sections{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:15px 0 8px}
+.drawer-section{min-height:88px;border-radius:16px;border:1px solid #ceb8cc;background:#f8edf3;color:#70546f;display:flex;flex-direction:column;gap:5px;align-items:center;justify-content:center;font-weight:800}
+.drawer-section span{font-size:25px}
+.drawer-options{overflow-x:auto}
+@media(max-width:699px){.room-screen.editing .room-character{top:calc(max(8px,var(--tg-content-safe-area-inset-top,0px)) + 12px);height:max(75px,calc(var(--drawer-top,60vh) - max(8px,var(--tg-content-safe-area-inset-top,0px)) - 22px))}}

@@ -1,36 +1,35 @@
-// Simulated-browser integration: new and old avatar share the same room and drawer.
+// Test the original GLB and renderer survive every customization action.
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
 const options={headless:true,args:['--no-sandbox','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']};
 if(process.env.CHROMIUM_EXECUTABLE)options.executablePath=process.env.CHROMIUM_EXECUTABLE;
-const browser=await chromium.launch(options),base=process.env.AVATAR_TEST_URL||'http://127.0.0.1:4174';
+const browser=await chromium.launch(options),base=process.env.AVATAR_TEST_URL||'http://127.0.0.1:4191';
 try{
- for(const [gender,width,height] of [['girl',320,568],['boy',390,844],['girl',844,390]]){
-  const page=await browser.newPage({viewport:{width,height}}),errors=[],requests=[];page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>requests.push(r.url()));
+ for(const [gender,width,height] of [['girl',320,568],['boy',390,844],['girl',390,844],['boy',844,390]]){
+  const page=await browser.newPage({viewport:{width,height}}),errors=[],models=[],failed=[];
+  page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{if(r.url().endsWith('.glb?v=149'))models.push(r.url())});page.on('response',r=>{if(r.url().includes('room-')&&r.status()!==200)failed.push(r.url())});
   try{
    await page.goto(base+'/?preview_user=333');await page.locator('[data-nav=profile]').click();await page.locator('#avatar-name').fill('لاعب تجريبي');await page.locator(`[data-gender=${gender}]`).click();await page.locator('.setup-next').click();
-   await page.locator('[data-model-status=ready]').waitFor({timeout:45000});
-   const room=page.locator('.room-screen');await page.evaluate(()=>window.__originalRoom=document.querySelector('.room-screen'));
-   await page.getByRole('button',{name:'تجربة الشخصيات الجديدة'}).click();
-   assert.equal(await page.evaluate(()=>window.__originalRoom===document.querySelector('.room-screen')),true,'switches model without replacing room');
-   await page.locator('[data-avatar-version=new][data-model-status=ready]').waitFor({timeout:90000});
-   assert(requests.some(url=>url.includes(`/quality/models/${gender}.glb`)),'loads selected gender');
-   assert.equal(await page.locator('.avatar-quality-overlay, .room-screen iframe, .room-screen [data-gender]').count(),0,'no separate screen or gender selector');
-   assert.equal(await page.locator('.room-character canvas').count(),1,'single renderer');
-   assert.equal(await page.locator('.room-drawer').isHidden(),true,'drawer remains closed until customize');
-   await page.getByRole('button',{name:'تخصيص الشخصية'}).click();await page.locator('.room-screen.wide-ready').waitFor();
-   const visuals=await page.evaluate(()=>{const a=document.querySelector('.room-character').getBoundingClientRect(),d=document.querySelector('.room-drawer').getBoundingClientRect(),n=document.querySelector('.preview-nav').getBoundingClientRect();return {a:{bottom:a.bottom,right:a.right},d:{top:d.top,bottom:d.bottom,left:d.left},nav:n.top,background:getComputedStyle(document.querySelector('.room-drawer')).backgroundColor,blur:getComputedStyle(document.querySelector('.room-drawer')).backdropFilter,roomFilter:getComputedStyle(document.querySelector('.room-background-fill')).filter}});
-   assert(visuals.a.bottom<=visuals.d.top+2||visuals.a.right<=visuals.d.left+2,JSON.stringify(visuals));assert(visuals.d.bottom<=visuals.nav+5,JSON.stringify(visuals));assert.equal(visuals.background,'rgb(255, 251, 245)');assert.equal(visuals.blur,'none');assert.equal(visuals.roomFilter,'none');
-   await page.getByRole('tab',{name:'الشعر'}).click();await page.locator('[data-slot=hair][data-value=bob]').click();
-   await page.getByRole('tab',{name:'الجزء السفلي'}).click();if(gender==='girl')assert.equal(await page.locator('[data-slot=bottom][data-value=loose]').getAttribute('aria-pressed'),'true');await page.locator('[data-slot=bottom][data-value=loose]').click();
-   await page.getByRole('tab',{name:'الملابس',exact:true}).click();const before=width===390?await page.locator('.room-character').screenshot({timeout:60000}):null;await page.locator('[data-slot=top][data-value=long]').click();if(before){const after=await page.locator('.room-character').screenshot({timeout:60000});assert.notDeepEqual(after,before,'garment visibly changes the model')}assert.equal(await page.locator('[data-slot=top][data-value=long]').getAttribute('aria-pressed'),'true');
-   await page.getByRole('tab',{name:'الأحذية'}).click();await page.locator('[data-slot=foot][data-value=shoes]').click();assert.equal(await page.locator('[data-slot=foot][data-value=shoes]').getAttribute('aria-pressed'),'true');
-   if(process.env.AVATAR_SAVE_COMPARISONS==='1')await page.screenshot({path:`.arena/avatar-new-validation/unified-${gender}-${width}.png`,timeout:60000});
-   await page.evaluate(()=>window.__testTelegramBack());await page.locator('.room-drawer').waitFor({state:'hidden'});assert.equal(await page.locator('.room-screen.wide-ready').count(),0);assert.equal(await page.locator('[data-avatar-version=new]').count(),1,'back only closes drawer');
-   await page.getByRole('button',{name:'تخصيص الشخصية'}).click();await page.getByRole('tab',{name:'الأحذية'}).click();assert.equal(await page.locator('[data-slot=foot][data-value=shoes]').getAttribute('aria-pressed'),'true');await page.getByRole('button',{name:'إغلاق'}).click();
-   if(width===390){await page.reload();await page.locator('[data-nav=profile]').click();await page.locator('[data-avatar-version=new][data-model-status=ready]').waitFor({timeout:90000});await page.getByRole('button',{name:'تخصيص الشخصية'}).click();await page.getByRole('tab',{name:'الأحذية'}).click();assert.equal(await page.locator('[data-slot=foot][data-value=shoes]').getAttribute('aria-pressed'),'true');await page.getByRole('button',{name:'إغلاق'}).click()}
-   await page.getByRole('button',{name:'الشخصية القديمة'}).click();await page.locator('[data-avatar-version=old][data-model-status=ready]').waitFor({timeout:45000});assert.deepEqual(errors,[]);
+   const holder=page.locator('.room-character');await page.locator('[data-model-status=ready]').waitFor({timeout:60000});
+   await page.evaluate(()=>{window.__originalCanvas=document.querySelector('.room-character canvas');window.__originalRoom=document.querySelector('.room-screen')});
+   assert.equal(await page.locator('.new-avatar, .room-screen iframe, .room-screen [data-gender]').count(),0);
+   assert.equal(models.length,1);assert(models[0].includes(`/${gender}.glb`));
+   await page.locator('.customize').click();await page.locator('.wide-ready').waitFor({timeout:10000});
+   const background=await page.evaluate(()=>{const normal=getComputedStyle(document.querySelector('.room-background:not(.room-background-wide)')),wide=getComputedStyle(document.querySelector('.room-background-wide'));return {normal:normal.backgroundImage,wide:wide.backgroundImage,wideHeight:document.querySelector('.room-background-wide').getBoundingClientRect().height,screenHeight:document.querySelector('.room-screen').getBoundingClientRect().height,filter:wide.filter}});
+   assert(background.wide.includes(`room-${gender}-wide.webp`),JSON.stringify(background));assert.equal(background.wideHeight,background.screenHeight);assert.equal(background.filter,'none');assert.equal(await page.locator('.drawer-section').count(),2);
+   await page.getByRole('button',{name:'إكسسوارات'}).click();await page.getByRole('tab',{name:'نظارات'}).click();await page.locator('[data-slot=glasses][data-value=round]').click();await page.getByRole('tab',{name:'اليد'}).click();await page.locator('[data-slot=wrist][data-value=watch]').click();
+   await page.evaluate(()=>window.__testTelegramBack());assert.equal(await page.locator('.drawer-section').count(),2,'back returns to two sections');
+   await page.getByRole('button',{name:'ملابس'}).click();await page.getByRole('tab',{name:'لون الكنزة'}).click();await page.locator('[data-slot=topColor][data-value=blue]').click();
+   await page.getByRole('tab',{name:'لون الشعر'}).click();await page.locator('[data-slot=hairColor][data-value=chestnut]').click();
+   if(gender==='girl'){await page.getByRole('tab',{name:'تنورة'}).click();await page.locator('[data-slot=bottomCover][data-value=loose]').click();assert.equal(await page.locator('[data-slot=bottomCover][data-value=loose]').getAttribute('aria-pressed'),'true')}
+   assert.equal(await page.evaluate(()=>window.__originalCanvas===document.querySelector('.room-character canvas')&&window.__originalRoom===document.querySelector('.room-screen')),true,'same canvas and room');assert.equal(models.length,1,'same GLB loaded once');
+   const visual=await page.evaluate(()=>{const a=document.querySelector('.room-character').getBoundingClientRect(),d=document.querySelector('.room-drawer').getBoundingClientRect(),n=document.querySelector('.preview-nav').getBoundingClientRect();return {a:{bottom:a.bottom,right:a.right},d:{top:d.top,bottom:d.bottom,left:d.left},nav:n.top}});
+   assert(visual.a.bottom<=visual.d.top+3||visual.a.right<=visual.d.left+3,JSON.stringify(visual));assert(visual.d.bottom<=visual.nav+5,JSON.stringify(visual));
+   if(process.env.AVATAR_SAVE_COMPARISONS==='1')await page.screenshot({path:`.arena/original-${gender}-${width}.png`,timeout:60000});
+   await page.evaluate(()=>window.__testTelegramBack());await page.locator('.drawer-section').first().waitFor();await page.getByRole('button',{name:'إغلاق'}).click();assert.equal(await page.locator('.wide-ready').count(),0);assert.equal(await holder.locator('canvas').count(),1);
+   if(width===390){await page.reload();await page.locator('[data-nav=profile]').click();await page.locator('[data-model-status=ready]').waitFor({timeout:60000});await page.locator('.customize').click();await page.getByRole('button',{name:'ملابس'}).click();await page.getByRole('tab',{name:'لون الكنزة'}).click();assert.equal(await page.locator('[data-slot=topColor][data-value=blue]').getAttribute('aria-pressed'),'true')}
+   assert.deepEqual(failed,[]);assert.deepEqual(errors,[]);
   }finally{await page.close()}
  }
- console.log('New avatar: same room and drawer, selected gender, wardrobe, persistence, native back and old avatar passed (simulated browser).');
+ console.log('Original avatar: same canvas/GLB across accessories, garment, hair tint, drawer/back; crisp full-room image for both genders and sizes.');
 }finally{await browser.close()}

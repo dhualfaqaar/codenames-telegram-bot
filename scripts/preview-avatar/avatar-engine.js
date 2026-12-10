@@ -2,12 +2,13 @@ import * as THREE from 'three';
 import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {MeshBVH, acceleratedRaycast} from 'three-mesh-bvh';
 import {MeshoptDecoder} from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import {makeLooseCover} from './old-avatar-skirt.js';
 
 export function createAvatar(holder,state,unlocked){
  const scene=new THREE.Scene(), camera=new THREE.OrthographicCamera(-2,2,2,-2,.1,100);camera.position.set(0,2.5,8);camera.lookAt(0,1.55,0);
  const renderer=new THREE.WebGLRenderer({antialias:true,alpha:true,powerPreference:'high-performance'});renderer.localClippingEnabled=true;renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.5));renderer.setClearColor(0,0);renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.05;holder.append(renderer.domElement);renderer.domElement.style.touchAction='none';
  scene.add(new THREE.HemisphereLight(0xfff8ef,0x947b79,1.65));const sun=new THREE.DirectionalLight(0xfff4e3,2);sun.position.set(-3,6,5);scene.add(sun);const fill=new THREE.DirectionalLight(0xece8ff,.8);fill.position.set(3,3,3);scene.add(fill);
- const avatar=new THREE.Group(),accessories=new THREE.Group();scene.add(avatar);avatar.add(accessories);let angle=-.10,dragging=false,lastX=0,disposed=false,frame=0,bodyModel=null,maskedHat=null,fitReady=false,fitWorker=null,fitTimer=0;const bodyMaterials=[],shirtColors={rose:'#cf8caa',blue:'#7fa9c5',sage:'#8fae91',lilac:'#a896c6',cream:'#dfc59a',charcoal:'#535763'},shirtTint={value:new THREE.Color()},shirtStrength={value:0},hatClip=new THREE.Plane(new THREE.Vector3(0,-1,0),2.83);
+ const avatar=new THREE.Group(),accessories=new THREE.Group();scene.add(avatar);avatar.add(accessories);let angle=-.10,dragging=false,lastX=0,disposed=false,frame=0,bodyModel=null,maskedHat=null,fitReady=false,fitWorker=null,fitTimer=0,skirt=null,skirtStyle=null;const bodyMaterials=[],shirtColors={rose:'#cf8caa',blue:'#7fa9c5',sage:'#8fae91',lilac:'#a896c6',cream:'#dfc59a',charcoal:'#535763'},shirtTint={value:new THREE.Color()},shirtStrength={value:0},hairTint={value:new THREE.Color()},hairStrength={value:0},hatClip=new THREE.Plane(new THREE.Vector3(0,-1,0),2.83);
  const requestRender=()=>{if(!disposed&&!frame)frame=requestAnimationFrame(()=>{frame=0;avatar.rotation.y=angle;renderer.render(scene,camera)})};
  const disposeTree=root=>root.traverse(o=>{if(o.geometry)o.geometry.dispose();if(o.material)for(const m of (Array.isArray(o.material)?o.material:[o.material])){for(const v of Object.values(m))if(v?.isTexture)v.dispose();m.dispose()}});
  // The base avatars are single meshes. Sample their actual surface so additions
@@ -33,6 +34,8 @@ export function createAvatar(holder,state,unlocked){
  }
  function renderAccessories(){
   const tint=shirtColors[state.topColor];shirtStrength.value=tint?1:0;if(tint)shirtTint.value.set(tint);
+  const shades={chestnut:'#794d39',dark:'#2e2524'};hairStrength.value=shades[state.hairShade]?1:0;if(hairStrength.value)hairTint.value.set(shades[state.hairShade]);
+  if(bodyModel&&skirtStyle!==state.bottomCover){skirt?.dispose();skirt=state.bottomCover==='loose'?makeLooseCover(avatar):null;skirtStyle=state.bottomCover}
   while(accessories.children.length){const c=accessories.children[0];accessories.remove(c);disposeTree(c)}
   if(!bodyModel||!fitReady){requestRender();return}
   const previousRotation=avatar.rotation.y;avatar.rotation.y=0;avatar.updateMatrixWorld(true);
@@ -156,14 +159,16 @@ export function createAvatar(holder,state,unlocked){
    for(let i=0;i<pos.count;i++){point.fromBufferAttribute(pos,i).applyMatrix4(o.matrixWorld);coordinates[i*3]=(point.x-center.x)*scale;coordinates[i*3+1]=(point.y-bounds.min.y)*scale+.04;coordinates[i*3+2]=(point.z-center.z)*scale}
    o.geometry.setAttribute('avatarCoord',new THREE.BufferAttribute(coordinates,3));
    for(const material of (Array.isArray(o.material)?o.material:[o.material]))if(material){material.onBeforeCompile=shader=>{
-    shader.uniforms.shirtTint=shirtTint;shader.uniforms.shirtStrength=shirtStrength;
+    shader.uniforms.shirtTint=shirtTint;shader.uniforms.shirtStrength=shirtStrength;shader.uniforms.hairTint=hairTint;shader.uniforms.hairStrength=hairStrength;
     shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nattribute vec3 avatarCoord; varying vec3 vAvatarCoord;').replace('#include <begin_vertex>','#include <begin_vertex>\nvAvatarCoord = avatarCoord;');
-    shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying vec3 vAvatarCoord; uniform vec3 shirtTint; uniform float shirtStrength;').replace('#include <map_fragment>',`#include <map_fragment>
+    shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying vec3 vAvatarCoord; uniform vec3 shirtTint; uniform float shirtStrength; uniform vec3 hairTint; uniform float hairStrength;').replace('#include <map_fragment>',`#include <map_fragment>
 float fabricLight = min(min(diffuseColor.r,diffuseColor.g),diffuseColor.b);
 float shirtRegion = step(${state.gender==='girl'?'1.24':'1.13'},vAvatarCoord.y) * step(vAvatarCoord.y,${state.gender==='girl'?'1.99':'1.94'});
 float whiteFabric = smoothstep(0.17,0.28,fabricLight);
 float brightness = dot(diffuseColor.rgb,vec3(0.299,0.587,0.114));
-diffuseColor.rgb = mix(diffuseColor.rgb, shirtTint * brightness * 1.2, shirtStrength * shirtRegion * whiteFabric);`);
+diffuseColor.rgb = mix(diffuseColor.rgb, shirtTint * brightness * 1.2, shirtStrength * shirtRegion * whiteFabric);
+float hairRegion = smoothstep(2.69,2.77,vAvatarCoord.y) * (1.0-smoothstep(0.46,0.57,brightness));
+diffuseColor.rgb = mix(diffuseColor.rgb,hairTint * brightness * 2.4,hairStrength * hairRegion * .85);`);
    };material.customProgramCacheKey=()=>`avatar-shirt-${state.gender}`;material.needsUpdate=true}
   });
   model.scale.setScalar(scale);model.position.set(-center.x*scale,-bounds.min.y*scale+.04,-center.z*scale);avatar.add(model);bodyModel=model;
@@ -173,7 +178,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, shirtTint * brightness * 1.2, shirtStre
    const shoes=new THREE.Group();for(const x of [-.22,.22]){const sole=new THREE.Mesh(new THREE.SphereGeometry(1,40,24),new THREE.MeshStandardMaterial({color:'#d4cec5',roughness:.82}));sole.position.set(x,.193,.135);sole.scale.set(.142,.033,.245);shoes.add(sole);const seam=new THREE.Mesh(new THREE.TorusGeometry(1,.012,8,48),new THREE.MeshStandardMaterial({color:'#d7d3ce',roughness:.85}));seam.position.set(x,.218,.135);seam.rotation.x=Math.PI/2;seam.scale.set(.14,.239,1);shoes.add(seam)}avatar.add(shoes);
   }
   // Paint the character before the heavier accessory fitting index is ready.
-  holder.dataset.modelStatus='ready';holder.dataset.fitStatus='loading';holder.removeAttribute('aria-busy');holder.querySelector('.model-loading')?.remove();requestRender();
+  holder.dataset.modelStatus='ready';holder.dataset.fitStatus='loading';renderAccessories();holder.removeAttribute('aria-busy');holder.querySelector('.model-loading')?.remove();requestRender();
   requestAnimationFrame(()=>{if(disposed)return;setTimeout(()=>{if(disposed)return;
   const targets=[];model.traverse(o=>{if(o.isMesh&&o.geometry.index&&o.geometry.attributes.position)targets.push(o)});
   const done=()=>{if(disposed)return;fitReady=true;holder.dataset.fitStatus='ready';renderAccessories();holder.dispatchEvent(new Event('avatar-fit-ready'))};
@@ -194,7 +199,5 @@ diffuseColor.rgb = mix(diffuseColor.rgb, shirtTint * brightness * 1.2, shirtStre
  },undefined,err=>{if(disposed)return;holder.dataset.modelStatus='error';holder.removeAttribute('aria-busy');holder.querySelector('.model-loading')?.remove();const note=document.createElement('p');note.textContent='تعذّر تحميل المجسّم، حدّث الصفحة وحاول مرة ثانية.';holder.append(note);console.error('Preview model failed to load',err)});
  const resize=()=>{const w=holder.clientWidth||320,h=holder.clientHeight||500;renderer.setSize(w,h,false);const a=w/h;camera.left=-2.0*a;camera.right=2.0*a;camera.top=2.0;camera.bottom=-2.0;camera.updateProjectionMatrix();requestRender()};const observer=new ResizeObserver(resize);observer.observe(holder);resize();
  const down=e=>{dragging=true;lastX=e.clientX;renderer.domElement.setPointerCapture(e.pointerId)};const move=e=>{if(dragging){angle+=(e.clientX-lastX)*.012;lastX=e.clientX;requestRender()}};const up=()=>dragging=false;renderer.domElement.addEventListener('pointerdown',down);renderer.domElement.addEventListener('pointermove',move);renderer.domElement.addEventListener('pointerup',up);renderer.domElement.addEventListener('pointercancel',up);
- requestRender();return {update:renderAccessories,turn(d){angle+=d;requestRender()},dispose(){disposed=true;clearTimeout(fitTimer);if(fitWorker)fitWorker.terminate();cancelAnimationFrame(frame);observer.disconnect();disposeTree(avatar);renderer.dispose();renderer.domElement.remove()}};
+ requestRender();return {update:renderAccessories,turn(d){angle+=d;requestRender()},dispose(){disposed=true;clearTimeout(fitTimer);if(fitWorker)fitWorker.terminate();cancelAnimationFrame(frame);observer.disconnect();skirt?.dispose();disposeTree(avatar);renderer.dispose();renderer.domElement.remove()}};
 }
-
-export {createQualityAvatar} from './quality-avatar-engine.js';
