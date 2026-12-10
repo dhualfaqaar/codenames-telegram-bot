@@ -102,3 +102,9 @@ body.home-screen:has(.preview-nav) main{padding-bottom:calc(90px + env(safe-area
 .drawer-section span{font-size:25px}
 .drawer-options{overflow-x:auto}
 @media(max-width:699px){.room-screen.editing .room-character{top:calc(max(8px,var(--tg-content-safe-area-inset-top,0px)) + 12px);height:max(75px,calc(var(--drawer-top,60vh) - max(8px,var(--tg-content-safe-area-inset-top,0px)) - 22px))}}
+/* All wardrobe tabs must be visible without a hidden horizontal scroll. */
+.room-screen[data-section=clothes] .drawer-tabs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;overflow:visible}
+.room-screen[data-section=clothes] .drawer-tab{min-width:0;min-height:46px;padding:3px 1px}
+.room-screen[data-section=clothes] .drawer-tab small{font-size:9px;line-height:1.1}
+.room-screen[data-section=accessories] .drawer-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;overflow:visible}
+.room-screen .drawer-tabs[hidden]{display:none}

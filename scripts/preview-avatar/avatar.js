@@ -95,7 +95,7 @@ function profile(){
  const clothingTabs=[['hair','الشعر','✂'],['top','القميص','♧'],['bottom','الجزء السفلي','▣'],['foot','الأحذية','◉'],['color','الألوان','◉']];
  if(!state.accessories||typeof state.accessories!=='object')state.accessories={};
  const back=app.querySelector('.drawer-back');back.onclick=()=>{section=null;draw()};
- function draw(){if(!panel.isConnected)return;
+ function draw(){if(!panel.isConnected)return;room.dataset.section=section||'menu';
   const sections=app.querySelector('.drawer-sections'),tabHost=app.querySelector('.drawer-tabs'),options=app.querySelector('.drawer-options'),note=app.querySelector('.drawer-note');sections.replaceChildren();tabHost.replaceChildren();options.replaceChildren();
   back.hidden=!section;sections.hidden=!!section;tabHost.hidden=options.hidden=!section;
   app.querySelector('.drawer-heading h2').textContent=section==='accessories'?'إكسسوارات شخصيتي':section==='clothes'?'ملابس شخصيتي':'تخصيص شخصيتي';
