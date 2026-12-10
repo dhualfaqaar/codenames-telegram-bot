@@ -42,12 +42,23 @@ export function createNewAccessories(parent,gender){
    else {const shape=new THREE.Shape();for(let i=0;i<10;i++){const t=Math.PI/2+i*Math.PI/5,r=i%2?.03:.077;const px=Math.cos(t)*r,py=Math.sin(t)*r;i?shape.lineTo(px,py):shape.moveTo(px,py)}shape.closePath();put(new THREE.ExtrudeGeometry(shape,{depth:.012,bevelEnabled:true,bevelSize:.003,bevelThickness:.003}), '#e8cb72',x,y,z)}
   }
   if(a.neck&&a.neck!=='none'){
-   if(a.neck==='scarf'){ball('#b97c90',0,1.91,.23,.29,.075,.17);ball('#b97c90',.18,1.66,.32,.075,.21,.03)}
+   if(a.neck==='scarf'){
+    const neck=put(new THREE.TorusGeometry(1,.055,10,40),'#b97c90',0,1.92,.08,.25,.18,1);neck.rotation.x=Math.PI/2;
+    const tail=put(new THREE.BoxGeometry(.13,.34,.035),'#b97c90',.16,1.71,.32);tail.rotation.z=-.09;
+    for(let i=0;i<4;i++)line('#d3a6b7',[[.10+i*.035,1.54,.35],[.10+i*.035,1.50,.35]],.003);
+   }
    else if(a.neck==='bowtie'){for(const x of [-.07,.07])ball('#80617f',x,1.91,.28,.075,.045,.023)}
    else {line('#d3b16c',[[-.20,1.96,.28],[-.10,1.78,.35],[0,1.72,.37],[.10,1.78,.35],[.20,1.96,.28]],.008);ball('#e0c785',0,1.72,.39,.025,.035,.014)}
   }
   if(a.wrist&&a.wrist!=='none'){const x=-.51,y=1.21;const band=put(new THREE.TorusGeometry(.074,.012,8,32),a.wrist==='watch'?'#806c80':'#d1b173',x,y,.05);band.rotation.x=Math.PI/2;if(a.wrist==='watch'){ball('#8a7788',x,y,.135,.051,.051,.018);ball('#f6ece5',x,y,.152,.041,.041,.012)}}
-  if(a.bag&&a.bag!=='none'){const back=a.bag==='backpack';ball(back?'#ad849f':'#bd9479',back?0:.36,back?1.46:1.13,back?-.43:.30,back?.31:.18,back?.42:.16,.12);if(!back)line('#a67d70',[[-.31,1.92,.25],[0,1.60,.36],[.36,1.21,.34]],.019)}
+  if(a.bag&&a.bag!=='none'){
+   const backpack=a.bag==='backpack',x=backpack?0:.34,y=backpack?1.48:1.10,z=backpack?-.40:.34;
+   const shape=new THREE.Shape();shape.moveTo(-.19,-.23);shape.lineTo(.19,-.23);shape.quadraticCurveTo(.25,-.23,.25,-.17);shape.lineTo(.25,.18);shape.quadraticCurveTo(.25,.25,.18,.25);shape.lineTo(-.18,.25);shape.quadraticCurveTo(-.25,.25,-.25,.18);shape.lineTo(-.25,-.17);shape.quadraticCurveTo(-.25,-.23,-.19,-.23);
+   const bag=put(new THREE.ExtrudeGeometry(shape,{depth:.10,bevelEnabled:true,bevelSize:.025,bevelThickness:.016,bevelSegments:2,curveSegments:8}),backpack?'#ad849f':'#bd9479',x,y,z);
+   bag.name=backpack?'backpack':'crossbody';
+   if(backpack){for(const side of [-1,1])line('#8e718f',[[side*.22,1.93,.21],[side*.27,1.75,.30],[side*.26,1.46,.28]],.019)}
+   else {line('#a67d70',[[-.29,1.91,.25],[0,1.59,.33],[.34,1.30,.35]],.019);ball('#e2c198',x,y+.035,z+.14,.023,.021,.010)}
+  }
  }
  return {update,dispose(){clear();parent.remove(group)}};
 }
