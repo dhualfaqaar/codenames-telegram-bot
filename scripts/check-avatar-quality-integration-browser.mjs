@@ -27,7 +27,7 @@ try{
    assert(visual.a.bottom<=visual.d.top+3||visual.a.right<=visual.d.left+3,JSON.stringify(visual));assert(visual.d.bottom<=visual.nav+5,JSON.stringify(visual));
    if(process.env.AVATAR_SAVE_COMPARISONS==='1')await page.screenshot({path:`.arena/new-${gender}-${width}.png`,timeout:60000});
    await page.evaluate(()=>window.__testTelegramBack());await page.locator('.drawer-section').first().waitFor();await page.getByRole('button',{name:'إغلاق'}).click();assert.equal(await page.locator('.wide-ready').count(),0);assert.equal(await holder.locator('canvas').count(),1);
-   if(width===390){await page.reload();await page.locator('[data-nav=profile]').click();await page.locator('[data-model-status=ready]').waitFor({timeout:60000});await page.locator('.customize').click();await page.getByRole('button',{name:'ملابس'}).click();await page.getByRole('tab',{name:'القميص'}).click();assert.equal(await page.locator('[data-slot=top][data-value=short]').getAttribute('aria-pressed'),'true')}
+   if(width===390){await page.reload({waitUntil:'domcontentloaded',timeout:60000});await page.locator('[data-nav=profile]').click();await page.locator('[data-model-status=ready]').waitFor({timeout:60000});await page.locator('.customize').click();await page.getByRole('button',{name:'ملابس'}).click();await page.getByRole('tab',{name:'القميص'}).click();assert.equal(await page.locator('[data-slot=top][data-value=short]').getAttribute('aria-pressed'),'true')}
    assert.deepEqual(failed,[]);assert.deepEqual(errors,[]);
   }finally{await page.close()}
  }

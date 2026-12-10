@@ -28,12 +28,23 @@ export function createTrialClothes(avatar, source, gender) {
   const sharedPos=new THREE.BufferAttribute(positions,3),sharedNormal=new THREE.BufferAttribute(normals,3),sharedUv=new THREE.BufferAttribute(uvs,2),geometries={};
   for(const [name,values] of Object.entries(indices)){const g=new THREE.BufferGeometry();g.setAttribute('position',sharedPos);g.setAttribute('normal',sharedNormal);g.setAttribute('uv',sharedUv);g.setIndex(values);geometries[name]=g}
   const colors={blue:'#83aeca',rose:'#ce91aa',sage:'#94b09a',dark:'#65718d'};
-  function clear(){while(group.children.length){const o=group.children[0];group.remove(o);o.material.dispose()}}
+  function clear(){while(group.children.length){const o=group.children[0];group.remove(o);if(o.userData.decor)o.geometry.dispose();o.material.dispose()}}
   function patch(name,color){if(!geometries[name].index.count)return;const m=new THREE.Mesh(geometries[name],new THREE.MeshStandardMaterial({color,roughness:.9,side:THREE.DoubleSide}));m.name=name;group.add(m)}
+  function seam(points,color,width=.009){const geo=new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points.map(p=>new THREE.Vector3(...p))),Math.max(28,points.length*3),width,6);const m=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({color,roughness:.88}));m.userData.decor=true;group.add(m)}
+  function oval(y,rx,rz,color,width=.009){const points=[];for(let i=0;i<=40;i++){const a=2*Math.PI*i/40;points.push([rx*Math.cos(a),y,rz*Math.sin(a)])}seam(points,color,width)}
   let disposed=false;
   function update({top='original',bottom='original',color='blue'}={}){
     if(disposed)return;clear();const c=colors[color]||colors.blue;
-    if(top!=='original'){patch('top',c);patch('shortSleeves',c);if(top==='long')patch('longSleeves',c)}
+    if(top!=='original'){
+      patch('top',c);patch('shortSleeves',c);if(top==='long')patch('longSleeves',c);
+      // Cloth edges belong to the garment, not to the face or bare hands.
+      const trim=new THREE.Color(c).multiplyScalar(.78);
+      oval(1.995,.18,.18,trim,.008);oval(1.19,.34,.25,trim,.009);
+      if(top==='long')for(const side of [-1,1]){
+       const x=side*(gender==='girl'?.56:.60);
+       seam([[x-.09,1.15,.14],[x,1.13,.20],[x+.09,1.15,.14]],trim,.008);
+      }
+    }
     if(bottom==='trousers'){patch('bottom','#687b98');patch('legs','#687b98')}
   }
   return {group,update,dispose(){if(disposed)return;disposed=true;clear();for(const g of Object.values(geometries))g.dispose();avatar.remove(group)}};

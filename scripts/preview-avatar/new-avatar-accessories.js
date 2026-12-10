@@ -11,21 +11,42 @@ export function createNewAccessories(parent,gender){
   clear();const a=selected||{};
   if(a.glasses&&a.glasses!=='none'){
    const color=a.glasses==='sun'?'#51474e':'#8b664f';
-   for(const x of [-.205,.205]){const ring=put(new THREE.TorusGeometry(1,.014,8,36),color,x,2.47,.482,.16,.124,1);if(a.glasses==='square')ring.scale.set(.17,.11,1);if(a.glasses==='sun')ball('#5d5059',x,2.47,.467,.14,.105,.009)}
+   for(const x of [-.205,.205]){
+    if(a.glasses==='square'){
+     line(color,[[x-.14,2.56,.49],[x+.14,2.56,.49],[x+.14,2.37,.49],[x-.14,2.37,.49],[x-.14,2.56,.49]],.014);
+    }else put(new THREE.TorusGeometry(1,.014,8,36),color,x,2.47,.482,.16,.124,1);
+    if(a.glasses==='sun')ball('#5d5059',x,2.47,.467,.14,.105,.009);
+   }
    line(color,[[-.045,2.49,.49],[0,2.51,.5],[.045,2.49,.49]],.012);
   }
   const hat=a.hat;if(hat&&hat!=='none'){
-   if(hat==='headphones'){line('#6f5d7e',[[-.50,2.54,0],[-.51,3.02,0],[0,3.34,0],[.51,3.02,0],[.50,2.54,0]],.032);for(const x of [-.54,.54])ball('#b09ab3',x,2.55,.02,.083,.13,.13)}
-   else if(hat==='crown'){put(new THREE.CylinderGeometry(.34,.42,.23,32), '#dab96c',0,3.20,0);for(const x of [-.28,0,.28])ball('#f3d888',x,3.35,.2,.06,.10,.06)}
-   else {const crown=ball(hat==='beanie'?'#b68094':'#c1aa91',0,3.10,-.06,.48,.20,.43);if(hat==='cap')ball('#b69aa8',0,2.99,.40,.36,.035,.27);else if(hat==='bucket')put(new THREE.CylinderGeometry(.59,.59,.045,32),'#c1aa91',0,2.97,-.05);else ball('#dec6ce',0,3.27,-.06,.06,.06,.06)}
+   if(hat==='headphones'){
+    line('#6f5d7e',[[-.52,2.55,-.03],[-.50,2.95,-.03],[-.35,3.26,-.03],[0,3.35,-.03],[.35,3.26,-.03],[.50,2.95,-.03],[.52,2.55,-.03]],.025);
+    for(const x of [-.55,.55])ball('#b09ab3',x,2.55,-.03,.055,.14,.13);
+   }else if(hat==='crown'){
+    const base=put(new THREE.CylinderGeometry(.38,.39,.10,40,1,true),'#dab96c',0,3.18,-.05);base.scale.z=.93;
+    for(const x of [-.3,-.15,0,.15,.3])ball('#e8c874',x,3.31,.19,.045,.11,.045);
+   }else{
+    const color=hat==='beanie'?'#b68094':hat==='cap'?'#826f87':'#c1aa91';
+    const dome=put(new THREE.SphereGeometry(1,48,24,0,Math.PI*2,0,Math.PI/2),color,0,2.90,-.05,.54,.42,.51);dome.name='hat-dome';
+    const band=put(new THREE.CylinderGeometry(.52,.52,.075,48),color,0,2.91,-.05);band.scale.z=.94;
+    if(hat==='cap')ball('#826f87',0,2.90,.49,.36,.024,.22);
+    else if(hat==='bucket'){const brim=put(new THREE.CylinderGeometry(.65,.65,.033,48),'#d2b799',0,2.91,-.05);brim.scale.z=.93;}
+    else ball('#d8b4c3',0,3.34,-.05,.05,.05,.05);
+   }
   }
-  if(a.hairpin&&a.hairpin!=='none')ball(a.hairpin==='star'?'#e8cb72':'#ce91aa',-.38,2.90,.39,.07,.045,.025);
+  if(a.hairpin&&a.hairpin!=='none'){
+   const x=-.36,y=2.93,z=.43;
+   if(a.hairpin==='bow'){for(const dx of [-.07,.07]){const lobe=ball('#ce91aa',x+dx,y,z,.07,.045,.025);lobe.rotation.z=dx<0?-.35:.35}ball('#e4bdc7',x,y,z+.019,.028,.032,.022)}
+   else if(a.hairpin==='clip')line('#dbb076',[[x-.11,y-.02,z],[x,y+.03,z+.01],[x+.11,y+.06,z]],.016);
+   else {const shape=new THREE.Shape();for(let i=0;i<10;i++){const t=Math.PI/2+i*Math.PI/5,r=i%2?.03:.077;const px=Math.cos(t)*r,py=Math.sin(t)*r;i?shape.lineTo(px,py):shape.moveTo(px,py)}shape.closePath();put(new THREE.ExtrudeGeometry(shape,{depth:.012,bevelEnabled:true,bevelSize:.003,bevelThickness:.003}), '#e8cb72',x,y,z)}
+  }
   if(a.neck&&a.neck!=='none'){
    if(a.neck==='scarf'){ball('#b97c90',0,1.91,.23,.29,.075,.17);ball('#b97c90',.18,1.66,.32,.075,.21,.03)}
    else if(a.neck==='bowtie'){for(const x of [-.07,.07])ball('#80617f',x,1.91,.28,.075,.045,.023)}
    else {line('#d3b16c',[[-.20,1.96,.28],[-.10,1.78,.35],[0,1.72,.37],[.10,1.78,.35],[.20,1.96,.28]],.008);ball('#e0c785',0,1.72,.39,.025,.035,.014)}
   }
-  if(a.wrist&&a.wrist!=='none'){const x=-.51,y=1.21;const band=put(new THREE.TorusGeometry(.062,.013,8,24),a.wrist==='watch'?'#806c80':'#d1b173',x,y,.11);band.rotation.x=.20;if(a.wrist==='watch')ball('#f6ece5',x,y,.14,.045,.045,.013)}
+  if(a.wrist&&a.wrist!=='none'){const x=-.51,y=1.21;const band=put(new THREE.TorusGeometry(.074,.012,8,32),a.wrist==='watch'?'#806c80':'#d1b173',x,y,.05);band.rotation.x=Math.PI/2;if(a.wrist==='watch'){ball('#8a7788',x,y,.135,.051,.051,.018);ball('#f6ece5',x,y,.152,.041,.041,.012)}}
   if(a.bag&&a.bag!=='none'){const back=a.bag==='backpack';ball(back?'#ad849f':'#bd9479',back?0:.36,back?1.46:1.13,back?-.43:.30,back?.31:.18,back?.42:.16,.12);if(!back)line('#a67d70',[[-.31,1.92,.25],[0,1.60,.36],[.36,1.21,.34]],.019)}
  }
  return {update,dispose(){clear();parent.remove(group)}};
