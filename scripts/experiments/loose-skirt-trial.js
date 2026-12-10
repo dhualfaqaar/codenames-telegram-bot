@@ -9,8 +9,8 @@ export function makeTrialLooseSkirt(avatar,{color='#738da4'}={}) {
  for(let j=0;j<=rows;j++)for(let i=0;i<=sides;i++){
   const t=j/rows,angle=i/sides*Math.PI*2;
   const pleat=Math.sin(angle*8+0.2)*(.004+.012*t),spread=t*t*(3-2*t);
-  const xRadius=.405+.085*spread+pleat,zRadius=.39+.02*spread+pleat;
-  positions.push(Math.sin(angle)*xRadius,1.245-.52*t+.008*Math.cos(angle*8)*t,Math.cos(angle)*zRadius-.005);
+  const xRadius=.40+.22*spread+pleat,zRadius=.38+.19*spread+pleat;
+  positions.push(Math.sin(angle)*xRadius,1.30-.75*t+.008*Math.cos(angle*8)*t,Math.cos(angle)*zRadius-.005);
   uv.push(i/sides,t);
  }
  for(let j=0;j<rows;j++)for(let i=0;i<sides;i++){

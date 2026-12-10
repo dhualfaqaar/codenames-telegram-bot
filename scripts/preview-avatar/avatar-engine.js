@@ -201,3 +201,5 @@ diffuseColor.rgb = mix(diffuseColor.rgb,hairTint * brightness * 2.4,hairStrength
  const down=e=>{dragging=true;lastX=e.clientX;renderer.domElement.setPointerCapture(e.pointerId)};const move=e=>{if(dragging){angle+=(e.clientX-lastX)*.012;lastX=e.clientX;requestRender()}};const up=()=>dragging=false;renderer.domElement.addEventListener('pointerdown',down);renderer.domElement.addEventListener('pointermove',move);renderer.domElement.addEventListener('pointerup',up);renderer.domElement.addEventListener('pointercancel',up);
  requestRender();return {update:renderAccessories,turn(d){angle+=d;requestRender()},dispose(){disposed=true;clearTimeout(fitTimer);if(fitWorker)fitWorker.terminate();cancelAnimationFrame(frame);observer.disconnect();skirt?.dispose();disposeTree(avatar);renderer.dispose();renderer.domElement.remove()}};
 }
+
+export {createQualityAvatar} from './quality-avatar-engine.js';

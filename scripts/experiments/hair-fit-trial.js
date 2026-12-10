@@ -11,9 +11,9 @@ export function createTrialHair(parent,{style='short',color='#523932'}={}){
   // At the front it stops above the eyebrows; it extends lower at the back.
   for(let j=0;j<=latitude;j++)for(let i=0;i<=longitude;i++){
    const phi=i/longitude*Math.PI*2,front=Math.cos(phi),frontWeight=THREE.MathUtils.smoothstep(front,-.55,.65);
-   let fringe=.10*Math.pow(Math.max(front,0),4)*(.5+.5*Math.cos(phi*5+.8));
+   let fringe=.06*Math.pow(Math.max(front,0),4)*(.5+.5*Math.cos(phi*5+.8));
    if(style==='short')fringe*=.8;
-   const max=THREE.MathUtils.lerp(2.15,1.20,frontWeight)+fringe,theta=j/latitude*max;
+   const swept=.26*Math.sin(phi*1.3+.5);const max=THREE.MathUtils.lerp(2.12,1.17+swept,frontWeight)+fringe,theta=j/latitude*max;
    const ring=Math.sin(theta);positions.push(.492*ring*Math.sin(phi),2.64+.50*Math.cos(theta),-.05+.59*ring*Math.cos(phi));uv.push(i/longitude,j/latitude);
   }
   for(let j=0;j<latitude;j++)for(let i=0;i<longitude;i++){const a=j*(longitude+1)+i,b=a+longitude+1;indices.push(a,a+1,b,b,a+1,b+1)}
@@ -23,8 +23,8 @@ export function createTrialHair(parent,{style='short',color='#523932'}={}){
   const cols=48,rows=20,pos=[],indices=[],uv=[],long=style==='long';
   for(let j=0;j<=rows;j++)for(let i=0;i<=cols;i++){
    const t=j/rows,phi=1.15+(Math.PI*2-2.30)*i/cols;
-   const y=2.73-(long?.89:.46)*t + .035*Math.cos(phi*4)*t;
-   const width=.49+(long?.035:.015)*t,depth=.56-(long?.035:.045)*t;
+   const y=2.73-(long?.89:.46)*t + .06*Math.cos(phi*3+.7)*t;
+   const width=.49+(long?.045:.028)*t+.022*Math.sin(t*8+phi*2)*t,depth=.56-(long?.035:.045)*t+.024*Math.sin(t*7+phi*2)*t;
    pos.push(width*Math.sin(phi),y,-.09+depth*Math.cos(phi));uv.push(i/cols,t);
   }
   for(let j=0;j<rows;j++)for(let i=0;i<cols;i++){const a=j*(cols+1)+i,b=a+cols+1;indices.push(a,a+1,b,b,a+1,b+1)}
@@ -36,12 +36,11 @@ export function createTrialHair(parent,{style='short',color='#523932'}={}){
   if(style==='none')return;
   const scalp=new THREE.Mesh(shell(style),hairMaterial);scalp.name='scalp';group.add(scalp);
   if(style==='long'||style==='bob'){const fall=new THREE.Mesh(curtain(style),hairMaterial);fall.name='hair-fall';group.add(fall)}
-  // Fine curved locks add direction without using detached balls for fringe.
-  for(let k=-3;k<=3;k++){
-   const phi=k*.19,points=[];
-   for(let j=0;j<=12;j++){const theta=.18+j*.077,angle=phi+.16*(1-j/12),s=Math.sin(theta);points.push(new THREE.Vector3(.496*s*Math.sin(angle),2.64+.504*Math.cos(theta),-.05+.594*s*Math.cos(angle)))}
-   const strand=new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points),24,.003,5,false),strandMaterial);strand.name='strand';group.add(strand);
-  }
+  // Broad swept locks interrupt the straight fringe and round the cheeks.
+  const lock=(points,r,color=hairMaterial)=>{const curve=new THREE.CatmullRomCurve3(points.map(p=>new THREE.Vector3(...p)));const mesh=new THREE.Mesh(new THREE.TubeGeometry(curve,20,r,10),color);group.add(mesh)};
+  for(const side of [-1,1]){lock([[side*.40,2.84,.25],[side*.48,2.66,.24],[side*.50,2.44,.23],[side*.47,style==='long'?2.20:2.33,.21]],.05);}
+  lock([[-.35,2.95,.31],[-.16,2.85,.43],[.05,2.83,.45],[.25,2.86,.38]],.035);
+  lock([[-.19,3.01,.28],[-.02,2.93,.35],[.17,2.90,.37],[.35,2.95,.28]],.024);
   if(style==='curly')for(let i=0;i<11;i++){const phi=i*Math.PI*2/11;const curl=new THREE.Mesh(new THREE.SphereGeometry(.075,18,12),hairMaterial);curl.name='curl';curl.position.set(Math.sin(phi)*.37,2.95+Math.cos(phi*3)*.02,Math.cos(phi)*.38);group.add(curl)}
  }
  update();return {group,update,dispose(){clear();hairMaterial.dispose();strandMaterial.dispose();parent.remove(group)}};
