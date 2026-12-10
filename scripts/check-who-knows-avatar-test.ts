@@ -10,7 +10,7 @@ for(const [label,bindings,enabled] of [['test',{DEPLOYMENT_ENV:'test'},true],['p
  try{
   const page=await mf.dispatchFetch('https://example.test/who-knows');assert.equal(page.status,200);
   const html=await page.text();assert.equal(html.includes('window.__previewAvatarArt='),enabled,label);assert.equal(html.includes('who-knows-avatar-test/bundle.js'),enabled,label);
-  const assets=['boy.glb','girl.glb','boy.webp','girl.webp','room-boy.webp','room-girl.webp','styles.css','bundle.js','engine.js','bvh-worker.js','THREE-LICENSE.txt'];
+  const assets=['boy.glb','girl.glb','boy.webp','girl.webp','room-boy.webp','room-girl.webp','room-boy-wide.webp','room-girl-wide.webp','styles.css','bundle.js','engine.js','bvh-worker.js','THREE-LICENSE.txt','quality/index.html','quality/style.css','quality/app.js','quality/models/boy.glb','quality/models/girl.glb','quality/assets/room-boy-wide.webp','quality/assets/room-girl-wide.webp'];
   for(const name of assets){const response=await mf.dispatchFetch('https://example.test/assets/who-knows-avatar-test/'+name);assert.equal(response.status,enabled?200:404,`${label}: ${name}`);if(enabled){assert.match(response.headers.get('cache-control')||'',/private, max-age=86400/);const bytes=new Uint8Array(await response.arrayBuffer());assert(bytes.length>100, name);if(name.endsWith('.glb'))assert.equal(new TextDecoder().decode(bytes.slice(0,4)),'glTF');}}
   assert.equal((await mf.dispatchFetch('https://example.test/assets/who-knows-avatar-test/boy.glb',{method:'POST'})).status,404);
  }finally{await mf.dispose()}
@@ -31,6 +31,7 @@ try{
  w.Telegram={WebApp:{initDataUnsafe:{user:{id:111111}},BackButton:{show(){visible=true},hide(){visible=false},onClick(fn:()=>void){handler=fn}},close(){closed++}}};
  w.__whoPreview={home(){home++;app.replaceChildren();w.document.body.className='home-screen'},clear(){app.replaceChildren();w.document.body.className=''},accountStats(){},api(){},stopPoll(){}};
  w.eval(await readFile('public/assets/who-knows-avatar-test/bundle.js','utf8'));assert.equal(visible,true,'Telegram back button is shown');
+ const overlay=w.document.createElement('section');overlay.className='avatar-quality-overlay';w.document.body.append(overlay);handler();assert.equal(w.document.querySelector('.avatar-quality-overlay'),null,'Telegram back closes the experimental avatar');assert.equal(closed,0);
  app.innerHTML='<button class="back-link">رجوع</button>';app.querySelector('.back-link').onclick=()=>{back++};handler();assert.equal(back,1);assert.equal(closed,0);
  app.innerHTML='<section class="room-drawer"><button class="drawer-close">اغلاق</button></section>';app.querySelector('.drawer-close').onclick=()=>{drawerClosed++;app.querySelector('.room-drawer').hidden=true};handler();assert.equal(drawerClosed,1);assert.equal(closed,0);
  handler();assert.equal(home,1,'back from a room returns home');assert.equal(closed,0);handler();assert.equal(closed,1,'back from root returns to Telegram');

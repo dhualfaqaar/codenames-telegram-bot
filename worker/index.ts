@@ -698,8 +698,8 @@ export default {
       const html=await page.text();
       const style='</style></head>', end='})();</script></body></html>';
       if(!html.includes(style)||!html.includes(end)) return new Response('Test avatar app unavailable', {status:503});
-      const dir='/assets/who-knows-avatar-test/',version='?v=146';
-      const art={boy:dir+'boy.webp'+version,girl:dir+'girl.webp'+version,roomBoy:dir+'room-boy.webp'+version,roomGirl:dir+'room-girl.webp'+version};
+      const dir='/assets/who-knows-avatar-test/',version='?v=148';
+      const art={boy:dir+'boy.webp'+version,girl:dir+'girl.webp'+version,roomBoy:dir+'room-boy.webp'+version,roomGirl:dir+'room-girl.webp'+version,roomBoyWide:dir+'room-boy-wide.webp'+version,roomGirlWide:dir+'room-girl-wide.webp'+version};
       const result=html.replace(style,`</style><link rel="stylesheet" href="${dir}styles.css${version}"></head>`)
         .replace(end,()=>`window.__whoPreview={home,clear,accountStats,api,stopPoll,cancelPendingScreen,showError};})();</script><script>window.__previewAvatarArt=${JSON.stringify(art)}</script><script src="${dir}bundle.js${version}" defer></script></body></html>`);
       headers.delete('content-length');headers.delete('content-encoding');headers.delete('etag');

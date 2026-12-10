@@ -7,7 +7,7 @@ export function createAvatar(holder,state,unlocked){
  const scene=new THREE.Scene(), camera=new THREE.OrthographicCamera(-2,2,2,-2,.1,100);camera.position.set(0,2.5,8);camera.lookAt(0,1.55,0);
  const renderer=new THREE.WebGLRenderer({antialias:true,alpha:true,powerPreference:'high-performance'});renderer.localClippingEnabled=true;renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.5));renderer.setClearColor(0,0);renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.05;holder.append(renderer.domElement);renderer.domElement.style.touchAction='none';
  scene.add(new THREE.HemisphereLight(0xfff8ef,0x947b79,1.65));const sun=new THREE.DirectionalLight(0xfff4e3,2);sun.position.set(-3,6,5);scene.add(sun);const fill=new THREE.DirectionalLight(0xece8ff,.8);fill.position.set(3,3,3);scene.add(fill);
- const avatar=new THREE.Group(),accessories=new THREE.Group();scene.add(avatar);avatar.add(accessories);let angle=-.10,dragging=false,lastX=0,disposed=false,frame=0,bodyModel=null,maskedHat=null,fitReady=false,fitWorker=null,fitTimer=0;const bodyMaterials=[],hatClip=new THREE.Plane(new THREE.Vector3(0,-1,0),2.83);
+ const avatar=new THREE.Group(),accessories=new THREE.Group();scene.add(avatar);avatar.add(accessories);let angle=-.10,dragging=false,lastX=0,disposed=false,frame=0,bodyModel=null,maskedHat=null,fitReady=false,fitWorker=null,fitTimer=0;const bodyMaterials=[],shirtColors={rose:'#cf8caa',blue:'#7fa9c5',sage:'#8fae91',lilac:'#a896c6',cream:'#dfc59a',charcoal:'#535763'},shirtTint={value:new THREE.Color()},shirtStrength={value:0},hatClip=new THREE.Plane(new THREE.Vector3(0,-1,0),2.83);
  const requestRender=()=>{if(!disposed&&!frame)frame=requestAnimationFrame(()=>{frame=0;avatar.rotation.y=angle;renderer.render(scene,camera)})};
  const disposeTree=root=>root.traverse(o=>{if(o.geometry)o.geometry.dispose();if(o.material)for(const m of (Array.isArray(o.material)?o.material:[o.material])){for(const v of Object.values(m))if(v?.isTexture)v.dispose();m.dispose()}});
  // The base avatars are single meshes. Sample their actual surface so additions
@@ -32,6 +32,7 @@ export function createAvatar(holder,state,unlocked){
   const x=hit?hit.point.x:null;sideCache.set(key,x);return x;
  }
  function renderAccessories(){
+  const tint=shirtColors[state.topColor];shirtStrength.value=tint?1:0;if(tint)shirtTint.value.set(tint);
   while(accessories.children.length){const c=accessories.children[0];accessories.remove(c);disposeTree(c)}
   if(!bodyModel||!fitReady){requestRender();return}
   const previousRotation=avatar.rotation.y;avatar.rotation.y=0;avatar.updateMatrixWorld(true);
@@ -103,17 +104,24 @@ export function createAvatar(holder,state,unlocked){
    for(const side of [-1,1])fittedLine(tail.map(([x,yy])=>[x+side*.048,yy]),trim,.0025,0,.04);
    const yEnd=y-.435;for(let i=0;i<6;i++){const x=.075+i*.018;fittedLine([[x,yEnd],[x+.002,yEnd-.045]],trim,.003,0,.045)}
   }else if(a.neck==='necklace'){
-   const points=[];for(let i=0;i<=16;i++){const x=-.25+i*.5/16,y=1.86-.25*(1-Math.pow(x/.25,2));points.push([x,y])}fittedLine(points,'#d2ad6e',.008,.65,.022);
-   const z=(frontSurface(0,1.59)??.33)+.035;sphere('#e6c98c',0,1.59,z,.032,.045,.014,.26,.65);
+   // Front chain rests on the garment; both ends pass over the shoulders and
+   // continue around the back rather than ending as a floating front-only arc.
+   const endY=female?1.96:1.88,points=[];for(let i=0;i<=20;i++){const x=-.17+i*.34/20,y=endY-.21*(1-Math.pow(x/.17,2));points.push([x,y])}fittedLine(points,'#d2ad6e',.006,.65,.015);
+   for(const side of [-1,1]){const x=side*.17,f=frontSurface(x,endY)??.30,b=backSurface(x,endY)??-.25;line([[x,endY,f+.015],[x,endY+.008,f*.55],[x,endY+.01,0],[x,endY+.008,b*.55],[x,endY,b-.015]],'#d2ad6e',.006,.65)}
+   const rear=[];for(let i=0;i<=16;i++){const x=-.17+i*.34/16,y=endY-.02*(1-Math.pow(x/.17,2));rear.push([x,y,(backSurface(x,y)??-.25)-.015])}line(rear,'#d2ad6e',.006,.65);
+   const y=endY-.21,z=(frontSurface(0,y)??.33)+.025;sphere('#e6c98c',0,y,z,.028,.039,.012,.26,.65);
   }
   if(a.neck==='bowtie'){
    const y=female?1.95:1.84,z=(frontSurface(0,y)??.32)+.04;
    const left=sphere('#86687f',-.066,y,z,.077,.048,.025,.7);left.rotation.z=.2;const right=sphere('#86687f',.066,y,z,.077,.048,.025,.7);right.rotation.z=-.2;sphere('#bf9bab',0,y,z+.022,.026,.03,.017,.6);
   }
   if(a.wrist&&a.wrist!=='none'){
-   const x=female?-.55:-.52,y=female?1.18:1.00,front=frontSurface(x,y),back=backSurface(x,y),z=front!==null&&back!==null?(front+back)/2:0,depth=front!==null&&back!==null?Math.max(.08,(front-back)/2+.018):.10;
-   const ring=mesh(new THREE.TorusGeometry(1,.16,12,48),mat(a.wrist==='watch'?'#786071':'#d3ac70',.45,.35),x,y,z);ring.rotation.x=Math.PI/2;ring.scale.set(.09,depth,.08);
-   if(a.wrist==='watch'){const faceZ=(front??.1)+.03;sphere('#a88796',x,y,faceZ,.062,.065,.018,.4,.3);sphere('#f2e6de',x,y,faceZ+.014,.047,.05,.01,.45);line([[x,y,faceZ+.026],[x,y+.025,faceZ+.026]],'#6b5860',.003);line([[x,y,faceZ+.026],[x+.02,y-.009,faceZ+.026]],'#6b5860',.003)}
+   const x=female?-.55:-.52,y=female?1.18:1.00,front=frontSurface(x,y),back=backSurface(x,y);
+   // Back rays can hit the torso behind the arm: constrain the loop to the
+   // wrist, using the front hit as anchor instead of spanning the whole body.
+   const depth=front!==null&&back!==null?THREE.MathUtils.clamp((front-back)/2+.008,.065,.105):.085,z=front!==null?front-depth+.008:0;
+   const ring=mesh(new THREE.TorusGeometry(1,.12,12,48),mat(a.wrist==='watch'?'#786071':'#d3ac70',.45,.35),x,y,z);ring.rotation.x=Math.PI/2;ring.scale.set(.085,depth,.055);
+   if(a.wrist==='watch'){const faceZ=(front??.1)+(female?.012:-.028);sphere('#a88796',x,y,faceZ,.062,.065,.018,.4,.3);sphere('#f2e6de',x,y,faceZ+.014,.047,.05,.01,.45);line([[x,y,faceZ+.026],[x,y+.025,faceZ+.026]],'#6b5860',.003);line([[x,y,faceZ+.026],[x+.02,y-.009,faceZ+.026]],'#6b5860',.003)}
   }
   if(a.bag==='backpack'){
    const x=0,y=1.35,z=(backSurface(0,y)??-.3)-.14;
@@ -136,11 +144,29 @@ export function createAvatar(holder,state,unlocked){
   }
   avatar.rotation.y=previousRotation;avatar.updateMatrixWorld(true);requestRender();
  }
- holder.dataset.modelStatus='loading';new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).load('/assets/who-knows-avatar-test/'+state.gender+'.glb?v=146',gltf=>{
+ holder.dataset.modelStatus='loading';new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).load('/assets/who-knows-avatar-test/'+state.gender+'.glb?v=148',gltf=>{
   const model=gltf.scene;if(disposed){disposeTree(model);return}const bounds=new THREE.Box3().setFromObject(model),size=bounds.getSize(new THREE.Vector3()),center=bounds.getCenter(new THREE.Vector3());if(!Number.isFinite(size.y)||size.y<=0){holder.dataset.modelStatus='error';return}
   // The source includes a flat generated plinth. Omit its bottom triangles in this preview.
   model.traverse(o=>{if(!o.isMesh||!o.geometry.index||!o.geometry.attributes.position)return;const g=o.geometry,pos=g.attributes.position,idx=g.index,keep=[],cut=bounds.min.y+size.y*(state.gender==='boy'?.010:.055),e=o.matrixWorld.elements,y=k=>e[1]*pos.getX(k)+e[5]*pos.getY(k)+e[9]*pos.getZ(k)+e[13];for(let i=0;i<idx.count;i+=3){const ai=idx.getX(i),bi=idx.getX(i+1),ci=idx.getX(i+2),mid=(y(ai)+y(bi)+y(ci))/3;if(mid>=cut)keep.push(ai,bi,ci)}g.setIndex(keep);for(const m of (Array.isArray(o.material)?o.material:[o.material]))if(m)bodyMaterials.push(m)});
-  const scale=3.1/size.y;model.scale.setScalar(scale);model.position.set(-center.x*scale,-bounds.min.y*scale+.04,-center.z*scale);avatar.add(model);bodyModel=model;
+  // The garment is baked into the single mesh. Tint only the sweater's light
+  // fabric in avatar-local coordinates; preserve the original texture/details.
+  const scale=3.1/size.y;
+  model.traverse(o=>{if(!o.isMesh||!o.geometry.attributes.position)return;
+   const pos=o.geometry.attributes.position,coordinates=new Float32Array(pos.count*3),point=new THREE.Vector3();
+   for(let i=0;i<pos.count;i++){point.fromBufferAttribute(pos,i).applyMatrix4(o.matrixWorld);coordinates[i*3]=(point.x-center.x)*scale;coordinates[i*3+1]=(point.y-bounds.min.y)*scale+.04;coordinates[i*3+2]=(point.z-center.z)*scale}
+   o.geometry.setAttribute('avatarCoord',new THREE.BufferAttribute(coordinates,3));
+   for(const material of (Array.isArray(o.material)?o.material:[o.material]))if(material){material.onBeforeCompile=shader=>{
+    shader.uniforms.shirtTint=shirtTint;shader.uniforms.shirtStrength=shirtStrength;
+    shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nattribute vec3 avatarCoord; varying vec3 vAvatarCoord;').replace('#include <begin_vertex>','#include <begin_vertex>\nvAvatarCoord = avatarCoord;');
+    shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying vec3 vAvatarCoord; uniform vec3 shirtTint; uniform float shirtStrength;').replace('#include <map_fragment>',`#include <map_fragment>
+float fabricLight = min(min(diffuseColor.r,diffuseColor.g),diffuseColor.b);
+float shirtRegion = step(${state.gender==='girl'?'1.24':'1.13'},vAvatarCoord.y) * step(vAvatarCoord.y,${state.gender==='girl'?'1.99':'1.94'});
+float whiteFabric = smoothstep(0.17,0.28,fabricLight);
+float brightness = dot(diffuseColor.rgb,vec3(0.299,0.587,0.114));
+diffuseColor.rgb = mix(diffuseColor.rgb, shirtTint * brightness * 1.2, shirtStrength * shirtRegion * whiteFabric);`);
+   };material.customProgramCacheKey=()=>`avatar-shirt-${state.gender}`;material.needsUpdate=true}
+  });
+  model.scale.setScalar(scale);model.position.set(-center.x*scale,-bounds.min.y*scale+.04,-center.z*scale);avatar.add(model);bodyModel=model;
   if(state.gender==='girl'){
    // The generated plinth intersects the original soles. Add small rounded soles
    // beneath the retained shoe uppers rather than cutting off more of the feet.
@@ -156,7 +182,7 @@ export function createAvatar(holder,state,unlocked){
   if(targets.length!==1||typeof Worker==='undefined'){fitTimer=setTimeout(fallback,0);return}
   const target=targets[0],geometry=target.geometry,pos=geometry.attributes.position;
   try{
-   fitWorker=new Worker('/assets/who-knows-avatar-test/bvh-worker.js?v=146');
+   fitWorker=new Worker('/assets/who-knows-avatar-test/bvh-worker.js?v=148');
    const values=new Float32Array(pos.count*3);for(let i=0;i<pos.count;i++){values[i*3]=pos.getX(i);values[i*3+1]=pos.getY(i);values[i*3+2]=pos.getZ(i)}
    const indices=geometry.index.array.slice();
    const fail=()=>{if(fitWorker){fitWorker.terminate();fitWorker=null}clearTimeout(fitTimer);fitTimer=setTimeout(fallback,0)};

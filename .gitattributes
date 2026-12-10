@@ -5,3 +5,6 @@ public/assets/who-knows-avatar-test/engine.js -diff
 scripts/preview-avatar/engine.js -diff
 public/assets/who-knows-avatar-test/bvh-worker.js -diff
 scripts/preview-avatar/bvh-worker.bundle.js -diff
+
+# Generated standalone preview bundle, including upstream Three.js shader strings.
+public/assets/who-knows-avatar-test/quality/app.js -diff
