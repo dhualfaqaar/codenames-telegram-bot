@@ -75,7 +75,7 @@
     "test:inline": "tsx scripts/check-inline-whisper-replay.ts",
     "test:whisper-cards": "tsx scripts/check-whisper-cards.ts",
     "test:who-knows-replies": "tsx scripts/check-who-knows-replies.ts",
-    "test:who-knows-new": "tsx scripts/check-who-knows-profiles.ts && tsx scripts/check-who-knows-duels.ts && tsx scripts/check-who-knows-workerd.ts && tsx scripts/check-who-knows-telegram.ts && tsx scripts/check-who-knows-native.ts && tsx scripts/check-who-knows-dom.ts && tsx scripts/check-who-knows-duel-dom.ts && tsx scripts/check-who-knows-account.ts && tsx scripts/check-who-knows-challenges.ts && tsx scripts/check-who-knows-notifications.ts && tsx scripts/check-who-knows-custom.ts",
+    "test:who-knows-new": "tsx scripts/check-who-knows-profiles.ts && tsx scripts/check-who-knows-duels.ts && tsx scripts/check-who-knows-workerd.ts && tsx scripts/check-who-knows-telegram.ts && tsx scripts/check-who-knows-native.ts && tsx scripts/check-who-knows-dom.ts && tsx scripts/check-who-knows-duel-dom.ts && tsx scripts/check-who-knows-account.ts && tsx scripts/check-who-knows-challenges.ts && tsx scripts/check-who-knows-notifications.ts && tsx scripts/check-who-knows-support.ts && tsx scripts/check-who-knows-custom.ts",
     "test:quiz-timers": "tsx scripts/check-quiz-timers.ts",
     "test:quiz-workerd": "tsx scripts/check-quiz-workerd.ts",
     "test:new-services": "tsx scripts/check-new-services.ts",

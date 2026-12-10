@@ -17,6 +17,7 @@ import { StudyRooms } from '../src/services/studyRooms';
 import { WhoKnowsProfiles } from '../src/services/whoKnowsProfiles';
 import { WhoKnowsDuels } from '../src/services/whoKnowsDuels';
 import { WhoKnowsChallenges } from '../src/services/whoKnowsChallenges';
+import { sendWhoKnowsSupport } from '../src/services/whoKnowsSupport';
 import { guestKey } from '../src/services/whoKnowsAccount';
 import { WhoKnowsNative } from '../src/services/whoKnowsNative';
 import { AmongUsRooms } from '../src/services/amongUsRooms';
@@ -87,7 +88,7 @@ function logRuntimeFailure(stage: string, error: unknown, env: Partial<Env>): vo
   console.error(stage, JSON.stringify({ name, message: safeRuntimeError(error, env), ...(cause === undefined ? {} : { cause }) }));
 }
 
-async function verifyTelegramWebAppInitData(initData: string, botToken: string): Promise<{ id: string; name: string } | null> {
+async function verifyTelegramWebAppInitData(initData: string, botToken: string): Promise<{ id: string; name: string; username: string } | null> {
   if (!initData || initData.length > 8192 || !botToken) return null;
   try {
     const params = new URLSearchParams(initData);
@@ -118,7 +119,7 @@ async function verifyTelegramWebAppInitData(initData: string, botToken: string):
       .filter((part: unknown) => typeof part === 'string' && String(part).trim())
       .join(' ')
       .trim();
-    return { id: String(telegramUser.id), name: fullName };
+    return { id: String(telegramUser.id), name: fullName, username: typeof telegramUser.username==='string'?telegramUser.username:'' };
   } catch {
     return null;
   }
@@ -470,9 +471,17 @@ export class BotState {
       await this.state.storage.put('wkprofile:notice-cursor',jobs.size===20?last:'');return Response.json({ok:true});
     }
     if (pathname === '/who-knows-action' && request.method === 'POST') {
-      const payload = await request.json() as { user: {id: string;guest?:boolean}; action: string; body: unknown; kind: string };
+      const payload = await request.json() as { user: {id: string;name:string;username:string;guest?:boolean}; action: string; body: unknown; kind: string };
       const uid=String(payload.user.id),guest=this.env.DEPLOYMENT_ENV==='test' && uid!==String(this.env.OWNER_ID||'') && (await this.state.storage.get(testerKey(uid)))!==true;
       payload.user.guest=guest;
+      if(payload.kind==='support' && payload.action!=='send')return Response.json({ok:false,error:'طلب غير معروف'},{status:400});
+      if(payload.kind==='support' && payload.action==='send'){
+        const demo=this.env.DEPLOYMENT_ENV==='test'||this.env.PREVIEW_MODE==='true';
+        const result=await sendWhoKnowsSupport(this.state.storage,payload.user,payload.body,async text=>{
+          const bot=await this.getBot();return !!(await bot.sendMessage(OWNER_ONLY_ID,text,undefined,'',6000))?.ok;
+        },demo);
+        return Response.json(result.data,{status:result.status,headers:{'Cache-Control':'no-store'}});
+      }
       const guestAllowed=payload.kind==='profile'?['questions','view','submit','account','accountName'].includes(payload.action):payload.kind==='challenge'?['view','answer','submit'].includes(payload.action):['invite','join','view','own','guess'].includes(payload.action);
       if(guest&&!guestAllowed)return Response.json({ok:false,error:'هذا القسم خاص بصاحب بوت التجربة'},{status:403});
       if(guest && payload.kind==='profile' && ['account','accountName'].includes(payload.action) && !await this.state.storage.get(guestKey(uid))) return Response.json({ok:false,error:'افتح رابط الدعوة أول.'},{status:403});
@@ -775,8 +784,8 @@ export default {
       const user=await verifyTelegramWebAppInitData(authorization.startsWith('tma ')?authorization.slice(4):'',String(env.TELEGRAM_BOT_TOKEN||''));
       if(!user) return Response.json({error:'unauthorized'},{status:401,headers:{'Cache-Control':'no-store'}});
       let body:any; try { const raw=await request.text(); if(raw.length>16384) return Response.json({error:'request too large'},{status:413}); body=JSON.parse(raw); } catch {return Response.json({error:'invalid JSON'},{status:400});}
-      if(!body || typeof body!=='object' || Array.isArray(body) || !['profile','duel','challenge'].includes(body.kind) || typeof body.action!=='string') return Response.json({error:'invalid request'},{status:400});
-      try {return await stub.fetch('https://bot.internal/who-knows-action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user:{id:user.id},kind:body.kind,action:body.action,body:body.body})});}
+      if(!body || typeof body!=='object' || Array.isArray(body) || !['profile','duel','challenge','support'].includes(body.kind) || typeof body.action!=='string') return Response.json({error:'invalid request'},{status:400});
+      try {return await stub.fetch('https://bot.internal/who-knows-action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user:{id:user.id,name:user.name,username:user.username},kind:body.kind,action:body.action,body:body.body})});}
       catch(error) {logRuntimeFailure('WHO_KNOWS_FAILED',error,env);return Response.json({error:'تعذّر الاتصال، حاول مجددًا'},{status:503});}
     }
     if (requestUrl.pathname === '/api/study') {

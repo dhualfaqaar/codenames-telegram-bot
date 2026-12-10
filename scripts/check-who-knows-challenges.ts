@@ -14,6 +14,8 @@ const before:any=await s.handle(friend,'view',{id});assert.deepEqual(before.data
 await s.handle(owner,'save',{mode:'personal',id:ids[0],value:5});const after:any=await s.handle(friend,'view',{id});assert.deepEqual(after.data.challenge.questions,before.data.challenge.questions);
 const result:any=await s.handle(friend,'submit',{id,name:'صديق',answers:[1,0,3]});assert.equal(result.data.score,2);assert.equal(result.data.total,3);assert(!JSON.stringify(result.data).includes('mistakes'));
 const replay:any=await s.handle(friend,'submit',{id,name:'صديق',answers:[0,0,0]});assert.equal(replay.data.score,2);assert.equal(replay.data.alreadyCompleted,true);
+const ownActivity:any=await s.handle(friend,'activity');assert.equal(ownActivity.data.completed,1);assert.equal(ownActivity.data.recent.length,1);assert(!JSON.stringify(ownActivity.data).includes('mistakes'));assert.equal((await s.handle(stranger,'activity') as any).data.completed,0);
+
 const ownerHistory:any=await s.handle(owner,'history');assert.equal(ownerHistory.data.results.length,1);assert.equal(ownerHistory.data.results[0].mistakes.length,1);assert.equal((await s.handle(stranger,'history') as any).data.results.length,0);
 let delivered:any;await p.notifyResult(id,friend.id,async(o,m)=>{delivered={o,m};return true});assert.equal(delivered.o,owner.id);assert(delivered.m.includes('الأسئلة اللي غلط'));assert(delivered.m.includes('جوابك:'));let count=0;await p.notifyResult(id,friend.id,async()=>{count++;return true});assert.equal(count,0);
 const random:any=await create({mode:'personal',method:'auto',count:10});assert.equal((await s.handle(friend,'view',{id:random.data.id}) as any).data.challenge.questions.length,10);

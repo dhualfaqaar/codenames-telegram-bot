@@ -10,6 +10,8 @@ const key=(id:string)=>`wkchallenge:item:${id}`;
 const resultKey=(id:string,uid:string)=>`wkchallenge:result:${id}:${uid}`;
 const progressKey=(id:string,uid:string)=>`wkchallenge:progress:${id}:${uid}`;
 const historyKey=(uid:string)=>`wkchallenge:history:${uid}`;
+const activityKey=(uid:string)=>`wkchallenge:activity:${uid}`;
+type Activity={completed:number;recent:Array<{mode:Mode;at:number;score:number;total:number}>};
 // One bounded, owner-scoped draft; confirmation publishes exactly this snapshot.
 const previewKey=(uid:string)=>`wkchallenge:preview:${uid}`;
 const ok=(data:object)=>({status:200,data:{ok:true,...data}});
@@ -113,6 +115,7 @@ export class WhoKnowsChallenges {
     return ok({id:draft.id,count:draft.items.length,mode:draft.mode});
    });
   }
+  if(action==='activity'){const a=await this.storage.get<Activity>(activityKey(uid));return ok({completed:a?.completed||0,recent:a?.recent||[]});}
   if(action==='history'){const refs=await this.storage.get<Array<{id:string;uid:string}>>(historyKey(uid))||[];const results:Result[]=[];for(const ref of refs.slice(-50).reverse()){const r=await this.storage.get<Result>(resultKey(ref.id,ref.uid));if(r)results.push(r);}return ok({results});}
   const id=body.id;if(!validId(id))return err(400,'رابط الاختبار مو صحيح.');
   if(action==='view'){
@@ -135,6 +138,7 @@ export class WhoKnowsChallenges {
    const a=await getAccount(tx,uid),name=a?.name||clean(body.name,40);if(!name)return err(400,'اكتب اسمك أول.');const result:Result={name,score,total:c.items.length,mode:c.mode,at:Date.now(),mistakes};
    const history=await tx.get<Array<{id:string;uid:string}>>(historyKey(c.owner))||[];if(history.length>=10000)return err(429,'وصلنا حد النتائج.');history.push({id,uid});
    const rows=mistakes.map((m,i)=>`${i+1}. ${m.question}\nاختار: ${m.guess}\nجوابك: ${m.correct}`).join('\n\n');const summary=`📊 ${name} جاوب على رابطك\nالنتيجة: ${score}/${c.items.length}\n\n${rows?`الأسئلة اللي غلط بيها:\n${rows}`:'جاوب كلهن صح.'}`;const message=summary.length>3800?summary.slice(0,3700)+'\n\nبقية التفاصيل بإحصائياتك.':summary;
+   const activity=await tx.get<Activity>(activityKey(uid))||{completed:0,recent:[]};activity.completed++;activity.recent.unshift({mode:c.mode,at:result.at,score,total:c.items.length});activity.recent=activity.recent.slice(0,20);await tx.put(activityKey(uid),activity);
    await tx.put(resultKey(id,uid),result);await tx.put(progressKey(id,uid),null);await tx.put(historyKey(c.owner),history);await tx.put(noticeKey(id,uid),{owner:c.owner,message,attempts:0});return ok({score,total:c.items.length,alreadyCompleted:false});
   });
   return err(400,'ما عرفت الطلب.');

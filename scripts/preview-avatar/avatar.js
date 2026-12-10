@@ -11,7 +11,9 @@ const key = /^\d{1,20}$/.test(telegramId)?'who-knows-avatar-test-v2:'+telegramId
 const defaults = {name:'',gender:'',hair:'short',face:'smile',outfit:'sweater',hat:'none',glasses:'none',skin:'#c99670',hairColor:'#553932',clothingColor:'#e8dfca'};
 let state = {...defaults};
 try { Object.assign(state,JSON.parse(localStorage.getItem(key)||'{}')); } catch (_) {}
-let selectedCategory='hair', cleanup=()=>{};
+let selectedCategory='hair', cleanup=()=>{}, activityCount=null;
+const rewards={crown:1,star:3,backpack:5};
+const unlocked=value=>!rewards[value]||(activityCount!==null&&activityCount>=rewards[value]);
 const save=()=>{try{localStorage.setItem(key,JSON.stringify(state))}catch(_){}};
 const categories=[['hair','الشعر','✂'],['face','الوجه','☺'],['outfit','الملابس','♧'],['hat','القبعات','♢'],['glasses','النظارات','◎'],['colors','الألوان','◉']];
 const choices={hair:[['short','قصير','◒'],['straight','ستريت','◠'],['curly','كيرلي','✿'],['wolf','وولف كت','✦']],face:[['smile','ابتسامة','☺'],['happy','فرحان','◡'],['calm','هادئ','•ᴗ•']],outfit:[['sweater','كنزة','♧'],['hoodie','هودي','♧'],['winter','شتوي','❄'],['shirt','تيشيرت','◫']],hat:[['none','بدون','—'],['cap','كاب','⌒'],['beanie','طاقية','◓']],glasses:[['none','بدون','—'],['round','دائرية','◎'],['square','مربعة','▣']]};
@@ -40,17 +42,30 @@ function profile(){
  if(!state.name||!state.gender){start();return}
  api.clear();document.body.classList.add('avatar-page');
  app.innerHTML=`<section class="room-screen" aria-label="غرفة شخصيتك"><div class="room-background-fill"></div><div class="room-background"></div><div class="room-vignette"></div><div class="room-shadow" aria-hidden="true"></div><div class="room-character avatar-canvas" role="img" aria-label="شخصيتك داخل الغرفة، اسحب لتدويرها"></div><div class="room-tools"><button type="button" class="room-tool customize" aria-label="تخصيص الشخصية" aria-expanded="false"><span>✦</span><small>تخصيص</small></button></div><section class="room-drawer" aria-label="إكسسوارات الشخصية" hidden><div class="drawer-heading"><div><small>لمستك الخاصة</small><h2>إكسسواراتي</h2></div><button type="button" class="drawer-close" aria-label="إغلاق">×</button></div><div class="drawer-tabs" role="tablist"></div><div class="drawer-options"></div><div class="drawer-note">الإكسسوارات تضاف فوق الشخصية · تنحفظ بهالمتصفح فقط</div></section></section>`;
- const roomArt=state.gender==='girl'?window.__previewAvatarArt.roomGirl:window.__previewAvatarArt.roomBoy;app.querySelectorAll('.room-background,.room-background-fill').forEach(el=>{el.style.backgroundImage=`url("${roomArt}")`});
+ const roomArt=(state.room||state.gender)==='girl'?window.__previewAvatarArt.roomGirl:window.__previewAvatarArt.roomBoy;app.querySelectorAll('.room-background,.room-background-fill').forEach(el=>{el.style.backgroundImage=`url("${roomArt}")`});
  const panel=app.querySelector('.room-drawer'), toggle=app.querySelector('.customize');
  const setPanel=show=>{panel.hidden=!show;toggle.setAttribute('aria-expanded',String(show));};
  toggle.onclick=()=>setPanel(panel.hidden);app.querySelector('.drawer-close').onclick=()=>setPanel(false);
  let model;try{model=createAvatar(app.querySelector('.room-character'));cleanup=model.dispose;}catch(err){app.querySelector('.room-character').textContent='تعذّر عرض الشخصية بهذا المتصفح.';console.error(err);model={update(){}}}
- const accessoryChoices={glasses:[['none','بدون','—'],['round','دائرية','◎'],['square','مربعة','▣'],['sun','شمسية','◉']],hat:[['none','بدون','—'],['beanie','طاقية','◒'],['cap','كاب','⌒'],['bucket','قبعة','◠']],neck:[['none','بدون','—'],['scarf','وشاح','〰'],['necklace','قلادة','♧']],bag:[['none','بدون','—'],['crossbody','حقيبة','▣']]};
- const tabs=[['glasses','نظارات','◎'],['hat','قبعات','♧'],['neck','الرقبة','♡'],['bag','حقائب','▣']];let current='glasses';
+ const accessoryChoices={
+  glasses:[['none','بدون','—'],['round','دائرية','◎'],['square','مربعة','▣'],['sun','شمسية','◉']],
+  hat:[['none','بدون','—'],['beanie','طاقية','◒'],['cap','كاب','⌒'],['bucket','قبعة','◠'],['headphones','سماعات','♫'],['crown','تاج','♕']],
+  hairpin:[['none','بدون','—'],['bow','ربطة','🎀'],['clip','مشبك','✿'],['star','نجمة','★']],
+  neck:[['none','بدون','—'],['scarf','وشاح','〰'],['necklace','قلادة','♧'],['bowtie','بابيون','⋈']],
+  wrist:[['none','بدون','—'],['watch','ساعة','◷'],['bracelet','سوار','◌']],
+  bag:[['none','بدون','—'],['crossbody','حقيبة','▣'],['backpack','حقيبة ظهر','▤']]
+ };
+ const tabs=[['glasses','نظارات','◎'],['hat','قبعات','♧'],['hairpin','زينة','✿'],['neck','الرقبة','♡'],['wrist','اليد','◷'],['bag','حقائب','▣']];let current='glasses';
  if(!state.accessories||typeof state.accessories!=='object')state.accessories={};
- function draw(){const tabHost=app.querySelector('.drawer-tabs');tabHost.innerHTML='';for(const [id,label,ico] of tabs){const b=document.createElement('button');b.type='button';b.className='drawer-tab'+(id===current?' selected':'');b.setAttribute('role','tab');b.setAttribute('aria-selected',String(id===current));b.innerHTML=`<span>${ico}</span><small>${label}</small>`;b.onclick=()=>{current=id;draw()};tabHost.append(b)}const options=app.querySelector('.drawer-options');options.innerHTML='';for(const [value,label,ico] of accessoryChoices[current]){const b=document.createElement('button');b.type='button';b.className='drawer-option'+((state.accessories[current]||'none')===value?' selected':'');b.setAttribute('aria-pressed',String((state.accessories[current]||'none')===value));b.innerHTML=`<span>${ico}</span><small>${label}</small>`;b.onclick=()=>{state.accessories[current]=value;save();model.update();draw()};options.append(b)}}draw();
+ function draw(){if(!panel.isConnected)return;const tabHost=app.querySelector('.drawer-tabs');tabHost.innerHTML='';for(const [id,label,ico] of tabs){const b=document.createElement('button');b.type='button';b.className='drawer-tab'+(id===current?' selected':'');b.setAttribute('role','tab');b.setAttribute('aria-selected',String(id===current));b.innerHTML=`<span>${ico}</span><small>${label}</small>`;b.onclick=()=>{current=id;draw()};tabHost.append(b)}const options=app.querySelector('.drawer-options');options.innerHTML='';const priority=state.gender==='girl'?['bow','clip','necklace','bracelet','crossbody','beanie']:['cap','headphones','bowtie','watch','backpack'];const sorted=[...accessoryChoices[current]].sort((a,b)=>a[0]==='none'?-1:b[0]==='none'?1:Number(priority.includes(b[0]))-Number(priority.includes(a[0])));for(const [value,label,ico] of sorted){const locked=!unlocked(value),b=document.createElement('button');b.type='button';b.className='drawer-option'+((state.accessories[current]||'none')===value&&!locked?' selected':'');b.setAttribute('aria-pressed',String((state.accessories[current]||'none')===value&&!locked));b.innerHTML=`<span>${ico}</span><small>${label}</small>${locked?`<em>🔒 ${rewards[value]} ألعاب</em>`:''}`;b.onclick=()=>{if(locked){app.querySelector('.drawer-note').textContent=activityCount===null?'المكافآت تحتاج اتصال حتى نتحقق من نشاطك.':`كمّل ${rewards[value]} تحديات لفتح ${label} · تقدّمك ${activityCount}/${rewards[value]}`;return}state.accessories[current]=value;save();model.update();draw()};options.append(b)}}draw();
+ api.api('challenge','activity').then(data=>{if(!panel.isConnected)return;activityCount=data.completed;model.update();draw()}).catch(()=>{activityCount=null;draw()});
 }
-function settings(){cleanup();cleanup=()=>{};api.clear();document.body.classList.add('avatar-page');app.innerHTML=`<section class="avatar-intro"><div class="section-label">✦ &nbsp; مساحتك</div><h1>الإعدادات</h1><p>كل شي يخصّ حسابك بمكان واحد.</p></section><section class="settings-card"><div class="settings-head">حسابك وتجربتك <span>✧</span></div><button class="settings-row" data-action="stats"><span class="setting-icon">▥</span><span><b>إحصائياتي</b><small>نتائج روابطك ومشاركاتك</small></span><i>←</i></button><button class="settings-row" data-action="profile"><span class="setting-icon">☺</span><span><b>اسمي وشخصيتي</b><small>غيّر تفاصيل ملفك</small></span><i>←</i></button><div class="setting-info"><span>♡</span><p><b>خصوصيتك تهمّنا</b><br>تفاصيل نتائج روابطك تبقى إلك وحدك.</p></div></section><div class="preview-note bottom-note">نسخة معاينة · إعدادات إضافية نختارها سوا لاحقاً</div>`;app.querySelector('[data-action=stats]').onclick=async()=>{try{await api.accountStats()}catch(err){alert(err?.message||'تعذّر فتح الإحصائيات.')}};app.querySelector('[data-action=profile]').onclick=()=>{active('profile');start()};}
+function settings(){cleanup();cleanup=()=>{};api.clear();document.body.classList.add('avatar-page');app.innerHTML=`<section class="avatar-intro"><div class="section-label">✦ &nbsp; مساحتك</div><h1>الإعدادات</h1><p>كل شي يخصّ حسابك بمكان واحد.</p></section><section class="settings-card"><div class="settings-head">حسابك وتجربتك <span>✧</span></div><button class="settings-row" data-action="room"><span class="setting-icon">⌂</span><span><b>خلفية غرفتي</b><small>اختار الغرفة اللي تعجبك</small></span><i>←</i></button><button class="settings-row" data-action="activity"><span class="setting-icon">✦</span><span><b>نشاطي ومكافآتي</b><small>تحدياتك وتقدّمك</small></span><i>←</i></button><button class="settings-row" data-action="stats"><span class="setting-icon">▥</span><span><b>إحصائياتي</b><small>نتائج روابطك ومشاركاتك</small></span><i>←</i></button><button class="settings-row" data-action="profile"><span class="setting-icon">☺</span><span><b>اسمي وشخصيتي</b><small>غيّر تفاصيل ملفك</small></span><i>←</i></button><button class="settings-row" data-action="help"><span class="setting-icon">؟</span><span><b>المساعدة</b><small>اكتب رسالة لصاحب البوت</small></span><i>←</i></button><div class="setting-info"><span>♡</span><p><b>خصوصيتك تهمّنا</b><br>تفاصيل نتائج روابطك تبقى إلك وحدك.</p></div></section>`;app.querySelector('[data-action=stats]').onclick=async()=>{try{await api.accountStats()}catch(err){alert(err?.message||'تعذّر فتح الإحصائيات.')}};app.querySelector('[data-action=profile]').onclick=()=>{active('profile');start()};app.querySelector('[data-action=room]').onclick=roomSettings;app.querySelector('[data-action=activity]').onclick=activitySettings;app.querySelector('[data-action=help]').onclick=helpSettings;}
+function settingsPage(title,desc){api.clear();document.body.classList.add('avatar-page');app.innerHTML=`<section class="avatar-intro"><button class="back-link" type="button">← الإعدادات</button><h1></h1><p></p></section><section class="settings-card sub-settings"></section>`;app.querySelector('h1').textContent=title;app.querySelector('.avatar-intro p').textContent=desc;app.querySelector('.back-link').onclick=settings;return app.querySelector('.sub-settings');}
+function roomSettings(){const card=settingsPage('خلفية غرفتي','اختار أي غرفة، بغض النظر عن شخصيتك.');const grid=document.createElement('div');grid.className='room-picker';for(const [id,label,art] of [['boy','الغرفة الرياضية',window.__previewAvatarArt.roomBoy],['girl','الغرفة الهادئة',window.__previewAvatarArt.roomGirl]]){const b=document.createElement('button');b.type='button';b.className='room-choice'+((state.room||state.gender||'boy')===id?' chosen':'');b.setAttribute('aria-pressed',String((state.room||state.gender||'boy')===id));const img=document.createElement('img');img.src=art;img.alt='';const text=document.createElement('b');text.textContent=label;b.append(img,text);b.onclick=()=>{state.room=id;save();roomSettings()};grid.append(b)}card.append(grid);const note=document.createElement('p');note.className='settings-hint';note.textContent='الاختيار ينحفظ بهذا المتصفح فقط.';card.append(note)}
+async function activitySettings(){const card=settingsPage('نشاطي ومكافآتي','تقدّمك بتحديات منو يعرفني أكثر.');card.textContent='دا نحمّل نشاطك...';try{const data=await api.api('challenge','activity');if(!card.isConnected)return;activityCount=data.completed;card.innerHTML=`<div class="activity-total"><b></b><span>تحديات مكتملة</span></div><p class="settings-hint">نحسب التحديات المكتملة من تفعيل هالميزة؛ المحاولات القديمة ما تنضاف تلقائياً.</p><h2>مكافآتي</h2><div class="reward-list"></div><h2>آخر نشاط</h2><div class="activity-list"></div>`;card.querySelector('.activity-total b').textContent=String(data.completed);const list=card.querySelector('.reward-list');for(const [label,count] of [['تاج',1],['نجمة',3],['حقيبة ظهر',5]]){const row=document.createElement('p');row.textContent=(data.completed>=count?'✦ مفتوحة':'🔒 مقفولة')+' · '+label+' — '+Math.min(data.completed,count)+' / '+count;list.append(row)}const recent=card.querySelector('.activity-list');if(!data.recent.length)recent.textContent='بعد ماكو تحديات مكتملة.';else for(const item of data.recent){const row=document.createElement('p');const modes={personal:'منو يعرفني',rank:'رتّب',truth:'صدق وكذبة'};row.textContent=`${modes[item.mode]||'تحدي'} · ${item.score}/${item.total} · ${new Date(item.at).toLocaleDateString('ar-IQ')}`;recent.append(row)}}catch(e){if(card.isConnected)card.textContent=e?.message||'تعذّر تحميل النشاط.'}}
+function helpSettings(){const card=settingsPage('المساعدة','رسالتك خاصة وتوصل لصاحب البوت فقط.');card.innerHTML=`<p class="settings-hint">راح نرسل اسمك ويوزرك من تيليگرام مع الرسالة. في بوت التيست الإرسال محاكاة فقط.</p><label for="support-message">شنو تحب تكول؟</label><textarea id="support-message" maxlength="1200" rows="6" placeholder="اكتب رسالتك هنا..."></textarea><button class="support-send" type="button">إرسال الرسالة</button><p class="support-status" role="status"></p>`;const button=card.querySelector('.support-send'),input=card.querySelector('textarea'),status=card.querySelector('.support-status');button.onclick=async()=>{const message=input.value.trim();if(!message){status.textContent='اكتب رسالتك أول.';return}button.disabled=true;status.textContent='دا نرسل...';try{const result=await api.api('support','send',{message});status.textContent=result.demo?'هاي تجربة فقط؛ ما انرسلت أي رسالة.':'تم إرسال رسالتك لصاحب البوت.';if(!result.demo)input.value=''}catch(e){status.textContent=e?.message||'تعذّر إرسال الرسالة.'}finally{button.disabled=false}}}
+
 function createAvatar(holder){
  const scene=new THREE.Scene(), camera=new THREE.OrthographicCamera(-2,2,2,-2,.1,100);camera.position.set(0,2.5,8);camera.lookAt(0,1.55,0);
  const renderer=new THREE.WebGLRenderer({antialias:true,alpha:true,powerPreference:'high-performance'});renderer.localClippingEnabled=true;renderer.setPixelRatio(Math.min(devicePixelRatio||1,2));renderer.setClearColor(0,0);renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.05;holder.append(renderer.domElement);renderer.domElement.style.touchAction='none';
@@ -83,8 +98,8 @@ function createAvatar(holder){
   while(accessories.children.length){const c=accessories.children[0];accessories.remove(c);disposeTree(c)}
   if(!bodyModel){requestRender();return}
   const previousRotation=avatar.rotation.y;avatar.rotation.y=0;avatar.updateMatrixWorld(true);
-  const a=state.accessories||{},female=state.gender==='girl';
-  const wearingHat=Boolean(a.hat&&a.hat!=='none');if(wearingHat!==maskedHat){for(const material of bodyMaterials){material.clippingPlanes=wearingHat?[hatClip]:[];material.needsUpdate=true}maskedHat=wearingHat;}
+  const saved=state.accessories||{},a=Object.fromEntries(Object.entries(saved).map(([key,value])=>[key,unlocked(value)?value:'none'])),female=state.gender==='girl';
+  const wearingHat=['beanie','cap','bucket'].includes(a.hat);if(wearingHat!==maskedHat){for(const material of bodyMaterials){material.clippingPlanes=wearingHat?[hatClip]:[];material.needsUpdate=true}maskedHat=wearingHat;}
   const mat=(color,roughness=.5,metalness=0)=>new THREE.MeshStandardMaterial({color,roughness,metalness});
   const mesh=(geo,material,x,y,z)=>{const m=new THREE.Mesh(geo,material);m.position.set(x,y,z);accessories.add(m);return m};
   const sphere=(color,x,y,z,sx,sy,sz,rough=.45,metal=0)=>{const m=mesh(new THREE.SphereGeometry(1,40,24),mat(color,rough,metal),x,y,z);m.scale.set(sx,sy,sz);return m};
@@ -106,7 +121,7 @@ function createAvatar(holder){
    fittedLine([[-.063,eyeY],[-.035,eyeY+.018],[0,eyeY+.028],[.035,eyeY+.018],[.063,eyeY]],frameColor,.012,.3,.035);
   }
   // A continuous cloth crown and stitched rims follow the head silhouette.
-  if(a.hat&&a.hat!=='none'){
+  if(['beanie','cap','bucket'].includes(a.hat)){
    const headZ=female?.03:0,rx=female?.57:.54,rz=female?.55:.52,baseY=2.82;
    const fabricCanvas=document.createElement('canvas');fabricCanvas.width=fabricCanvas.height=128;const fc=fabricCanvas.getContext('2d');fc.fillStyle='#eeeeee';fc.fillRect(0,0,128,128);for(let i=0;i<128;i+=3){fc.strokeStyle=i%2?'#e1e1e1':'#fafafa';fc.lineWidth=1;fc.beginPath();fc.moveTo(i,0);fc.lineTo(i,128);fc.stroke();}for(let i=0;i<128;i+=4){fc.strokeStyle='#e4e4e4';fc.beginPath();fc.moveTo(0,i);fc.lineTo(128,i);fc.stroke();}const fabric=new THREE.CanvasTexture(fabricCanvas);fabric.wrapS=fabric.wrapT=THREE.RepeatWrapping;fabric.repeat.set(3,2);fabric.colorSpace=THREE.SRGBColorSpace;
    const cloth=color=>new THREE.MeshStandardMaterial({color,map:fabric,bumpMap:fabric,bumpScale:.004,roughness:.96});
@@ -126,6 +141,23 @@ function createAvatar(holder){
     const stitch=[];for(let i=0;i<64;i++){const t=i*Math.PI*2/64;stitch.push([Math.cos(t)*.56,2.85,headZ+Math.sin(t)*.56*rz/rx])}line(stitch,'#e3cfb0',.003,0,true);
    }
   }
+  if(a.hat==='headphones'){
+   // Cushioned ear cups sample each side of the actual head/hair.
+   const y=female?2.53:2.43,earZ=female?.04:.03,rx=female?.58:.54;
+   const arch=[];for(let i=0;i<=20;i++){const t=Math.PI*i/20;arch.push([Math.cos(t)*rx,y+Math.sin(t)*(female?.68:.73),earZ])}line(arch,'#6e5c78',.035);
+   for(const side of [-1,1]){const x=(sideSurface(side,y,earZ)??side*rx)+side*.025;const pad=sphere('#50475a',x,y,earZ,.075,.145,.13,.8);const cup=sphere('#b9a0b6',x+side*.035,y,earZ,.06,.125,.11,.55);cup.rotation.z=side*.06;}
+  }else if(a.hat==='crown'){
+   const y=3.08,ring=mesh(new THREE.CylinderGeometry(.27,.29,.09,48,1,true),mat('#d7b773',.35,.55),0,y,0);ring.scale.z=.94;
+   const vertices=[],indices=[];for(let i=0;i<=28;i++){const t=i*Math.PI*2/28,x=Math.sin(t)*.27,z=Math.cos(t)*.255,top=i%4===2?y+.20:y+.045;vertices.push(x,y+.025,z,x,top,z);if(i<28){const n=i*2;indices.push(n,n+1,n+2,n+1,n+3,n+2)}}const teeth=new THREE.BufferGeometry();teeth.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));teeth.setIndex(indices);teeth.computeVertexNormals();const gold=mat('#e5c883',.3,.55);gold.side=THREE.DoubleSide;mesh(teeth,gold,0,0,0);
+   for(let i=0;i<7;i++){const t=(i*4+2)*Math.PI*2/28;sphere('#d39bae',Math.sin(t)*.27,y+.20,Math.cos(t)*.255,.017,.017,.017,.3,.2)}
+  }
+  if(a.hairpin&&a.hairpin!=='none'){
+   const x=female?-.35:-.30,y=female?2.80:2.75,z=(frontSurface(x,y)??.4)+.045;
+   if(a.hairpin==='bow'){
+    const l=sphere('#cc8e9f',x-.07,y,z,.075,.052,.023,.75);l.rotation.z=-.35;const r=sphere('#cc8e9f',x+.07,y,z,.075,.052,.023,.75);r.rotation.z=.35;sphere('#e1b1bc',x,y,z+.02,.028,.032,.018,.7);
+   }else if(a.hairpin==='clip'){const clip=mesh(new THREE.CapsuleGeometry(.021,.14,6,16),mat('#d5ae6c',.3,.6),x,y,z);clip.rotation.z=-1.05;}
+   else if(a.hairpin==='star'){const shape=new THREE.Shape();for(let i=0;i<10;i++){const t=Math.PI/2+i*Math.PI/5,r=i%2?.035:.075,px=Math.cos(t)*r,py=Math.sin(t)*r;i?shape.lineTo(px,py):shape.moveTo(px,py)}shape.closePath();mesh(new THREE.ExtrudeGeometry(shape,{depth:.014,bevelEnabled:true,bevelSize:.004,bevelThickness:.004,bevelSegments:2}),mat('#e6c778',.32,.5),x,y,z)}
+  }
   if(a.neck==='scarf'){
    const color='#a97081',trim='#d5adba',y=female?1.96:1.84;
    const collar=[];for(let i=0;i<48;i++){const t=i*Math.PI*2/48,x=Math.cos(t)*(female?.25:.30),z=Math.sin(t)*(female?.18:.22);collar.push([x,y,z])}line(collar,color,.055,0,true);
@@ -136,6 +168,21 @@ function createAvatar(holder){
   }else if(a.neck==='necklace'){
    const points=[];for(let i=0;i<=16;i++){const x=-.25+i*.5/16,y=1.86-.25*(1-Math.pow(x/.25,2));points.push([x,y])}fittedLine(points,'#d2ad6e',.008,.65,.022);
    const z=(frontSurface(0,1.59)??.33)+.035;sphere('#e6c98c',0,1.59,z,.032,.045,.014,.26,.65);
+  }
+  if(a.neck==='bowtie'){
+   const y=female?1.95:1.84,z=(frontSurface(0,y)??.32)+.04;
+   const left=sphere('#86687f',-.066,y,z,.077,.048,.025,.7);left.rotation.z=.2;const right=sphere('#86687f',.066,y,z,.077,.048,.025,.7);right.rotation.z=-.2;sphere('#bf9bab',0,y,z+.022,.026,.03,.017,.6);
+  }
+  if(a.wrist&&a.wrist!=='none'){
+   const x=female?-.55:-.52,y=female?1.18:1.00,front=frontSurface(x,y),back=backSurface(x,y),z=front!==null&&back!==null?(front+back)/2:0,depth=front!==null&&back!==null?Math.max(.08,(front-back)/2+.018):.10;
+   const ring=mesh(new THREE.TorusGeometry(1,.16,12,48),mat(a.wrist==='watch'?'#786071':'#d3ac70',.45,.35),x,y,z);ring.rotation.x=Math.PI/2;ring.scale.set(.09,depth,.08);
+   if(a.wrist==='watch'){const faceZ=(front??.1)+.03;sphere('#a88796',x,y,faceZ,.062,.065,.018,.4,.3);sphere('#f2e6de',x,y,faceZ+.014,.047,.05,.01,.45);line([[x,y,faceZ+.026],[x,y+.025,faceZ+.026]],'#6b5860',.003);line([[x,y,faceZ+.026],[x+.02,y-.009,faceZ+.026]],'#6b5860',.003)}
+  }
+  if(a.bag==='backpack'){
+   const x=0,y=1.35,z=(backSurface(0,y)??-.3)-.14;
+   const shape=new THREE.Shape();shape.moveTo(-.22,-.32);shape.quadraticCurveTo(-.28,-.32,-.28,-.25);shape.lineTo(-.28,.22);shape.quadraticCurveTo(-.28,.34,-.15,.34);shape.lineTo(.15,.34);shape.quadraticCurveTo(.28,.34,.28,.22);shape.lineTo(.28,-.25);shape.quadraticCurveTo(.28,-.32,.22,-.32);shape.closePath();mesh(new THREE.ExtrudeGeometry(shape,{depth:.16,bevelEnabled:true,bevelSize:.025,bevelThickness:.015,bevelSegments:3,curveSegments:8}),mat('#a98194',.83),x,y,z);
+   const pocket=sphere('#c5a2ad',x,y-.12,z-.025,.21,.14,.035,.8);line([[-.17,y-.09,z-.06],[0,y-.11,z-.065],[.17,y-.09,z-.06]],'#e6d2cf',.005);
+   for(const side of [-1,1]){const pts=[];for(let i=0;i<=12;i++){const t=i/12,xx=side*(.25+.02*t),yy=1.83-t*.53;pts.push([xx,yy,(frontSurface(xx,yy)??.28)+.014])}line(pts,'#8c6c80',.020);const topX=side*.25,front=frontSurface(topX,1.83)??.28,back=backSurface(topX,1.83)??-.25;line([[topX,1.83,front+.015],[topX,1.85,front*.5],[topX,1.86,0],[topX,1.85,back*.5],[topX,1.83,back-.015],[side*.22,1.65,z+.08]],'#8c6c80',.020);}
   }
   if(a.bag==='crossbody'){
    const start=[-.29,1.83],end=[.32,1.10],points=[];for(let i=0;i<=20;i++){const t=i/20;points.push([start[0]+(end[0]-start[0])*t,start[1]+(end[1]-start[1])*t])}fittedLine(points,'#9a6d59',.020,0,.031);
