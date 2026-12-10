@@ -473,7 +473,7 @@ export class BotState {
       const payload = await request.json() as { user: {id: string;guest?:boolean}; action: string; body: unknown; kind: string };
       const uid=String(payload.user.id),guest=this.env.DEPLOYMENT_ENV==='test' && uid!==String(this.env.OWNER_ID||'') && (await this.state.storage.get(testerKey(uid)))!==true;
       payload.user.guest=guest;
-      const guestAllowed=payload.kind==='profile'?['questions','view','submit','account','accountName'].includes(payload.action):payload.kind==='challenge'?['view','submit'].includes(payload.action):['invite','join','view','own','guess'].includes(payload.action);
+      const guestAllowed=payload.kind==='profile'?['questions','view','submit','account','accountName'].includes(payload.action):payload.kind==='challenge'?['view','answer','submit'].includes(payload.action):['invite','join','view','own','guess'].includes(payload.action);
       if(guest&&!guestAllowed)return Response.json({ok:false,error:'هذا القسم خاص بصاحب بوت التجربة'},{status:403});
       if(guest && payload.kind==='profile' && ['account','accountName'].includes(payload.action) && !await this.state.storage.get(guestKey(uid))) return Response.json({ok:false,error:'افتح رابط الدعوة أول.'},{status:403});
       const service = payload.kind === 'duel' ? this.whoKnowsDuels : payload.kind==='challenge'?this.whoKnowsChallenges:this.whoKnowsProfiles;
@@ -633,7 +633,7 @@ export class BotState {
       }
     }
 
-    if (!this.nativeWhoKnows) this.nativeWhoKnows = new WhoKnowsNative(this.state.storage, this.whoKnowsProfiles, this.whoKnowsDuels, bot, String(this.env.OWNER_ID || ''), this.env.DEPLOYMENT_ENV === 'test' && this.env.PREVIEW_MODE !== 'true',async uid => (await this.state.storage.get(testerKey(uid)))===true);
+    if (!this.nativeWhoKnows) this.nativeWhoKnows = new WhoKnowsNative(this.state.storage, this.whoKnowsProfiles, this.whoKnowsDuels, bot, String(this.env.OWNER_ID || ''), this.env.DEPLOYMENT_ENV === 'test' && this.env.PREVIEW_MODE !== 'true',async uid => (await this.state.storage.get(testerKey(uid)))===true,new URL('/who-knows',this.env.WEBHOOK_URL || DEFAULT_WEBHOOK_URL).toString());
     if (await this.nativeWhoKnows.handle(update)) return new Response('ok');
 
     // The test owner controls the bot. A guest may only open an explicitly
@@ -671,6 +671,9 @@ export default {
       const page=await env.ASSETS.fetch(new Request(new URL('/who-knows-app', request.url),request));
       const headers=new Headers(page.headers);headers.set('Cache-Control','no-store');headers.set('X-Content-Type-Options','nosniff');
       return new Response(page.body,{status:page.status,headers});
+    }
+    if (requestUrl.pathname === '/assets/who-knows/memory-scrapbook.webp' && (request.method === 'GET' || request.method === 'HEAD')) {
+      return env.ASSETS ? env.ASSETS.fetch(request) : new Response('unavailable', {status:503});
     }
     if ((requestUrl.pathname === '/study' || requestUrl.pathname === '/study/') && request.method === 'GET') {
       if (!env.ASSETS) return new Response('Study assets unavailable', {status:503});

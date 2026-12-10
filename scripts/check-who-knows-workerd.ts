@@ -13,6 +13,7 @@ function auth(id:number){const p=new URLSearchParams({auth_date:String(Math.floo
 async function req(header:string,kind:string,action:string,body:any={}){const r=await mf.dispatchFetch('https://example.test/api/who-knows',{method:'POST',headers:{Authorization:header,'Content-Type':'application/json'},body:JSON.stringify({kind,action,body})});return {status:r.status,data:await r.json() as any};}
 try{
  const page=await mf.dispatchFetch('https://example.test/who-knows');assert.equal(page.status,200);const pageText=await page.text();assert(pageText.includes('منو يعرف الثاني'));
+ assert(pageText.includes('/assets/who-knows/memory-scrapbook.webp'));const bg=await mf.dispatchFetch('https://example.test/assets/who-knows/memory-scrapbook.webp');assert.equal(bg.status,200);assert.match(bg.headers.get('content-type')||'',/^image\/webp/);const bytes=new Uint8Array(await bg.arrayBuffer());assert.equal(new TextDecoder().decode(bytes.slice(0,4)),'RIFF');assert.equal(new TextDecoder().decode(bytes.slice(8,12)),'WEBP');
  assert.equal((await req('tma forged','profile','questions')).status,401);
  const a=auth(123456),b=auth(123457),q=await req(a,'profile','questions');assert(q.data.questions.length>=30);
  const answers=q.data.questions.slice(0,10).map((x:any,i:number)=>({question:x.id,choice:i%6}));

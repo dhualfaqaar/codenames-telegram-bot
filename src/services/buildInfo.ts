@@ -7,13 +7,14 @@
  * القاعدة: كل PR يغيّر `BUILD_TAG`. و`/version` بالبوت و`GET /version`
  * بالـWorker يعرضونه مع وقت أول تشغيل لهذي النسخة.
  */
-export const BUILD_TAG = '2026-10-20-who-knows-answers-test-v139';
+export const BUILD_TAG = '2026-10-20-who-knows-scrapbook-test-v140';
 
 /** بصمة واجهة الألعاب، وليست نقطة دخول Worker مستقلة. */
 export const INTERACTIVE_APP_BUILD = '2026-10-20-study-room-design-v76';
 
 /** ملخّص اللي بهذي النسخة — يظهر بـ /version حتى نتأكد إن الميزة موجودة. */
 export const BUILD_FEATURES: string[] = [
+  'تجربة: واجهة دفتر الذكريات وحفظ تقدّم الضيوف',
   'تجربة: مواصلة الأسئلة بعد التخطي وجواب خاص وأزرار مرتبة',
   'تجربة: الاسم والأقسام وإكمال إجابات الصنف قبل مشاركة الرابط',
   'يوت: ستة اقتراحات يوتيوب فقط وتقارير مرقمة للمالك',

@@ -8,6 +8,7 @@ type Challenge={id:string;owner:string;name:string;mode:Mode;items:Snapshot[];cr
 type Result={name:string;score:number;total:number;mode:Mode;at:number;mistakes:Array<{question:string;guess:string;correct:string}>};
 const key=(id:string)=>`wkchallenge:item:${id}`;
 const resultKey=(id:string,uid:string)=>`wkchallenge:result:${id}:${uid}`;
+const progressKey=(id:string,uid:string)=>`wkchallenge:progress:${id}:${uid}`;
 const historyKey=(uid:string)=>`wkchallenge:history:${uid}`;
 // One bounded, owner-scoped draft; confirmation publishes exactly this snapshot.
 const previewKey=(uid:string)=>`wkchallenge:preview:${uid}`;
@@ -16,6 +17,7 @@ const err=(status:number,error:string)=>({status,data:{ok:false,error}});
 const validId=(value:unknown)=>typeof value==='string'&&/^[A-Z2-9]{16}$/.test(value);
 const clean=(x:unknown,n:number)=>String(x??'').replace(/[\u0000-\u001f\u007f]/g,' ').replace(/\s+/g,' ').trim().slice(0,n);
 const validRank=(v:unknown,count=4):v is number[]=>Array.isArray(v)&&v.length===4&&v.every(x=>Number.isInteger(x)&&x>=0&&x<count)&&new Set(v).size===4;
+const validGuess=(mode:Mode,v:unknown,count:number):v is number|number[]=>mode==='rank'?validRank(v,count):Number.isInteger(v)&&Number(v)>=0&&Number(v)<count;
 const validTruth=(v:any):v is {statements:string[];lie:number}=>!!v&&Array.isArray(v.statements)&&v.statements.length===3&&v.statements.every((x:unknown)=>typeof x==='string'&&clean(x,100)===x&&!!x)&&new Set(v.statements).size===3&&Number.isInteger(v.lie)&&v.lie>=0&&v.lie<3;
 const caps:Record<Mode,number>={personal:30,rank:25,truth:10};
 export const WHO_KNOWS_MINIMUM:Record<Mode,number>={personal:10,rank:5,truth:3};
@@ -115,18 +117,25 @@ export class WhoKnowsChallenges {
   const id=body.id;if(!validId(id))return err(400,'رابط الاختبار مو صحيح.');
   if(action==='view'){
    const c=await this.storage.get<Challenge>(key(id));if(!c)return err(404,'ما لكيت الرابط.');const result=await this.storage.get<Result>(resultKey(id,uid));
-   return ok({challenge:{id:c.id,name:c.name,mode:c.mode,questions:c.items.map(({id,text,choices})=>({id,text,choices}))},isOwner:c.owner===uid,alreadyCompleted:!!result,result:result?{score:result.score,total:result.total}:null});
+   const stored=c.owner!==uid&&!result?await this.storage.get<Array<number|number[]|null>>(progressKey(id,uid)):undefined;
+   const progress=c.items.map((item,i)=>stored&&validGuess(c.mode,stored[i],item.choices.length)?stored[i]:null);
+   return ok({challenge:{id:c.id,name:c.name,mode:c.mode,questions:c.items.map(({id,text,choices})=>({id,text,choices}))},isOwner:c.owner===uid,alreadyCompleted:!!result,result:result?{score:result.score,total:result.total}:null,progress:c.owner!==uid&&!result?progress:undefined});
   }
+  if(action==='answer')return this.storage.transaction(async tx=>{
+   const c=await tx.get<Challenge>(key(id));if(!c)return err(404,'ما لكيت الرابط.');if(c.owner===uid)return err(403,'هذا رابطك.');if(await tx.get<Result>(resultKey(id,uid)))return err(409,'سلّمت أجوبتك من قبل.');
+   const index=body.index;if(!Number.isInteger(index)||index<0||index>=c.items.length||!validGuess(c.mode,body.value,c.items[index].choices.length))return err(400,'الجواب مو صحيح.');
+   const old=await tx.get<Array<number|number[]|null>>(progressKey(id,uid));const answers=c.items.map((item,i)=>old&&validGuess(c.mode,old[i],item.choices.length)?old[i]:null);answers[index]=body.value;await tx.put(progressKey(id,uid),answers);return ok({saved:true});
+  });
   if(action==='submit')return this.storage.transaction(async tx=>{
    const c=await tx.get<Challenge>(key(id));if(!c)return err(404,'ما لكيت الرابط.');if(c.owner===uid)return err(403,'هذا رابطك.');
    const old=await tx.get<Result>(resultKey(id,uid));if(old)return ok({score:old.score,total:old.total,alreadyCompleted:true});
    const answers=body.answers;if(!Array.isArray(answers)||answers.length!==c.items.length)return err(400,'جاوب كل الأسئلة.');
    const mistakes:Result['mistakes']=[];let score=0;
-   for(let i=0;i<c.items.length;i++) {const item=c.items[i],v=answers[i];if(c.mode==='rank'?!validRank(v,item.choices.length):!Number.isInteger(v)||v<0||v>=item.choices.length)return err(400,'الجواب مو صحيح.');const correct=JSON.stringify(v)===JSON.stringify(item.answer);if(correct)score++;else {const render=(x:number|number[])=>Array.isArray(x)?x.map(n=>item.choices[n]).join(' ← '):item.choices[x];mistakes.push({question:item.text,guess:render(v),correct:render(item.answer)});}}
+   for(let i=0;i<c.items.length;i++) {const item=c.items[i],v=answers[i];if(!validGuess(c.mode,v,item.choices.length))return err(400,'الجواب مو صحيح.');const correct=JSON.stringify(v)===JSON.stringify(item.answer);if(correct)score++;else {const render=(x:number|number[])=>Array.isArray(x)?x.map(n=>item.choices[n]).join(' ← '):item.choices[x];mistakes.push({question:item.text,guess:render(v),correct:render(item.answer)});}}
    const a=await getAccount(tx,uid),name=a?.name||clean(body.name,40);if(!name)return err(400,'اكتب اسمك أول.');const result:Result={name,score,total:c.items.length,mode:c.mode,at:Date.now(),mistakes};
    const history=await tx.get<Array<{id:string;uid:string}>>(historyKey(c.owner))||[];if(history.length>=10000)return err(429,'وصلنا حد النتائج.');history.push({id,uid});
    const rows=mistakes.map((m,i)=>`${i+1}. ${m.question}\nاختار: ${m.guess}\nجوابك: ${m.correct}`).join('\n\n');const summary=`📊 ${name} جاوب على رابطك\nالنتيجة: ${score}/${c.items.length}\n\n${rows?`الأسئلة اللي غلط بيها:\n${rows}`:'جاوب كلهن صح.'}`;const message=summary.length>3800?summary.slice(0,3700)+'\n\nبقية التفاصيل بإحصائياتك.':summary;
-   await tx.put(resultKey(id,uid),result);await tx.put(historyKey(c.owner),history);await tx.put(noticeKey(id,uid),{owner:c.owner,message,attempts:0});return ok({score,total:c.items.length,alreadyCompleted:false});
+   await tx.put(resultKey(id,uid),result);await tx.put(progressKey(id,uid),null);await tx.put(historyKey(c.owner),history);await tx.put(noticeKey(id,uid),{owner:c.owner,message,attempts:0});return ok({score,total:c.items.length,alreadyCompleted:false});
   });
   return err(400,'ما عرفت الطلب.');
  }

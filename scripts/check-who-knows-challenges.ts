@@ -53,3 +53,14 @@ for(const mode of ['personal','rank'] as const){
  assert.deepEqual((await s.handle(friend,'view',{id:id2}) as any).data.challenge.questions,visible.data.challenge.questions);
  assert.equal((await s.handle(friend,'submit',{id:id2,answers:[item.answer]}) as any).data.score,1);
 }
+// The same player can resume, while other people never see their answers.
+const resumeChallenge:any=await create({mode:'personal',method:'auto',count:3});const resumeId=resumeChallenge.data.id;
+assert.equal((await s.handle(owner,'answer',{id:resumeId,index:0,value:1})).status,403);
+assert.equal((await s.handle(friend,'answer',{id:resumeId,index:3,value:1})).status,400);
+assert.equal((await s.handle(friend,'answer',{id:resumeId,index:0,value:99})).status,400);
+await Promise.all([s.handle(friend,'answer',{id:resumeId,index:0,value:2}),s.handle(friend,'answer',{id:resumeId,index:2,value:3})]);
+assert.deepEqual((await new WhoKnowsChallenges(storage).handle(friend,'view',{id:resumeId}) as any).data.progress,[2,null,3]);
+assert.deepEqual((await s.handle(stranger,'view',{id:resumeId}) as any).data.progress,[null,null,null]);
+assert.equal((await s.handle(owner,'view',{id:resumeId}) as any).data.progress,undefined);
+assert.equal((await s.handle(friend,'submit',{id:resumeId,answers:[2,0,3]})).status,200);
+assert.equal((await s.handle(friend,'answer',{id:resumeId,index:0,value:1})).status,409);
