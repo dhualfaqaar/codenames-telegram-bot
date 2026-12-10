@@ -7,13 +7,13 @@ const browser=await chromium.launch(options),base=process.env.AVATAR_TEST_URL||'
 try{
  for(const [gender,width,height] of [['girl',320,568],['boy',390,844],['girl',390,844],['boy',844,390]]){
   const page=await browser.newPage({viewport:{width,height}}),errors=[],models=[],failed=[];
-  page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{if(r.url().endsWith('.glb?v=152'))models.push(r.url())});page.on('response',r=>{if(r.url().includes('room-')&&r.status()!==200)failed.push(r.url())});
+  page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{if(r.url().endsWith('-fast.glb?v=157'))models.push(r.url())});page.on('response',r=>{if(r.url().includes('room-')&&r.status()!==200)failed.push(r.url())});
   try{
    await page.goto(base+'/?preview_user=333');await page.locator('[data-nav=profile]').click();await page.locator('#avatar-name').fill('لاعب تجريبي');await page.locator(`[data-gender=${gender}]`).click();await page.locator('.setup-next').click();
    const holder=page.locator('.room-character');await page.locator('[data-model-status=ready]').waitFor({timeout:60000});
    await page.evaluate(()=>{window.__originalCanvas=document.querySelector('.room-character canvas');window.__originalRoom=document.querySelector('.room-screen')});
    assert.equal(await page.locator('.new-avatar, .room-screen iframe, .room-screen [data-gender]').count(),0);
-   assert.equal(models.length,1);assert(models[0].includes(`/quality/models/${gender}.glb`));
+   assert.equal(models.length,1);assert(models[0].includes(`/quality/models/${gender}-fast.glb`));
    await page.locator('.customize').click();await page.locator('.wide-ready').waitFor({timeout:10000});
    const background=await page.evaluate(()=>{const normal=getComputedStyle(document.querySelector('.room-background:not(.room-background-wide)')),wide=getComputedStyle(document.querySelector('.room-background-wide'));return {normal:normal.backgroundImage,wide:wide.backgroundImage,wideHeight:document.querySelector('.room-background-wide').getBoundingClientRect().height,screenHeight:document.querySelector('.room-screen').getBoundingClientRect().height,filter:wide.filter}});
    assert(background.wide.includes(`room-${gender}-wide.webp`),JSON.stringify(background));assert.equal(background.wideHeight,background.screenHeight);assert.equal(background.filter,'none');assert.equal(await page.locator('.drawer-section').count(),2);

@@ -31,7 +31,7 @@ export function createQualityAvatar(holder,gender,wardrobe,state,unlocked=()=>tr
  renderer.domElement.addEventListener('pointermove',e=>{if(drag===null)return;angle+=(e.clientX-drag)*.012;drag=e.clientX;draw()});
  renderer.domElement.addEventListener('pointerup',()=>{drag=null});renderer.domElement.addEventListener('pointercancel',()=>{drag=null});
  renderer.domElement.addEventListener('webglcontextlost',event=>{event.preventDefault();if(!disposed){holder.dataset.modelStatus='error';holder.textContent='توقف عرض الشخصية. افتح ملفك مرة ثانية.'}});
- new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).load('/assets/who-knows-avatar-test/quality/models/'+gender+'.glb?v=152',gltf=>{
+ new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).load('/assets/who-knows-avatar-test/quality/models/'+gender+'-fast.glb?v=157',gltf=>{
   if(disposed){clean(gltf.scene);return}
   try{
    model=gltf.scene;model.rotation.y=-Math.PI/2;model.updateMatrixWorld(true);
