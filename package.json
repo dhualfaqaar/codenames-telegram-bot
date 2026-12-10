@@ -82,7 +82,7 @@
     "test:reminder-workerd": "tsx scripts/check-reminder-workerd.ts",
     "test:reminder-no-broadcast": "tsx scripts/check-reminder-no-broadcast.ts",
     "test:yout": "tsx scripts/check-yout.ts && tsx scripts/check-yout-choices.ts && tsx scripts/check-yout-delivery.ts && tsx scripts/check-yout-fak.ts && tsx scripts/check-yout-knight.ts && tsx scripts/check-yout-workerd.ts",
-    "build:avatar-test": "esbuild scripts/preview-avatar/avatar.js --bundle --minify --format=iife --outfile=scripts/preview-avatar/bundle.js && cp scripts/preview-avatar/bundle.js public/assets/who-knows-avatar-test/bundle.js && cp scripts/preview-avatar/styles.css public/assets/who-knows-avatar-test/styles.css",
+    "build:avatar-test": "esbuild scripts/preview-avatar/avatar.js --bundle --minify --format=iife --outfile=scripts/preview-avatar/bundle.js && esbuild scripts/preview-avatar/avatar-engine.js --bundle --minify --format=esm --outfile=scripts/preview-avatar/engine.js && esbuild scripts/preview-avatar/bvh-worker.js --bundle --minify --format=iife --outfile=scripts/preview-avatar/bvh-worker.bundle.js && cp scripts/preview-avatar/bundle.js scripts/preview-avatar/engine.js scripts/preview-avatar/styles.css public/assets/who-knows-avatar-test/ && cp scripts/preview-avatar/bvh-worker.bundle.js public/assets/who-knows-avatar-test/bvh-worker.js",
     "test:avatar-test": "tsx scripts/check-who-knows-avatar-test.ts"
   },
   "dependencies": {

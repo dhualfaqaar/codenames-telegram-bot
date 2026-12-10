@@ -10,14 +10,16 @@ for(const [label,bindings,enabled] of [['test',{DEPLOYMENT_ENV:'test'},true],['p
  try{
   const page=await mf.dispatchFetch('https://example.test/who-knows');assert.equal(page.status,200);
   const html=await page.text();assert.equal(html.includes('window.__previewAvatarArt='),enabled,label);assert.equal(html.includes('who-knows-avatar-test/bundle.js'),enabled,label);
-  const assets=['boy.glb','girl.glb','boy.webp','girl.webp','room-boy.webp','room-girl.webp','styles.css','bundle.js','THREE-LICENSE.txt'];
-  for(const name of assets){const response=await mf.dispatchFetch('https://example.test/assets/who-knows-avatar-test/'+name);assert.equal(response.status,enabled?200:404,`${label}: ${name}`);if(enabled){assert.match(response.headers.get('cache-control')||'',/no-store/);const bytes=new Uint8Array(await response.arrayBuffer());assert(bytes.length>100, name);if(name.endsWith('.glb'))assert.equal(new TextDecoder().decode(bytes.slice(0,4)),'glTF');}}
+  const assets=['boy.glb','girl.glb','boy.webp','girl.webp','room-boy.webp','room-girl.webp','styles.css','bundle.js','engine.js','bvh-worker.js','THREE-LICENSE.txt'];
+  for(const name of assets){const response=await mf.dispatchFetch('https://example.test/assets/who-knows-avatar-test/'+name);assert.equal(response.status,enabled?200:404,`${label}: ${name}`);if(enabled){assert.match(response.headers.get('cache-control')||'',/private, max-age=86400/);const bytes=new Uint8Array(await response.arrayBuffer());assert(bytes.length>100, name);if(name.endsWith('.glb'))assert.equal(new TextDecoder().decode(bytes.slice(0,4)),'glTF');}}
   assert.equal((await mf.dispatchFetch('https://example.test/assets/who-knows-avatar-test/boy.glb',{method:'POST'})).status,404);
  }finally{await mf.dispose()}
 }
 assert.equal(await readFile('scripts/preview-avatar/bundle.js','utf8'),await readFile('public/assets/who-knows-avatar-test/bundle.js','utf8'),'checked-in bundle matches source build output');
+assert.equal(await readFile('scripts/preview-avatar/engine.js','utf8'),await readFile('public/assets/who-knows-avatar-test/engine.js','utf8'),'renderer bundle matches preview');
+assert.equal(await readFile('scripts/preview-avatar/bvh-worker.bundle.js','utf8'),await readFile('public/assets/who-knows-avatar-test/bvh-worker.js','utf8'),'fitting worker matches preview');
 assert.equal(await readFile('scripts/preview-avatar/styles.css','utf8'),await readFile('public/assets/who-knows-avatar-test/styles.css','utf8'),'test CSS matches preview');
-const license=await readFile('scripts/preview-avatar/THREE-LICENSE.txt','utf8');assert.match(license,/Garrett Johnson/);assert.equal(license,await readFile('public/assets/who-knows-avatar-test/THREE-LICENSE.txt','utf8'),'bundled geometry acceleration license is distributed');
+const license=await readFile('scripts/preview-avatar/THREE-LICENSE.txt','utf8');assert.match(license,/Garrett Johnson/);assert.match(license,/Arseny Kapoulkine/);assert.equal(license,await readFile('public/assets/who-knows-avatar-test/THREE-LICENSE.txt','utf8'),'bundled geometry acceleration license is distributed');
 console.log('Test avatar: test-only UI and assets, production/preview isolation and model signatures passed.');
 
 // Telegram's native back navigates inside the app before leaving the root.

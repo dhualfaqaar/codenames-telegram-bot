@@ -7,13 +7,14 @@
  * القاعدة: كل PR يغيّر `BUILD_TAG`. و`/version` بالبوت و`GET /version`
  * بالـWorker يعرضونه مع وقت أول تشغيل لهذي النسخة.
  */
-export const BUILD_TAG = '2026-10-20-who-knows-avatar-test-v145';
+export const BUILD_TAG = '2026-10-20-who-knows-avatar-test-v146';
 
 /** بصمة واجهة الألعاب، وليست نقطة دخول Worker مستقلة. */
 export const INTERACTIVE_APP_BUILD = '2026-10-20-study-room-design-v76';
 
 /** ملخّص اللي بهذي النسخة — يظهر بـ /version حتى نتأكد إن الميزة موجودة. */
 export const BUILD_FEATURES: string[] = [
+  'تجربة: تخفيف تحميل اللعبة والشخصيات وضبط الرئيسية والتنقل',
   'تجربة: غرف ونشاط ومكافآت وإكسسوارات ومساعدة خاصة',
   'تجربة: تحسين حذاء البنت وملاءمة الإكسسوارات للشخصيتين',
   'تجربة: تناسب الشخصيات بالغرف وزر رجوع تيليگرام',

@@ -30,6 +30,17 @@ try {
  returnedName='production_bot';
  await run(base,async mf=>assert.equal((await mf.dispatchFetch('https://local.test/status')).status,503));
  assert(events.every(e=>e.method==='getMe'),'wrong token cannot modify Telegram webhook or commands');
+ // A successful getMe is reused only briefly for the exact validated config.
+ // A failed check must be retried, never cached as an authorization success.
+ events.length=0;returnedName='production_bot';
+ await run(base,async mf=>{
+   const call=()=>mf.dispatchFetch('https://local.test/who-knows-action',{method:'POST',body:JSON.stringify({user:{id:'111'},kind:'profile',action:'questions',body:{}})});
+   assert.equal((await call()).status,503);
+   returnedName=name;
+   assert.equal((await call()).status,200);
+   assert.equal((await call()).status,200);
+   assert.equal(events.filter(e=>e.method==='getMe').length,2,'failure is retried and the verified identity is reused');
+ });
  console.log('Testing owner access'); returnedName=name; events.length=0;
  await run(base,async mf=>{
    const user=(id:number)=>({id,first_name:'Test',is_bot:false});

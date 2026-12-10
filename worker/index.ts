@@ -53,17 +53,24 @@ const DEFAULT_WEBHOOK_URL = 'https://codenames-telegram-bot.codenames-dhualfaqaa
 const TEST_BOT_USERNAME = 'hshshshshhshshhhdhbot';
 const TEST_WEBHOOK_URL = 'https://codenames-telegram-bot-test.m85-iraq.workers.dev';
 const testerKey=(uid:string)=>`test:approved:${uid}`;
+// Successful identity checks are reused briefly for this exact isolated config.
+// Different tokens/configurations never share a result; failures are never cached.
+let testIdentityCache:{key:string;expires:number}|null=null;
 async function testBotConfigured(env: Env): Promise<boolean> {
   if (env.DEPLOYMENT_ENV !== 'test' || env.PREVIEW_MODE === 'true') return true;
   if (env.WEBHOOK_URL !== TEST_WEBHOOK_URL || !env.TELEGRAM_BOT_TOKEN ||
       !/^[A-Za-z0-9_-]{1,256}$/.test(env.WEBHOOK_SECRET || '') || !/^[1-9]\d{0,19}$/.test(env.OWNER_ID || '')) return false;
-  try {
+  const key=JSON.stringify([env.TELEGRAM_BOT_TOKEN,env.WEBHOOK_URL,env.WEBHOOK_SECRET,env.OWNER_ID]);
+  if(testIdentityCache?.key===key && testIdentityCache.expires>Date.now())return true;
+  try{
     const response=await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/getMe`, {redirect:'manual', signal:AbortSignal.timeout(6000)});
     const body:any=await response.json();
-    return response.ok && body?.ok===true && body.result?.is_bot===true &&
+    const valid=response.ok && body?.ok===true && body.result?.is_bot===true &&
       String(body.result?.username || '').toLowerCase()===TEST_BOT_USERNAME &&
       String(body.result?.id || '') === env.TELEGRAM_BOT_TOKEN.split(':')[0];
-  } catch { return false; }
+    if(valid)testIdentityCache={key,expires:Date.now()+15000};
+    return valid;
+  }catch{return false}
 }
 
 /** Diagnostic logs must never include credentials or request URLs. */
@@ -680,7 +687,7 @@ export default {
     if (requestUrl.pathname.startsWith('/assets/who-knows-avatar-test/')) {
       if (!avatarTest || !env.ASSETS || !['GET','HEAD'].includes(request.method)) return new Response('Not found', {status:404});
       const asset = await env.ASSETS.fetch(request);
-      const headers = new Headers(asset.headers);headers.set('Cache-Control','no-store');headers.set('X-Content-Type-Options','nosniff');
+      const headers = new Headers(asset.headers);headers.set('Cache-Control',asset.ok?'private, max-age=86400':'no-store');headers.set('X-Content-Type-Options','nosniff');
       return new Response(asset.body,{status:asset.status,headers});
     }
     if ((requestUrl.pathname === '/who-knows' || requestUrl.pathname === '/who-knows/') && request.method === 'GET') {
@@ -691,10 +698,10 @@ export default {
       const html=await page.text();
       const style='</style></head>', end='})();</script></body></html>';
       if(!html.includes(style)||!html.includes(end)) return new Response('Test avatar app unavailable', {status:503});
-      const dir='/assets/who-knows-avatar-test/';
-      const art={boy:dir+'boy.webp',girl:dir+'girl.webp',roomBoy:dir+'room-boy.webp',roomGirl:dir+'room-girl.webp'};
-      const result=html.replace(style,`</style><link rel="stylesheet" href="${dir}styles.css"></head>`)
-        .replace(end,()=>`window.__whoPreview={home,clear,accountStats,api,stopPoll};})();</script><script>window.__previewAvatarArt=${JSON.stringify(art)}</script><script src="${dir}bundle.js" defer></script></body></html>`);
+      const dir='/assets/who-knows-avatar-test/',version='?v=146';
+      const art={boy:dir+'boy.webp'+version,girl:dir+'girl.webp'+version,roomBoy:dir+'room-boy.webp'+version,roomGirl:dir+'room-girl.webp'+version};
+      const result=html.replace(style,`</style><link rel="stylesheet" href="${dir}styles.css${version}"></head>`)
+        .replace(end,()=>`window.__whoPreview={home,clear,accountStats,api,stopPoll,cancelPendingScreen,showError};})();</script><script>window.__previewAvatarArt=${JSON.stringify(art)}</script><script src="${dir}bundle.js${version}" defer></script></body></html>`);
       headers.delete('content-length');headers.delete('content-encoding');headers.delete('etag');
       return new Response(result,{status:page.status,headers});
     }

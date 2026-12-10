@@ -1,3 +1,7 @@
 # Generated Three.js bundles contain upstream shader strings; review their source instead.
 public/assets/who-knows-avatar-test/bundle.js -diff
 scripts/preview-avatar/bundle.js -diff
+public/assets/who-knows-avatar-test/engine.js -diff
+scripts/preview-avatar/engine.js -diff
+public/assets/who-knows-avatar-test/bvh-worker.js -diff
+scripts/preview-avatar/bvh-worker.bundle.js -diff
