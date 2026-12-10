@@ -672,6 +672,14 @@ export default {
       const headers=new Headers(page.headers);headers.set('Cache-Control','no-store');headers.set('X-Content-Type-Options','nosniff');
       return new Response(page.body,{status:page.status,headers});
     }
+    // Public, non-sensitive deployment check for the test Mini App background.
+    if (env.DEPLOYMENT_ENV === 'test' && env.PREVIEW_MODE !== 'true' && requestUrl.pathname === '/__test/who-knows-background' && request.method === 'GET') {
+      if (!env.ASSETS) return Response.json({ok:false}, {status:503});
+      const asset=await env.ASSETS.fetch(new Request(new URL('/assets/who-knows/memory-scrapbook.webp',request.url)));
+      const data=new Uint8Array(await asset.arrayBuffer());
+      const signature=new TextDecoder().decode(data.slice(0,4)) === 'RIFF' && new TextDecoder().decode(data.slice(8,12)) === 'WEBP';
+      return Response.json({ok:asset.ok && signature, status:asset.status, type:asset.headers.get('content-type'), bytes:data.length, webp:signature}, {headers:{'Cache-Control':'no-store'}});
+    }
     if (requestUrl.pathname === '/assets/who-knows/memory-scrapbook.webp' && (request.method === 'GET' || request.method === 'HEAD')) {
       return env.ASSETS ? env.ASSETS.fetch(request) : new Response('unavailable', {status:503});
     }
