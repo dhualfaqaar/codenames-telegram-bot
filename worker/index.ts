@@ -666,11 +666,28 @@ export class BotState {
 export default {
   async fetch(request: Request, env: any, ctx: ExecutionContext): Promise<Response> {
     const requestUrl = new URL(request.url);
+    // These prototype assets and UI are intentionally unavailable on the primary bot.
+    const avatarTest = env.DEPLOYMENT_ENV === 'test' && env.PREVIEW_MODE !== 'true';
+    if (requestUrl.pathname.startsWith('/assets/who-knows-avatar-test/')) {
+      if (!avatarTest || !env.ASSETS || !['GET','HEAD'].includes(request.method)) return new Response('Not found', {status:404});
+      const asset = await env.ASSETS.fetch(request);
+      const headers = new Headers(asset.headers);headers.set('Cache-Control','no-store');headers.set('X-Content-Type-Options','nosniff');
+      return new Response(asset.body,{status:asset.status,headers});
+    }
     if ((requestUrl.pathname === '/who-knows' || requestUrl.pathname === '/who-knows/') && request.method === 'GET') {
       if (!env.ASSETS) return new Response('unavailable', {status:503});
       const page=await env.ASSETS.fetch(new Request(new URL('/who-knows-app', request.url),request));
       const headers=new Headers(page.headers);headers.set('Cache-Control','no-store');headers.set('X-Content-Type-Options','nosniff');
-      return new Response(page.body,{status:page.status,headers});
+      if (!avatarTest || !page.ok) return new Response(page.body,{status:page.status,headers});
+      const html=await page.text();
+      const style='</style></head>', end='})();</script></body></html>';
+      if(!html.includes(style)||!html.includes(end)) return new Response('Test avatar app unavailable', {status:503});
+      const dir='/assets/who-knows-avatar-test/';
+      const art={boy:dir+'boy.webp',girl:dir+'girl.webp',roomBoy:dir+'room-boy.webp',roomGirl:dir+'room-girl.webp'};
+      const result=html.replace(style,`</style><link rel="stylesheet" href="${dir}styles.css"></head>`)
+        .replace(end,()=>`window.__whoPreview={home,clear,accountStats,api,stopPoll};})();</script><script>window.__previewAvatarArt=${JSON.stringify(art)}</script><script src="${dir}bundle.js" defer></script></body></html>`);
+      headers.delete('content-length');headers.delete('content-encoding');headers.delete('etag');
+      return new Response(result,{status:page.status,headers});
     }
     // Public, non-sensitive deployment check for the test Mini App background.
     if (env.DEPLOYMENT_ENV === 'test' && env.PREVIEW_MODE !== 'true' && requestUrl.pathname === '/__test/who-knows-background' && request.method === 'GET') {

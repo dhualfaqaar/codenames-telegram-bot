@@ -17,7 +17,7 @@ WEBHOOK_URL = "https://codenames-telegram-bot-test.m85-iraq.workers.dev"
 [assets]
 directory = "./public"
 binding = "ASSETS"
-run_worker_first = ["/stockfish/*", "/study", "/study/", "/who-knows", "/who-knows/"]
+run_worker_first = ["/assets/who-knows-avatar-test/*", "/stockfish/*", "/study", "/study/", "/who-knows", "/who-knows/"]
 
 [previews.vars]
 PREVIEW_MODE = "true"
