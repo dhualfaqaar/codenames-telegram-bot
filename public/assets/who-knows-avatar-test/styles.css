@@ -27,3 +27,14 @@ body.avatar-page main{padding-bottom:118px}body.avatar-page #app{padding-top:18p
 @media(min-width:700px){.room-shadow{top:75%;width:210px}}
 /* Keep the floor behind the feet when a portrait room is cropped on wide screens. */
 @media(min-width:700px){.room-background{background-position:center 82%}}
+/* Character sits naturally in front of the bed, with clear Telegram safe area. */
+.room-character{top:33%;bottom:9%}
+.room-shadow{top:81.5%;width:min(28%,160px);height:24px}
+.room-tools{top:calc(max(env(safe-area-inset-top,0px),var(--tg-content-safe-area-inset-top,0px)) + 76px)}
+.setup-card .setup-next{margin-top:16px}
+@media(min-width:700px){.room-character{top:33%;bottom:9%}.room-shadow{top:81.5%;width:150px}.room-tools{top:calc(max(env(safe-area-inset-top,0px),var(--tg-content-safe-area-inset-top,0px)) + 76px)}}
+@media(max-height:600px){.room-character{top:30%;bottom:10%}.room-shadow{top:79%}.room-tools{top:calc(max(env(safe-area-inset-top,0px),var(--tg-content-safe-area-inset-top,0px)) + 55px)}}
+/* Portrait room is kept in proportion on wide displays, with softly filled sides. */
+.room-background-fill{display:none}
+@media(min-width:700px){.room-background-fill{display:block;position:absolute;inset:-24px;background-position:center 75%;background-size:cover;filter:blur(18px) brightness(.75)}.room-background{background-size:auto 100%;background-position:center;background-repeat:no-repeat}}
+@media(max-height:600px){.room-tools{top:calc(max(env(safe-area-inset-top,0px),var(--tg-content-safe-area-inset-top,0px)) + 76px)}}
