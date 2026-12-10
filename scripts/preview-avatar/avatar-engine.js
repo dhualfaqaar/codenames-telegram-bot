@@ -191,8 +191,10 @@ diffuseColor.rgb = mix(diffuseColor.rgb, shirtTint * brightness * 1.2, shirtStre
    fitWorker.postMessage({positions:values,indices},[values.buffer,indices.buffer]);
   }catch{if(fitWorker){fitWorker.terminate();fitWorker=null}fitTimer=setTimeout(fallback,0)}
   },0)});
- },undefined,err=>{holder.dataset.modelStatus='error';holder.removeAttribute('aria-busy');holder.querySelector('.model-loading')?.remove();const note=document.createElement('p');note.textContent='تعذّر تحميل المجسّم، حدّث الصفحة وحاول مرة ثانية.';holder.append(note);console.error('Preview model failed to load',err)});
+ },undefined,err=>{if(disposed)return;holder.dataset.modelStatus='error';holder.removeAttribute('aria-busy');holder.querySelector('.model-loading')?.remove();const note=document.createElement('p');note.textContent='تعذّر تحميل المجسّم، حدّث الصفحة وحاول مرة ثانية.';holder.append(note);console.error('Preview model failed to load',err)});
  const resize=()=>{const w=holder.clientWidth||320,h=holder.clientHeight||500;renderer.setSize(w,h,false);const a=w/h;camera.left=-2.0*a;camera.right=2.0*a;camera.top=2.0;camera.bottom=-2.0;camera.updateProjectionMatrix();requestRender()};const observer=new ResizeObserver(resize);observer.observe(holder);resize();
  const down=e=>{dragging=true;lastX=e.clientX;renderer.domElement.setPointerCapture(e.pointerId)};const move=e=>{if(dragging){angle+=(e.clientX-lastX)*.012;lastX=e.clientX;requestRender()}};const up=()=>dragging=false;renderer.domElement.addEventListener('pointerdown',down);renderer.domElement.addEventListener('pointermove',move);renderer.domElement.addEventListener('pointerup',up);renderer.domElement.addEventListener('pointercancel',up);
  requestRender();return {update:renderAccessories,turn(d){angle+=d;requestRender()},dispose(){disposed=true;clearTimeout(fitTimer);if(fitWorker)fitWorker.terminate();cancelAnimationFrame(frame);observer.disconnect();disposeTree(avatar);renderer.dispose();renderer.domElement.remove()}};
 }
+
+export {createQualityAvatar} from './quality-avatar-engine.js';
