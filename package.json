@@ -13,7 +13,6 @@
     "test:chess:friend": "node scripts/check-chess-friend-box.mjs",
     "start": "tsx server.ts",
     "preview": "vite preview",
-    "preview:who-knows": "tsx scripts/preview-who-knows.ts",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
     "test:navigation": "tsx scripts/check-mini-app-navigation.ts",
@@ -45,7 +44,6 @@
     "test:books:catalog": "tsx scripts/check-book-catalog.ts",
     "test:books:desc": "tsx scripts/check-book-descriptions.ts",
     "test:deploy": "tsx scripts/check-deploy-version.ts",
-    "test:test-bot": "tsx scripts/check-test-bot-isolation.ts && tsx scripts/check-test-user-access.ts",
     "test:books:archive": "tsx scripts/check-book-archive.ts",
     "test:books:channel": "tsx scripts/check-channel-book-pdf.ts",
     "test:books:repairs": "tsx scripts/check-book-repairs.ts",
@@ -75,16 +73,14 @@
     "test:inline": "tsx scripts/check-inline-whisper-replay.ts",
     "test:whisper-cards": "tsx scripts/check-whisper-cards.ts",
     "test:who-knows-replies": "tsx scripts/check-who-knows-replies.ts",
-    "test:who-knows-new": "tsx scripts/check-who-knows-profiles.ts && tsx scripts/check-who-knows-duels.ts && tsx scripts/check-who-knows-workerd.ts && tsx scripts/check-who-knows-telegram.ts && tsx scripts/check-who-knows-native.ts && tsx scripts/check-who-knows-dom.ts && tsx scripts/check-who-knows-duel-dom.ts && tsx scripts/check-who-knows-account.ts && tsx scripts/check-who-knows-challenges.ts && tsx scripts/check-who-knows-notifications.ts && tsx scripts/check-who-knows-support.ts && tsx scripts/check-who-knows-custom.ts",
+    "test:who-knows-new": "tsx scripts/check-who-knows-profiles.ts && tsx scripts/check-who-knows-duels.ts && tsx scripts/check-who-knows-telegram.ts && tsx scripts/check-who-knows-native.ts && tsx scripts/check-who-knows-account.ts && tsx scripts/check-who-knows-challenges.ts && tsx scripts/check-who-knows-custom.ts",
+    "test:owner-issues": "tsx scripts/check-owner-issue-reports.ts",
     "test:quiz-timers": "tsx scripts/check-quiz-timers.ts",
     "test:quiz-workerd": "tsx scripts/check-quiz-workerd.ts",
     "test:new-services": "tsx scripts/check-new-services.ts",
     "test:reminder-workerd": "tsx scripts/check-reminder-workerd.ts",
     "test:reminder-no-broadcast": "tsx scripts/check-reminder-no-broadcast.ts",
-    "test:yout": "tsx scripts/check-yout.ts && tsx scripts/check-yout-choices.ts && tsx scripts/check-yout-delivery.ts && tsx scripts/check-yout-fak.ts && tsx scripts/check-yout-knight.ts && tsx scripts/check-yout-workerd.ts",
-    "build:avatar-test": "esbuild scripts/preview-avatar/avatar.js --bundle --minify --format=iife --outfile=scripts/preview-avatar/bundle.js && esbuild scripts/preview-avatar/avatar-engine.js --bundle --minify --format=esm --outfile=scripts/preview-avatar/engine.js && esbuild scripts/preview-avatar/bvh-worker.js --bundle --minify --format=iife --outfile=scripts/preview-avatar/bvh-worker.bundle.js && cp scripts/preview-avatar/bundle.js scripts/preview-avatar/engine.js scripts/preview-avatar/styles.css public/assets/who-knows-avatar-test/ && cp scripts/preview-avatar/bvh-worker.bundle.js public/assets/who-knows-avatar-test/bvh-worker.js",
-    "test:avatar-test": "tsx scripts/check-who-knows-avatar-test.ts",
-    "build:avatar-quality": "node scripts/build-avatar-quality.mjs"
+    "test:yout": "tsx scripts/check-yout.ts && tsx scripts/check-yout-choices.ts && tsx scripts/check-yout-delivery.ts && tsx scripts/check-yout-fak.ts && tsx scripts/check-yout-knight.ts && tsx scripts/check-yout-workerd.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
@@ -98,7 +94,6 @@
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
     "stream-json": "^1.9.1",
-    "three-mesh-bvh": "^0.10.1",
     "tsx": "^4.21.0",
     "vite": "^8.3.0"
   },
@@ -112,7 +107,6 @@
     "jsdom": "^27.4.0",
     "miniflare": "^4.20260730.0",
     "tailwindcss": "^4.3.3",
-    "three": "^0.187.0",
     "typescript": "^7.0.2"
   }
 }

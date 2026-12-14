@@ -16,9 +16,6 @@ import { InteractiveGameRooms } from '../src/services/interactiveGameRooms';
 import { StudyRooms } from '../src/services/studyRooms';
 import { WhoKnowsProfiles } from '../src/services/whoKnowsProfiles';
 import { WhoKnowsDuels } from '../src/services/whoKnowsDuels';
-import { WhoKnowsChallenges } from '../src/services/whoKnowsChallenges';
-import { sendWhoKnowsSupport } from '../src/services/whoKnowsSupport';
-import { guestKey } from '../src/services/whoKnowsAccount';
 import { WhoKnowsNative } from '../src/services/whoKnowsNative';
 import { AmongUsRooms } from '../src/services/amongUsRooms';
 import { amongUsMiniAppHtml } from '../src/services/amongUsMiniApp';
@@ -32,7 +29,6 @@ interface Env {
   WEBHOOK_URL?: string;
   /** True only for isolated Worker Previews; external Telegram integrations stay disabled. */
   PREVIEW_MODE?: string;
-  DEPLOYMENT_ENV?: string;
   /** Optional: Telegram id of the bot owner (otherwise it is auto-detected). */
   OWNER_ID?: string;
   GEMINI_API_KEY?: string;
@@ -47,31 +43,6 @@ interface Env {
 }
 
 const DEFAULT_WEBHOOK_URL = 'https://codenames-telegram-bot.codenames-dhualfaqaar.workers.dev';
-
-// Staging is fail-closed: never make mutating Telegram calls until getMe proves
-// this token is the separately created test bot. No network calls use the main bot.
-const TEST_BOT_USERNAME = 'hshshshshhshshhhdhbot';
-const TEST_WEBHOOK_URL = 'https://codenames-telegram-bot-test.m85-iraq.workers.dev';
-const testerKey=(uid:string)=>`test:approved:${uid}`;
-// Successful identity checks are reused briefly for this exact isolated config.
-// Different tokens/configurations never share a result; failures are never cached.
-let testIdentityCache:{key:string;expires:number}|null=null;
-async function testBotConfigured(env: Env): Promise<boolean> {
-  if (env.DEPLOYMENT_ENV !== 'test' || env.PREVIEW_MODE === 'true') return true;
-  if (env.WEBHOOK_URL !== TEST_WEBHOOK_URL || !env.TELEGRAM_BOT_TOKEN ||
-      !/^[A-Za-z0-9_-]{1,256}$/.test(env.WEBHOOK_SECRET || '') || !/^[1-9]\d{0,19}$/.test(env.OWNER_ID || '')) return false;
-  const key=JSON.stringify([env.TELEGRAM_BOT_TOKEN,env.WEBHOOK_URL,env.WEBHOOK_SECRET,env.OWNER_ID]);
-  if(testIdentityCache?.key===key && testIdentityCache.expires>Date.now())return true;
-  try{
-    const response=await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/getMe`, {redirect:'manual', signal:AbortSignal.timeout(6000)});
-    const body:any=await response.json();
-    const valid=response.ok && body?.ok===true && body.result?.is_bot===true &&
-      String(body.result?.username || '').toLowerCase()===TEST_BOT_USERNAME &&
-      String(body.result?.id || '') === env.TELEGRAM_BOT_TOKEN.split(':')[0];
-    if(valid)testIdentityCache={key,expires:Date.now()+15000};
-    return valid;
-  }catch{return false}
-}
 
 /** Diagnostic logs must never include credentials or request URLs. */
 function safeRuntimeError(error: unknown, env: Partial<Env>): string {
@@ -95,7 +66,7 @@ function logRuntimeFailure(stage: string, error: unknown, env: Partial<Env>): vo
   console.error(stage, JSON.stringify({ name, message: safeRuntimeError(error, env), ...(cause === undefined ? {} : { cause }) }));
 }
 
-async function verifyTelegramWebAppInitData(initData: string, botToken: string): Promise<{ id: string; name: string; username: string } | null> {
+async function verifyTelegramWebAppInitData(initData: string, botToken: string): Promise<{ id: string; name: string } | null> {
   if (!initData || initData.length > 8192 || !botToken) return null;
   try {
     const params = new URLSearchParams(initData);
@@ -126,7 +97,7 @@ async function verifyTelegramWebAppInitData(initData: string, botToken: string):
       .filter((part: unknown) => typeof part === 'string' && String(part).trim())
       .join(' ')
       .trim();
-    return { id: String(telegramUser.id), name: fullName, username: typeof telegramUser.username==='string'?telegramUser.username:'' };
+    return { id: String(telegramUser.id), name: fullName };
   } catch {
     return null;
   }
@@ -248,7 +219,6 @@ export class BotState {
   private readonly studyRooms: StudyRooms;
   private readonly whoKnowsProfiles: WhoKnowsProfiles;
   private readonly whoKnowsDuels: WhoKnowsDuels;
-  private readonly whoKnowsChallenges: WhoKnowsChallenges;
   private nativeWhoKnows: WhoKnowsNative | null = null;
   private bot: TelegramBotManager | null = null;
   private botLoading: Promise<TelegramBotManager> | null = null;
@@ -278,7 +248,6 @@ export class BotState {
     this.studyRooms = new StudyRooms(state.storage);
     this.whoKnowsProfiles = new WhoKnowsProfiles(state.storage);
     this.whoKnowsDuels = new WhoKnowsDuels(state.storage);
-    this.whoKnowsChallenges = new WhoKnowsChallenges(state.storage);
     // The player name always comes from the signed Telegram payload, never the client text.
     this.amongUsRooms = new AmongUsRooms(state.storage, async initData => {
       const user = await verifyTelegramWebAppInitData(initData, String(this.env.TELEGRAM_BOT_TOKEN || ''));
@@ -323,10 +292,8 @@ export class BotState {
       openSubtitlesUserAgent: this.env.OPEN_SUBTITLES_USER_AGENT,
       interactiveGamesUrl: interactiveGamesUrl.toString(),
       whoKnowsShareInfo: (uid,id)=>this.whoKnowsProfiles.shareInfo(uid,id),
-      testWhoKnowsInvites: this.env.DEPLOYMENT_ENV === 'test',
-      testUserAccess: this.env.DEPLOYMENT_ENV === 'test' && this.env.PREVIEW_MODE !== 'true' ? async uid => (await this.state.storage.get(testerKey(uid))) === true : undefined,
+      ownerIssueReportsEnabled: this.env.PREVIEW_MODE !== 'true',
       // Atomic reservation before reporting, separate from the game snapshot.
-      ownerIssueReportsEnabled: this.env.DEPLOYMENT_ENV !== 'test' && this.env.PREVIEW_MODE !== 'true',
       nextYoutIssueNumber: async () => this.state.storage.transaction(async (txn:any) => {
         const previous=await txn.get('yout:issue-counter');
         if (previous !== undefined && (!Number.isSafeInteger(previous) || previous < 0)) throw new Error('invalid yout issue counter');
@@ -415,7 +382,6 @@ export class BotState {
   }
 
   async alarm(): Promise<void> {
-    if (!await testBotConfigured(this.env)) throw new Error('test bot configuration unavailable');
     const bot = await this.getBot();
     // Compare serialized snapshots, not mutable object references, before persisting.
     const before = JSON.stringify(bot.exportState());
@@ -463,7 +429,6 @@ export class BotState {
   }
 
   async fetch(request: Request): Promise<Response> {
-    if (!await testBotConfigured(this.env)) return new Response('test bot not configured', {status:503});
     const pathname = new URL(request.url).pathname;
     // فحص/إصلاح وصلة تيليجرام من داخل الـDurable Object: مكان البوت الفعلي
     // يوصل api.telegram.org، بينما بعض مواقع الـWorker الطرفية محجوبة عنها.
@@ -471,41 +436,17 @@ export class BotState {
       const result = await ensureWebhook(this.env, true);
       return Response.json(result, { headers: { 'Cache-Control': 'no-store' } });
     }
-    if (pathname === '/who-knows-notices' && request.method === 'POST') {
-      if(this.env.PREVIEW_MODE==='true')return new Response('disabled',{status:403});
-      const cursor=await this.state.storage.get('wkprofile:notice-cursor');
-      const jobs=await this.state.storage.list({prefix:'wkprofile:notice:',...(cursor?{startAfter:cursor}:{}),limit:20});
-      const bot=await this.getBot();let last='';for(const [key] of jobs){last=key;const match=key.match(/^wkprofile:notice:([A-Z2-9]{16}):(\d{1,20})$/);if(match)await this.whoKnowsProfiles.notifyResult(match[1],match[2],async(owner,message)=>!!(await bot.sendMessage(owner,message,undefined,'',6000))?.ok);}
-      await this.state.storage.put('wkprofile:notice-cursor',jobs.size===20?last:'');return Response.json({ok:true});
-    }
-    if (pathname === '/who-knows-action' && request.method === 'POST') {
-      const payload = await request.json() as { user: {id: string;name:string;username:string;guest?:boolean}; action: string; body: unknown; kind: string };
-      const uid=String(payload.user.id),guest=this.env.DEPLOYMENT_ENV==='test' && uid!==String(this.env.OWNER_ID||'') && (await this.state.storage.get(testerKey(uid)))!==true;
-      payload.user.guest=guest;
-      if(payload.kind==='support' && payload.action!=='send')return Response.json({ok:false,error:'طلب غير معروف'},{status:400});
-      if(payload.kind==='support' && payload.action==='send'){
-        const demo=this.env.DEPLOYMENT_ENV==='test'||this.env.PREVIEW_MODE==='true';
-        const result=await sendWhoKnowsSupport(this.state.storage,payload.user,payload.body,async text=>{
-          const bot=await this.getBot();return !!(await bot.sendMessage(OWNER_ONLY_ID,text,undefined,'',6000))?.ok;
-        },demo);
-        return Response.json(result.data,{status:result.status,headers:{'Cache-Control':'no-store'}});
-      }
-      const guestAllowed=payload.kind==='profile'?['questions','view','submit','account','accountName'].includes(payload.action):payload.kind==='challenge'?['view','answer','submit'].includes(payload.action):['invite','join','view','own','guess'].includes(payload.action);
-      if(guest&&!guestAllowed)return Response.json({ok:false,error:'هذا القسم خاص بصاحب بوت التجربة'},{status:403});
-      if(guest && payload.kind==='profile' && ['account','accountName'].includes(payload.action) && !await this.state.storage.get(guestKey(uid))) return Response.json({ok:false,error:'افتح رابط الدعوة أول.'},{status:403});
-      const service = payload.kind === 'duel' ? this.whoKnowsDuels : payload.kind==='challenge'?this.whoKnowsChallenges:this.whoKnowsProfiles;
-      const result = await service.handle(payload.user, payload.action, payload.body);
-      if(payload.user.guest && result.status===200 && ((['profile','challenge'].includes(payload.kind) && payload.action==='view') || (payload.kind==='duel' && ['join','invite'].includes(payload.action) && (payload.action!=='invite' || (result.data as any).available)))) await this.state.storage.put(guestKey(payload.user.id),true);
-      if(['profile','challenge'].includes(payload.kind) && payload.action==='submit' && result.status===200 && this.env.PREVIEW_MODE!=='true'){
-        const body=payload.body as any;
-        try{const bot=await this.getBot();await this.whoKnowsProfiles.notifyResult(body?.id,String(payload.user.id),async(owner,message)=>!!(await bot.sendMessage(owner,message,undefined,'',6000))?.ok);}catch(e){logRuntimeFailure('WHO_KNOWS_NOTIFY_FAILED',e,this.env);}
-      }
-      return Response.json(result.data, {status:result.status, headers:{'Cache-Control':'no-store'}});
-    }
     if (pathname === '/study-action' && request.method === 'POST') {
       const payload = await request.json() as { user: { id: string; name: string }; action: string; body: unknown };
       const result = await this.studyRooms.handle(payload.user, payload.action === 'snapshot' ? 'GET' : 'POST', payload.body);
       return Response.json(result.data, {status: result.status, headers: {'Cache-Control':'no-store'}});
+    }
+    if (pathname === '/who-knows-notices' && request.method === 'POST') {
+      if(this.env.PREVIEW_MODE==='true')return new Response('disabled',{status:403});
+      const cursor=await this.state.storage.get('wkprofile:notice-cursor');
+      const jobs=await this.state.storage.list({prefix:'wkprofile:notice:',...(cursor?{startAfter:cursor}:{}),limit:20});
+      const bot=await this.getBot();let last='';for(const [key] of jobs){last=key;const match=key.match(/^wkprofile:notice:([A-Z2-9]{16}):(\\d{1,20})$/);if(match)await this.whoKnowsProfiles.notifyResult(match[1],match[2],async(owner,message)=>!!(await bot.sendMessage(owner,message,undefined,'',6000))?.ok);}
+      await this.state.storage.put('wkprofile:notice-cursor',jobs.size===20?last:'');return Response.json({ok:true});
     }
     if (pathname.startsWith('/api/amongus') || pathname.startsWith('/api/interactive/rooms') || pathname.startsWith('/api/interactive/matchmaking')) {
       // Only server failures, not invalid buttons/expired rooms (4xx). A room
@@ -660,30 +601,10 @@ export class BotState {
       }
     }
 
-    // Owner-only test access management; IDs stay in private DO storage, not Git.
-    if(this.env.DEPLOYMENT_ENV==='test' && this.env.PREVIEW_MODE!=='true'){
-      const m=update?.message,txt=typeof m?.text==='string'?m.text.trim():'';
-      const cmd=txt.match(/^\/(testadd|testremove)(?:@\w+)?\s+([1-9]\d{4,19})$/i);
-      if(cmd){
-        if(m?.chat?.type==='private' && String(m.chat.id)===String(m.from?.id) && String(m.from.id)===String(this.env.OWNER_ID||'')){
-          await this.state.storage.put(testerKey(cmd[2]),cmd[1].toLowerCase()==='testadd');
-          await bot.sendMessage(String(m.from.id),cmd[1].toLowerCase()==='testadd'?'✅ تم تفعيل وصول المجرب.':'✅ تم إيقاف وصول المجرب.',undefined,'');
-        }
-        return new Response('ok');
-      }
-    }
-
-    if (!this.nativeWhoKnows) this.nativeWhoKnows = new WhoKnowsNative(this.state.storage, this.whoKnowsProfiles, this.whoKnowsDuels, bot, String(this.env.OWNER_ID || ''), this.env.DEPLOYMENT_ENV === 'test' && this.env.PREVIEW_MODE !== 'true',async uid => (await this.state.storage.get(testerKey(uid)))===true,
-      this.env.DEPLOYMENT_ENV === 'test' ? new URL('/who-knows',this.env.WEBHOOK_URL || DEFAULT_WEBHOOK_URL).toString() : undefined);
+    // «منو يعرف الثاني» بأزرار تيليغرام: اللعبة الأصلية تعمل عبر تحديثات تيليغرام قبل أي مسار آخر.
+    if (!this.nativeWhoKnows) this.nativeWhoKnows = new WhoKnowsNative(this.state.storage, this.whoKnowsProfiles, this.whoKnowsDuels, bot, String(this.env.OWNER_ID || ''), false);
     if (await this.nativeWhoKnows.handle(update)) return new Response('ok');
 
-    // The test owner controls the bot. A guest may only open an explicitly
-    // shared who-knows link; other updates remain private to the owner.
-    if (this.env.DEPLOYMENT_ENV === 'test' && this.env.PREVIEW_MODE !== 'true') {
-      const actor=update?.message?.from?.id ?? update?.callback_query?.from?.id ?? update?.inline_query?.from?.id ?? update?.my_chat_member?.from?.id;
-      const invite=update?.message?.chat?.type==='private' && typeof update?.message?.text==='string' && /^\/start(?:@\w+)?\s+wk[dpq]_[A-Z2-9]{16}$/i.test(update.message.text.trim());
-      if (!actor || (String(actor)!==String(this.env.OWNER_ID) && (await this.state.storage.get(testerKey(String(actor))))!==true && !invite)) return new Response('ok');
-    }
     const changed = await bot.handleUpdate(update);
 
     try {
@@ -707,45 +628,6 @@ export class BotState {
 export default {
   async fetch(request: Request, env: any, ctx: ExecutionContext): Promise<Response> {
     const requestUrl = new URL(request.url);
-    // These prototype assets and UI are intentionally unavailable on the primary bot.
-    const avatarTest = env.DEPLOYMENT_ENV === 'test' && env.PREVIEW_MODE !== 'true';
-    if (requestUrl.pathname.startsWith('/assets/who-knows-avatar-test/')) {
-      if (!avatarTest || !env.ASSETS || !['GET','HEAD'].includes(request.method)) return new Response('Not found', {status:404});
-      // Cloudflare canonicalizes index.html paths; serve this isolated preview
-      // from a stable extensionless URL backed by a text asset instead.
-      const qualityView=requestUrl.pathname==='/assets/who-knows-avatar-test/quality/view';
-      const assetRequest=qualityView?new Request(new URL('/assets/who-knows-avatar-test/quality/view.txt',request.url),request):request;
-      const asset = await env.ASSETS.fetch(assetRequest);
-      const headers = new Headers(asset.headers);if(qualityView&&asset.ok)headers.set('Content-Type','text/html; charset=utf-8');headers.set('Cache-Control',qualityView?'no-store':asset.ok?'private, max-age=86400':'no-store');headers.set('X-Content-Type-Options','nosniff');
-      return new Response(asset.body,{status:asset.status,headers});
-    }
-    if ((requestUrl.pathname === '/who-knows' || requestUrl.pathname === '/who-knows/') && request.method === 'GET') {
-      if (env.DEPLOYMENT_ENV !== 'test' && env.PREVIEW_MODE !== 'true') return new Response('Not found', {status:404});
-      if (!env.ASSETS) return new Response('unavailable', {status:503});
-      const page=await env.ASSETS.fetch(new Request(new URL('/who-knows-app', request.url),request));
-      const headers=new Headers(page.headers);headers.set('Cache-Control','no-store');headers.set('X-Content-Type-Options','nosniff');
-      if (!avatarTest || !page.ok) return new Response(page.body,{status:page.status,headers});
-      const html=await page.text();
-      const style='</style></head>', end='})();</script></body></html>';
-      if(!html.includes(style)||!html.includes(end)) return new Response('Test avatar app unavailable', {status:503});
-      const dir='/assets/who-knows-avatar-test/',version='?v=157';
-      const art={boy:dir+'boy.webp'+version,girl:dir+'girl.webp'+version,roomBoy:dir+'room-boy.webp'+version,roomGirl:dir+'room-girl.webp'+version,roomBoyWide:dir+'room-boy-wide.webp'+version,roomGirlWide:dir+'room-girl-wide.webp'+version};
-      const result=html.replace(style,`</style><link rel="stylesheet" href="${dir}styles.css${version}"></head>`)
-        .replace(end,()=>`window.__whoPreview={home,clear,accountStats,api,stopPoll,cancelPendingScreen,showError};})();</script><script>window.__previewAvatarArt=${JSON.stringify(art)}</script><script src="${dir}bundle.js${version}" defer></script></body></html>`);
-      headers.delete('content-length');headers.delete('content-encoding');headers.delete('etag');
-      return new Response(result,{status:page.status,headers});
-    }
-    // Public, non-sensitive deployment check for the test Mini App background.
-    if (env.DEPLOYMENT_ENV === 'test' && env.PREVIEW_MODE !== 'true' && requestUrl.pathname === '/__test/who-knows-background' && request.method === 'GET') {
-      if (!env.ASSETS) return Response.json({ok:false}, {status:503});
-      const asset=await env.ASSETS.fetch(new Request(new URL('/assets/who-knows/memory-scrapbook.webp',request.url)));
-      const data=new Uint8Array(await asset.arrayBuffer());
-      const signature=new TextDecoder().decode(data.slice(0,4)) === 'RIFF' && new TextDecoder().decode(data.slice(8,12)) === 'WEBP';
-      return Response.json({ok:asset.ok && signature, status:asset.status, type:asset.headers.get('content-type'), bytes:data.length, webp:signature}, {headers:{'Cache-Control':'no-store'}});
-    }
-    if (requestUrl.pathname === '/assets/who-knows/memory-scrapbook.webp' && (request.method === 'GET' || request.method === 'HEAD')) {
-      return env.ASSETS ? env.ASSETS.fetch(request) : new Response('unavailable', {status:503});
-    }
     if ((requestUrl.pathname === '/study' || requestUrl.pathname === '/study/') && request.method === 'GET') {
       if (!env.ASSETS) return new Response('Study assets unavailable', {status:503});
       const page = await env.ASSETS.fetch(new Request(new URL('/study-app', request.url), request));
@@ -762,7 +644,7 @@ export default {
       return new Response(asset.body, { status: asset.status, statusText: asset.statusText, headers });
     }
     if (request.method === 'GET' && ['/chess','/uno','/gartic','/poker','/codenames'].includes(requestUrl.pathname.replace(/\/$/, ''))) {
-      return new Response(interactiveGamesMiniAppHtml(requestUrl.pathname.replaceAll('/', ''), env.DEPLOYMENT_ENV === 'test'), {
+      return new Response(interactiveGamesMiniAppHtml(requestUrl.pathname.replaceAll('/', '')), {
         headers: {
           'Content-Type': 'text/html; charset=utf-8',
           'Cache-Control': 'no-store, max-age=0, must-revalidate',
@@ -772,7 +654,7 @@ export default {
       });
     }
     if (request.method === 'GET' && (requestUrl.pathname === '/interactive' || requestUrl.pathname === '/interactive/')) {
-      return new Response(interactiveGamesMiniAppHtml(requestUrl.searchParams.get('game') || '', env.DEPLOYMENT_ENV === 'test'), {
+      return new Response(interactiveGamesMiniAppHtml(requestUrl.searchParams.get('game') || ''), {
         headers: {
           'Content-Type': 'text/html; charset=utf-8',
           'Cache-Control': 'no-store, max-age=0, must-revalidate',
@@ -815,17 +697,6 @@ export default {
 
     const id = env.BOT_STATE.idFromName('main');
     const stub = env.BOT_STATE.get(id);
-    if (requestUrl.pathname === '/api/who-knows') {
-      if (env.DEPLOYMENT_ENV !== 'test' && env.PREVIEW_MODE !== 'true') return new Response('Not found', {status:404});
-      if(request.method !== 'POST') return Response.json({error:'method not allowed'},{status:405});
-      const authorization=request.headers.get('Authorization') || '';
-      const user=await verifyTelegramWebAppInitData(authorization.startsWith('tma ')?authorization.slice(4):'',String(env.TELEGRAM_BOT_TOKEN||''));
-      if(!user) return Response.json({error:'unauthorized'},{status:401,headers:{'Cache-Control':'no-store'}});
-      let body:any; try { const raw=await request.text(); if(raw.length>16384) return Response.json({error:'request too large'},{status:413}); body=JSON.parse(raw); } catch {return Response.json({error:'invalid JSON'},{status:400});}
-      if(!body || typeof body!=='object' || Array.isArray(body) || !['profile','duel','challenge','support'].includes(body.kind) || typeof body.action!=='string') return Response.json({error:'invalid request'},{status:400});
-      try {return await stub.fetch('https://bot.internal/who-knows-action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user:{id:user.id,name:user.name,username:user.username},kind:body.kind,action:body.action,body:body.body})});}
-      catch(error) {logRuntimeFailure('WHO_KNOWS_FAILED',error,env);return Response.json({error:'تعذّر الاتصال، حاول مجددًا'},{status:503});}
-    }
     if (requestUrl.pathname === '/api/study') {
       if (request.method !== 'GET' && request.method !== 'POST') return Response.json({error:'method not allowed'}, {status:405});
       const authorization = request.headers.get('Authorization') || '';

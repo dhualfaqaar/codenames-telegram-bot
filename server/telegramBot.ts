@@ -1252,8 +1252,6 @@ export class TelegramBotManager {
   private readonly openSubtitlesUserAgent: string;
   private readonly interactiveGamesUrl: string;
   private readonly whoKnowsShareInfo?: (uid:string,id:string)=>Promise<{name:string;title:string}|null>;
-  private readonly testWhoKnowsInvites: boolean;
-  private readonly testUserAccess?: (uid:string)=>Promise<boolean>;
   private pendingConvert: Map<string, { fileId: string; kind: string }> = new Map();
   private shapeVideos: Map<string, { fileId: string; session: string; at: number; directCircle?: boolean }> = new Map();
   private directCircleUploads = new Set<string>();
@@ -1284,13 +1282,11 @@ export class TelegramBotManager {
       openSubtitlesUserAgent?: string;
       interactiveGamesUrl?: string;
       whoKnowsShareInfo?: (uid:string,id:string)=>Promise<{name:string;title:string}|null>;
-      testWhoKnowsInvites?: boolean;
-      testUserAccess?: (uid:string)=>Promise<boolean>;
+      ownerIssueReportsEnabled?: boolean;
       /** تخزين Durable Object لمكتبة الكتب الكبيرة (اختياري). */
       bookStorage?: BookStorageAdapter;
       scheduleChannelImport?: () => Promise<void>;
       nextYoutIssueNumber?: () => Promise<number>;
-      ownerIssueReportsEnabled?: boolean;
     } = {}
   ) {
     if (initialToken) {
@@ -1298,10 +1294,8 @@ export class TelegramBotManager {
     }
     if (ownerId) this.ownerId = String(ownerId);
     this.externalScheduler = externalScheduler;
-    this.whoKnowsShareInfo = serviceConfig.whoKnowsShareInfo;
-    this.testWhoKnowsInvites = serviceConfig.testWhoKnowsInvites === true;
-    this.testUserAccess = serviceConfig.testUserAccess;
     this.nextYoutIssueNumber = serviceConfig.nextYoutIssueNumber;
+    this.whoKnowsShareInfo = serviceConfig.whoKnowsShareInfo;
     this.ownerIssueReportsEnabled = serviceConfig.ownerIssueReportsEnabled !== false;
     this.geminiApiKey = String(serviceConfig.geminiApiKey || process.env.GEMINI_API_KEY || '').trim();
     this.openSubtitlesApiKey = String(serviceConfig.openSubtitlesApiKey || process.env.OPEN_SUBTITLES_API_KEY || '').trim();
@@ -2557,15 +2551,6 @@ export class TelegramBotManager {
           !/^(?:\/?(?:يوت|yout))(?:\s+|:)(.+)$/i.test((update.channel_post.text || '').trim()) &&
           !this.isPublishedWhisperCard(update.channel_post)) return false; // no persisted state was touched
 
-      // A test invitation is a narrow guest flow. Do not persist Telegram names
-      // or profile metadata when the quiz only asks the guest for a chosen name.
-      const invitation=update.message;
-      if (this.testWhoKnowsInvites && invitation?.chat?.type==='private' && invitation.from &&
-          !this.isOwner(invitation.from.id) && /^\/start(?:@\w+)?\s+wk[dpq]_[A-Z2-9]{16}$/i.test(String(invitation.text || '').trim())) {
-        const existing=this.users.get(String(invitation.from.id));
-        if (!existing?.banned && !existing?.blocked) await this.handleMessage(invitation);
-        return false;
-      }
       await this.ensureCommandsSynced();
       const incoming = update.message || update.channel_post;
 
@@ -2882,8 +2867,7 @@ export class TelegramBotManager {
       return;
     }
 
-    const testKnownInvite = this.testWhoKnowsInvites && /^\/start(?:@\w+)?\s+wk[dpq]_[A-Z2-9]{16}$/i.test(text);
-    if (sender && !this.isOwner(sender.id) && message.chat.type === 'private' && !testKnownInvite && !(await this.testUserAccess?.(String(sender.id)))) {
+    if (sender && !this.isOwner(sender.id) && message.chat.type === 'private') {
       const member = await this.hasRequiredChannelMembership(String(sender.id), isStartCommand);
       if (member === null) {
         await this.sendSubscriptionCheckUnavailable(chatId);
@@ -3506,7 +3490,7 @@ export class TelegramBotManager {
       return;
     }
     // الاشتراك الإجباري يخص استخدام البوت بالخاص فقط؛ لا يمنع ضغط أزرار الألعاب بالكروبات أو القنوات.
-    if (cb.message?.chat.type === 'private' && !this.isOwner(userId) && !(await this.testUserAccess?.(String(userId)))) {
+    if (cb.message?.chat.type === 'private' && !this.isOwner(userId)) {
       const member = await this.hasRequiredChannelMembership(String(userId));
       if (member === null) {
         await this.answerCallbackQuery(cb.id, 'ما گدرت أتحقق من اشتراكك هسه. جرّب مرة ثانية بعد شوي.', true);
