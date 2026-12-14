@@ -238,6 +238,22 @@ async function main(): Promise<void> {
   check('كشف إنستغرام', detectPlatformFromUrl('https://www.instagram.com/reel/abc/') === 'ig');
   check('رابط غريب ما يُنسب لمنصة', detectPlatformFromUrl('https://example.com/x') === null);
 
+  // Instagram: the origin denies access and mirrors fail. This must not blame a
+  // potentially public post. Fetch is mocked; no real Instagram request occurs.
+  clearMediaCache();
+  resetProviderHealth();
+  const igPaths: string[] = [];
+  const igBlocked = await withFetch(async input => {
+    const url = new URL(String(input));
+    igPaths.push(url.pathname);
+    return new Response('', {status: url.hostname === 'www.instagram.com' ?
+      (url.pathname.includes('/p/') ? 429 : 403) : url.hostname === 'ddinstagram.com' ? 530 : 404});
+  }, () => downloadFromPlatform('ig', 'https://www.instagram.com/p/MockPostId/'));
+  check('إنستغرام 429 والمرايا المعطلة ما تتهم الرابط',
+    !igBlocked.ok && Boolean(igBlocked.diagnostics?.serviceDown) &&
+    Boolean(igBlocked.error?.includes('ما نكدر نجزم')) && !igBlocked.error?.includes('تأكد أن الحساب عام'));
+  check('منشور صورة يبقى بمسار p الأصلي', igPaths.includes('/p/MockPostId/'));
+
   // 7) كاش المنشور (نفس الرابط مرتين) ─────────────────────────────────────────
   console.log('\n7) كاش المنشور');
   clearMediaCache();

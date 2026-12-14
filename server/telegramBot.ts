@@ -17,6 +17,7 @@ import { classifyTelegramMedia } from '../src/services/mediaKind';
 import * as ARX from '../src/services/arenaGamesEngine';
 import * as Measure from '../src/services/measurementGames';
 import { escapeTelegramHtml, telegramUserLink, telegramUsername } from '../src/services/telegramUserHtml';
+import { ownerIssueContext, ownerIssueReason, socialIssueReason } from '../src/services/ownerIssueContext';
 import { randomMeasurementComments } from '../src/services/measurementComments';
 import * as TRN from '../src/services/tournamentEngine';
 import * as STORY from '../src/services/truthLieEngine';
@@ -1250,6 +1251,7 @@ export class TelegramBotManager {
   private readonly openSubtitlesApiKey: string;
   private readonly openSubtitlesUserAgent: string;
   private readonly interactiveGamesUrl: string;
+  private readonly whoKnowsShareInfo?: (uid:string,id:string)=>Promise<{name:string;title:string}|null>;
   private pendingConvert: Map<string, { fileId: string; kind: string }> = new Map();
   private shapeVideos: Map<string, { fileId: string; session: string; at: number; directCircle?: boolean }> = new Map();
   private directCircleUploads = new Set<string>();
@@ -1261,6 +1263,8 @@ export class TelegramBotManager {
   private songSearches: Map<string, MS.SongSearchHit[]> = new Map();
   private youtDeliveries = new Set<string>();
   private youtIssueCounter = 0;
+  private ownerIssueReportsEnabled = true;
+  private readonly recentOwnerIssues = new Map<string, number>();
   private youtIssueQueue: Promise<void> = Promise.resolve();
   private readonly nextYoutIssueNumber?: () => Promise<number>;
   private commandsSyncVer: number = 0;
@@ -1277,6 +1281,8 @@ export class TelegramBotManager {
       openSubtitlesApiKey?: string;
       openSubtitlesUserAgent?: string;
       interactiveGamesUrl?: string;
+      whoKnowsShareInfo?: (uid:string,id:string)=>Promise<{name:string;title:string}|null>;
+      ownerIssueReportsEnabled?: boolean;
       /** تخزين Durable Object لمكتبة الكتب الكبيرة (اختياري). */
       bookStorage?: BookStorageAdapter;
       scheduleChannelImport?: () => Promise<void>;
@@ -1289,6 +1295,8 @@ export class TelegramBotManager {
     if (ownerId) this.ownerId = String(ownerId);
     this.externalScheduler = externalScheduler;
     this.nextYoutIssueNumber = serviceConfig.nextYoutIssueNumber;
+    this.whoKnowsShareInfo = serviceConfig.whoKnowsShareInfo;
+    this.ownerIssueReportsEnabled = serviceConfig.ownerIssueReportsEnabled !== false;
     this.geminiApiKey = String(serviceConfig.geminiApiKey || process.env.GEMINI_API_KEY || '').trim();
     this.openSubtitlesApiKey = String(serviceConfig.openSubtitlesApiKey || process.env.OPEN_SUBTITLES_API_KEY || '').trim();
     this.openSubtitlesUserAgent = String(serviceConfig.openSubtitlesUserAgent || process.env.OPEN_SUBTITLES_USER_AGENT || 'CodenamesTelegramBot v1.0').trim();
@@ -2571,8 +2579,34 @@ export class TelegramBotManager {
         await this.handleInlineQuery(update.inline_query);
       }
     } catch (e: any) {
-      console.error('Error handling Telegram update:', e);
+      console.error('Error handling Telegram update:', ownerIssueReason(e));
+      const sender = update.message?.from || update.channel_post?.from || update.callback_query?.from || update.inline_query?.from;
+      await this.reportOwnerIssue(sender, ownerIssueContext(update), ownerIssueReason(e));
     }
+  }
+
+  /** Server-side Mini App failures can have no trustworthy Telegram actor; never guess one. */
+  public async reportMiniAppFailure(game: string, reason: string): Promise<void> {
+    // A polling game can issue many requests per second during an outage.
+    const key = `${game}:${reason}`;
+    if (Date.now() - (this.recentOwnerIssues.get(key) || 0) < 60_000) return;
+    if (this.recentOwnerIssues.size > 100) this.recentOwnerIssues.clear();
+    this.recentOwnerIssues.set(key, Date.now());
+    await this.reportOwnerIssue(undefined, game, reason);
+  }
+
+  /** Report actual failures only; do not send raw messages, callback data or stack traces. */
+  private async reportOwnerIssue(sender: Pick<TelegramUser, 'id' | 'first_name' | 'last_name'> | undefined, context: string, reason: string): Promise<void> {
+    if (!this.ownerId || !this.ownerIssueReportsEnabled) return;
+    const task = this.youtIssueQueue.then(async () => {
+      const number = this.nextYoutIssueNumber ? await this.nextYoutIssueNumber() : ++this.youtIssueCounter;
+      const actor = sender ? telegramUserLink(sender.id, [sender.first_name, sender.last_name].filter(Boolean).join(' ') || 'مستخدم') : 'مستخدم غير معروف';
+      const text = `🧪 مشكلة #${number}\n👤 ${actor}\nالقسم: ${escapeTelegramHtml(context)}\nالسبب: ${escapeTelegramHtml(reason)}`;
+      const sent = await this.sendMessage(this.ownerId!, text, undefined, 'HTML', 5000);
+      if (!sent?.ok) console.error('OWNER_ISSUE_REPORT_FAILED');
+    });
+    this.youtIssueQueue = task.catch(() => {});
+    await task.catch(() => console.error('OWNER_ISSUE_REPORT_FAILED'));
   }
 
   private isWhisperLauncherTrigger(rawText: string): boolean {
@@ -3264,6 +3298,17 @@ export class TelegramBotManager {
         const payload = rawPayload.toLowerCase();
         if (payload === 'spy') {
           await this.handleSpymasterReady(chatId, sender);
+          return;
+        }
+        const knownInvite = rawPayload.match(/^wk([pdq])_([A-Z2-9]{16})$/i);
+        if (knownInvite) {
+          // The native handler processes private invitations before this fallback.
+          // Never send a Mini App button for a Telegram-only game.
+          const botName = await this.getBotUsername();
+          const deepLink = botName && /^[A-Za-z0-9_]{5,32}$/.test(botName)
+            ? `https://t.me/${botName}?start=wk${knownInvite[1].toLowerCase()}_${knownInvite[2].toUpperCase()}` : '';
+          await this.sendMessage(chatId, '🤝 افتح دعوة اللعبة بخاص البوت حتى تلعب بالأزرار.',
+            deepLink ? [[{text:'🎮 افتح اللعبة بالبوت',url:deepLink}]] : undefined, 'HTML');
           return;
         }
         if (rawPayload.startsWith('st_')) {
@@ -5039,6 +5084,17 @@ export class TelegramBotManager {
       if (collector) { collector.push(...results); return; }
       await this.answerInlineQuery(iq.id, results, button);
     };
+
+    const knownShare=rawQ.match(/^(wkshare|wknshare)_([A-Z2-9]{16})$/i);
+    if(knownShare) {
+      const id=knownShare[2].toUpperCase();
+      const native=knownShare[1].toLowerCase() === 'wknshare';
+      const info=this.whoKnowsShareInfo ? await this.whoKnowsShareInfo(deployerId,id) : null;
+      const username=info ? await this.getBotUsername() : undefined;
+      if(!info || !username) { await answer([]); return; }
+      await answer([{type:'article',id:`${native ? 'wknshare' : 'wkshare'}_${id}`,title:info.title,description:'انشر اختبارك بزر يفتح البوت',input_message_content:{message_text:`🤝 ${info.title}\nملف ${info.name} صار جاهز، تگدر تجاوب على أسئلته من الزر.`},reply_markup:{inline_keyboard:[[{text:'🎮 ابدأ الاختبار',url:`https://t.me/${username}?start=${native ? 'wknp' : 'wkp'}_${id}`}]]}}]);
+      return;
+    }
 
     if (!internal && !q) {
       const rec = this.users.get(deployerId);
@@ -8249,6 +8305,10 @@ export class TelegramBotManager {
         };
       }
 
+      if (game.id === 'who_knows' && this.whoKnowsShareInfo) {
+        return {text:'🤝 *منو يعرف الثاني أكثر؟*\nاختبارات شخصية، مواجهة مباشرة، ترتيب أولويات، وحقيقتين وكذبة.',keyboard:[[{text:'🎮 العب داخل البوت',callback_data:'wn:home'}],[{text:'🔙 رجوع',callback_data:'hub:duo'}]]};
+      }
+
       const gqKind: GG.QuizKind | null =
         game.id === 'guess_song'
           ? 'song_ar'
@@ -8958,7 +9018,7 @@ export class TelegramBotManager {
         await this.acquireDownloadSlot(); acquired = true;
         let outcome: MS.YoutDeliveryOutcome;
         // Capture bounded diagnostics for the owner only, for any user's selection.
-        const ownerDiagnostic = Boolean(this.ownerId);
+        const ownerDiagnostic = Boolean(this.ownerId && this.ownerIssueReportsEnabled);
         const youtStages: MS.YoutStage[] = [];
         const telegramDetails: string[] = [];
         if (hit.videoId.startsWith('yt:')) {
@@ -8979,8 +9039,12 @@ export class TelegramBotManager {
         if (outcome === 'sent') {
           if (messageId) await this.deleteMessage(chatId, messageId);
         } else {
+          const sourcesBlocked = hit.videoId.startsWith('yt:') && youtStages.some(stage =>
+            stage.details.some(detail => /\b(?:HTTP (?:403|429|500|502|503|530)|LOGIN-REQUIRED|UNPLAYABLE)\b/.test(detail)));
           const text = outcome === 'unavailable'
-            ? '⚠️ ما گدرت أجهّز ملف صالح للنسخة المختارة من المصادر المتاحة هسه. جرّب بعد شوي أو اختار نسخة ثانية.'
+            ? sourcesBlocked
+              ? '⚠️ ما گدرت أجهّز ملف صوت: يوتيوب أو مصادر الصوت قيّدت الطلبات هسه. مو دليل إن الفيديو محذوف أو رابطك غلط؛ جرّب بعدين.'
+              : '⚠️ ما گدرت أجهّز ملف صالح للنسخة المختارة من المصادر المتاحة هسه. جرّب بعد شوي أو اختار نسخة ثانية.'
             : outcome === 'rejected'
               ? '⚠️ تيليگرام رفض ملفات النسخة المختارة اللي لكيتها. جرّب بعد شوي أو اختار نسخة ثانية.'
               : '⚠️ تيليگرام رفض الإرسال أو ما تأكدت من نتيجته. شوف المحادثة قبل ما تعيد المحاولة.';
@@ -8992,7 +9056,7 @@ export class TelegramBotManager {
               ? `YouTube ID: ${hit.videoId.slice(3)}` : hit.videoId.startsWith('sc:') && /^\d{1,20}$/.test(hit.videoId.slice(3))
                 ? `SoundCloud ID: ${hit.videoId.slice(3)}` : `المصدر: ${hit.videoId.split(':')[0]}`;
             const rows = youtStages.map(stage => `${stage.provider}: ${stage.result} (${(stage.ms/1000).toFixed(1)}s) ${stage.details.join(', ')}`);
-            const lines=[source, `النتيجة: ${outcome}`, ...rows, ...telegramDetails.map(detail => `Telegram: ${detail}`)];
+            const lines=['القسم: بحث/إرسال أغنية يوت', source, `النتيجة: ${outcome}`, ...rows, ...telegramDetails.map(detail => `Telegram: ${detail}`)];
             const owner=this.ownerId!;
             // Serial allocation/send prevents concurrent failures reusing a number.
             // Only a sequence number is stored; no search text, URLs or media.
@@ -11554,6 +11618,12 @@ export class TelegramBotManager {
         } else {
           await this.sendMessage(userId, errText, failKb);
         }
+        // Validation errors are not service outages; report only attempted downloads.
+        if (result.diagnostics?.trace?.length || result.diagnostics?.timedOut) {
+          const rec = this.users.get(userId);
+          await this.reportOwnerIssue({ id: Number(userId), first_name: rec?.name || 'مستخدم' },
+            `تحميل ${MS.socialPlatformLabel(platform)}`, socialIssueReason(result.diagnostics?.trace));
+        }
         return;
       }
 
@@ -11571,6 +11641,9 @@ export class TelegramBotManager {
         await this.sendMessage(userId, deliveredInline
           ? 'انرسلت الملفات المتاحة، وبعض الملفات ما كدرت أرسلها بصيغتها الصحيحة أو حجمها كبير.'
           : 'ما كدرت أرسل الملف بصيغته الصحيحة أو حجمه أكبر من حد الإرسال. جرّب رابط ثاني أو أعد المحاولة.');
+        const rec = this.users.get(userId);
+        await this.reportOwnerIssue({ id: Number(userId), first_name: rec?.name || 'مستخدم' },
+          `إرسال ملف ${MS.socialPlatformLabel(platform)}`, deliveredInline ? 'بعض الملفات فشلت بالإرسال' : 'كل الملفات فشلت بالإرسال أو حجمها كبير');
       }
     } finally {
       this.releaseDownloadSlot();

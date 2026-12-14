@@ -14,6 +14,9 @@ import { BOT_AVATAR_JPG_BASE64 } from '../src/assets/botAvatarBase64';
 import { CHESS_HERO_JPG_BASE64, DRAWING_HERO_JPG_BASE64, SUDOKU_HERO_JPG_BASE64 } from '../src/assets/gameArtBase64';
 import { InteractiveGameRooms } from '../src/services/interactiveGameRooms';
 import { StudyRooms } from '../src/services/studyRooms';
+import { WhoKnowsProfiles } from '../src/services/whoKnowsProfiles';
+import { WhoKnowsDuels } from '../src/services/whoKnowsDuels';
+import { WhoKnowsNative } from '../src/services/whoKnowsNative';
 import { AmongUsRooms } from '../src/services/amongUsRooms';
 import { amongUsMiniAppHtml } from '../src/services/amongUsMiniApp';
 import { BOOKS_BUILD, BUILD_FEATURES, BUILD_STORAGE_KEY, BUILD_TAG, INTERACTIVE_APP_BUILD } from '../src/services/buildInfo';
@@ -214,6 +217,9 @@ export class BotState {
   private readonly interactiveRooms: InteractiveGameRooms;
   private readonly amongUsRooms: AmongUsRooms;
   private readonly studyRooms: StudyRooms;
+  private readonly whoKnowsProfiles: WhoKnowsProfiles;
+  private readonly whoKnowsDuels: WhoKnowsDuels;
+  private nativeWhoKnows: WhoKnowsNative | null = null;
   private bot: TelegramBotManager | null = null;
   private botLoading: Promise<TelegramBotManager> | null = null;
   private readonly stateStore: PartitionedBotState;
@@ -240,6 +246,8 @@ export class BotState {
     this.stateStore = new PartitionedBotState(state.storage);
     this.interactiveRooms = new InteractiveGameRooms(state.storage);
     this.studyRooms = new StudyRooms(state.storage);
+    this.whoKnowsProfiles = new WhoKnowsProfiles(state.storage);
+    this.whoKnowsDuels = new WhoKnowsDuels(state.storage);
     // The player name always comes from the signed Telegram payload, never the client text.
     this.amongUsRooms = new AmongUsRooms(state.storage, async initData => {
       const user = await verifyTelegramWebAppInitData(initData, String(this.env.TELEGRAM_BOT_TOKEN || ''));
@@ -283,6 +291,8 @@ export class BotState {
       openSubtitlesApiKey: this.env.OPEN_SUBTITLES_API_KEY,
       openSubtitlesUserAgent: this.env.OPEN_SUBTITLES_USER_AGENT,
       interactiveGamesUrl: interactiveGamesUrl.toString(),
+      whoKnowsShareInfo: (uid,id)=>this.whoKnowsProfiles.shareInfo(uid,id),
+      ownerIssueReportsEnabled: this.env.PREVIEW_MODE !== 'true',
       // Atomic reservation before reporting, separate from the game snapshot.
       nextYoutIssueNumber: async () => this.state.storage.transaction(async (txn:any) => {
         const previous=await txn.get('yout:issue-counter');
@@ -431,8 +441,38 @@ export class BotState {
       const result = await this.studyRooms.handle(payload.user, payload.action === 'snapshot' ? 'GET' : 'POST', payload.body);
       return Response.json(result.data, {status: result.status, headers: {'Cache-Control':'no-store'}});
     }
-    if (pathname.startsWith('/api/amongus')) return this.amongUsRooms.handle(request);
-    if (pathname.startsWith('/api/interactive/rooms') || pathname.startsWith('/api/interactive/matchmaking')) return this.interactiveRooms.handle(request);
+    if (pathname === '/who-knows-notices' && request.method === 'POST') {
+      if(this.env.PREVIEW_MODE==='true')return new Response('disabled',{status:403});
+      const cursor=await this.state.storage.get('wkprofile:notice-cursor');
+      const jobs=await this.state.storage.list({prefix:'wkprofile:notice:',...(cursor?{startAfter:cursor}:{}),limit:20});
+      const bot=await this.getBot();let last='';for(const [key] of jobs){last=key;const match=key.match(/^wkprofile:notice:([A-Z2-9]{16}):(\\d{1,20})$/);if(match)await this.whoKnowsProfiles.notifyResult(match[1],match[2],async(owner,message)=>!!(await bot.sendMessage(owner,message,undefined,'',6000))?.ok);}
+      await this.state.storage.put('wkprofile:notice-cursor',jobs.size===20?last:'');return Response.json({ok:true});
+    }
+    if (pathname.startsWith('/api/amongus') || pathname.startsWith('/api/interactive/rooms') || pathname.startsWith('/api/interactive/matchmaking')) {
+      // Only server failures, not invalid buttons/expired rooms (4xx). A room
+      // request may have no verified Telegram user, so never attribute it to one.
+      const gameNames: Record<string, string> = {chess:'شطرنج',uno:'أونو',gartic:'رسم',poker:'بوكر',sudoku:'سودوكو',codenames:'كودنيمز'};
+      const kind = pathname.startsWith('/api/amongus') ? 'لعبة أمونغ أس' :
+        pathname.startsWith('/api/interactive/matchmaking') ? 'مطابقة الألعاب' : 'لعبة تفاعلية';
+      const payload = request.method === 'POST' && pathname === '/api/interactive/rooms'
+        ? await request.clone().json().catch(() => null) as {game?: string} | null : null;
+      const context = payload?.game && gameNames[payload.game] ? `لعبة ${gameNames[payload.game]}` : kind;
+      try {
+        const result = pathname.startsWith('/api/amongus') ? await this.amongUsRooms.handle(request) : await this.interactiveRooms.handle(request);
+        if (result.status >= 500 && this.env.PREVIEW_MODE !== 'true') {
+          try { const bot = await this.getBot(); await bot.reportMiniAppFailure(context, `الخادم رجع HTTP ${result.status}`); }
+          catch { console.error('GAME_ROOM_REPORT_FAILED'); }
+        }
+        return result;
+      } catch (error) {
+        logRuntimeFailure('GAME_ROOM_FAILED', error, this.env);
+        if (this.env.PREVIEW_MODE !== 'true') {
+          try { const bot = await this.getBot(); await bot.reportMiniAppFailure(context, 'خطأ بالخادم أثناء اللعب'); }
+          catch { console.error('GAME_ROOM_REPORT_FAILED'); }
+        }
+        return Response.json({error:'تعذّر الاتصال بالغرفة، حاول مرة ثانية'}, {status:503});
+      }
+    }
     const bot = await this.getBot();
     if (pathname === '/interactive-config' && request.method === 'GET') return Response.json({ botUsername: await bot.getBotUsername() }, { headers: { 'Cache-Control': 'public, max-age=300' } });
 
@@ -560,6 +600,10 @@ export class BotState {
         if (oldest !== undefined) (this as any)._seenIds.delete(oldest);
       }
     }
+
+    // «منو يعرف الثاني» بأزرار تيليغرام: اللعبة الأصلية تعمل عبر تحديثات تيليغرام قبل أي مسار آخر.
+    if (!this.nativeWhoKnows) this.nativeWhoKnows = new WhoKnowsNative(this.state.storage, this.whoKnowsProfiles, this.whoKnowsDuels, bot, String(this.env.OWNER_ID || ''), false);
+    if (await this.nativeWhoKnows.handle(update)) return new Response('ok');
 
     const changed = await bot.handleUpdate(update);
 
@@ -847,6 +891,7 @@ export default {
         try {
           await stub.fetch('https://bot.internal/status');
           await stub.fetch('https://bot.internal/football-alerts', { method: 'POST' });
+          await stub.fetch('https://bot.internal/who-knows-notices', { method: 'POST' });
         } catch {
           // ignore
         }
