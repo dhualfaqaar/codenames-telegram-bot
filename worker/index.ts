@@ -673,7 +673,8 @@ export class BotState {
       }
     }
 
-    if (!this.nativeWhoKnows) this.nativeWhoKnows = new WhoKnowsNative(this.state.storage, this.whoKnowsProfiles, this.whoKnowsDuels, bot, String(this.env.OWNER_ID || ''), this.env.DEPLOYMENT_ENV === 'test' && this.env.PREVIEW_MODE !== 'true',async uid => (await this.state.storage.get(testerKey(uid)))===true,new URL('/who-knows',this.env.WEBHOOK_URL || DEFAULT_WEBHOOK_URL).toString());
+    if (!this.nativeWhoKnows) this.nativeWhoKnows = new WhoKnowsNative(this.state.storage, this.whoKnowsProfiles, this.whoKnowsDuels, bot, String(this.env.OWNER_ID || ''), this.env.DEPLOYMENT_ENV === 'test' && this.env.PREVIEW_MODE !== 'true',async uid => (await this.state.storage.get(testerKey(uid)))===true,
+      this.env.DEPLOYMENT_ENV === 'test' ? new URL('/who-knows',this.env.WEBHOOK_URL || DEFAULT_WEBHOOK_URL).toString() : undefined);
     if (await this.nativeWhoKnows.handle(update)) return new Response('ok');
 
     // The test owner controls the bot. A guest may only open an explicitly
@@ -719,6 +720,7 @@ export default {
       return new Response(asset.body,{status:asset.status,headers});
     }
     if ((requestUrl.pathname === '/who-knows' || requestUrl.pathname === '/who-knows/') && request.method === 'GET') {
+      if (env.DEPLOYMENT_ENV !== 'test' && env.PREVIEW_MODE !== 'true') return new Response('Not found', {status:404});
       if (!env.ASSETS) return new Response('unavailable', {status:503});
       const page=await env.ASSETS.fetch(new Request(new URL('/who-knows-app', request.url),request));
       const headers=new Headers(page.headers);headers.set('Cache-Control','no-store');headers.set('X-Content-Type-Options','nosniff');
@@ -760,7 +762,7 @@ export default {
       return new Response(asset.body, { status: asset.status, statusText: asset.statusText, headers });
     }
     if (request.method === 'GET' && ['/chess','/uno','/gartic','/poker','/codenames'].includes(requestUrl.pathname.replace(/\/$/, ''))) {
-      return new Response(interactiveGamesMiniAppHtml(requestUrl.pathname.replaceAll('/', '')), {
+      return new Response(interactiveGamesMiniAppHtml(requestUrl.pathname.replaceAll('/', ''), env.DEPLOYMENT_ENV === 'test'), {
         headers: {
           'Content-Type': 'text/html; charset=utf-8',
           'Cache-Control': 'no-store, max-age=0, must-revalidate',
@@ -770,7 +772,7 @@ export default {
       });
     }
     if (request.method === 'GET' && (requestUrl.pathname === '/interactive' || requestUrl.pathname === '/interactive/')) {
-      return new Response(interactiveGamesMiniAppHtml(requestUrl.searchParams.get('game') || ''), {
+      return new Response(interactiveGamesMiniAppHtml(requestUrl.searchParams.get('game') || '', env.DEPLOYMENT_ENV === 'test'), {
         headers: {
           'Content-Type': 'text/html; charset=utf-8',
           'Cache-Control': 'no-store, max-age=0, must-revalidate',
@@ -814,6 +816,7 @@ export default {
     const id = env.BOT_STATE.idFromName('main');
     const stub = env.BOT_STATE.get(id);
     if (requestUrl.pathname === '/api/who-knows') {
+      if (env.DEPLOYMENT_ENV !== 'test' && env.PREVIEW_MODE !== 'true') return new Response('Not found', {status:404});
       if(request.method !== 'POST') return Response.json({error:'method not allowed'},{status:405});
       const authorization=request.headers.get('Authorization') || '';
       const user=await verifyTelegramWebAppInitData(authorization.startsWith('tma ')?authorization.slice(4):'',String(env.TELEGRAM_BOT_TOKEN||''));

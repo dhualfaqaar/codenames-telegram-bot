@@ -1784,11 +1784,14 @@ if(roomId)joinRoom(roomId);else if(standaloneChess||new URLSearchParams(location
 </html>`;
 
 const INVITE_GAME_NAMES: Record<string, string> = { chess: 'شطرنج', sudoku: 'سودوكو', uno: 'أونو', gartic: 'لعبة الرسم', poker: 'بوكر تكساس', codenames: 'كود نيمز' };
-export function interactiveGamesMiniAppHtml(game = ''): string {
+export function interactiveGamesMiniAppHtml(game = '', showWhoKnowsPreview = false): string {
   const gameName = INVITE_GAME_NAMES[game] || '';
   const title = gameName ? `Code Games | ${gameName}` : 'Code Games | الألعاب التفاعلية';
   const description = gameName ? `انضم إلى صديقك في ${gameName} داخل Code Games. العبوا مباشرة من المتصفح.` : 'ألعاب Code Games التفاعلية — العب مباشرة من المتصفح وشارك رابط غرفتك.';
   const lessons = CHESS_LESSONS.map(lesson => ({ ...lesson, exercise: prepareExercise(lesson.exercise) }));
   const puzzles = CHESS_PUZZLES.map(puzzle => prepareExercise(puzzle));
-  return INTERACTIVE_GAMES_MINI_APP_HTML.replace('__CODENAMES_VOICE_SCRIPT__', CODENAMES_VOICE_SCRIPT).replace('__DRAWING_ROOM_CSS__', DRAWING_ROOM_CSS).replace('__CHESS_LAYOUT_CSS__', CHESS_RESPONSIVE_CSS).replace('__CHESS_LAYOUT_SCRIPT__', CHESS_RESPONSIVE_SCRIPT).replaceAll('__OG_TITLE__', title).replaceAll('__OG_DESCRIPTION__', description).replaceAll('__CHESS_TRAINERS_URI__', encodeURIComponent(JSON.stringify(CHESS_TRAINERS))).replaceAll('__CHESS_LESSONS_URI__', encodeURIComponent(JSON.stringify(lessons))).replaceAll('__CHESS_PUZZLES_URI__', encodeURIComponent(JSON.stringify(puzzles)));
+  // The browser version of Who Knows is a test-only preview. Production uses Telegram buttons.
+  const html = showWhoKnowsPreview ? INTERACTIVE_GAMES_MINI_APP_HTML :
+    INTERACTIVE_GAMES_MINI_APP_HTML.replace(/<a class="game-card" data-game="who-knows" href="\/who-knows">[\s\S]*?<\/a>/, '');
+  return html.replace('__CODENAMES_VOICE_SCRIPT__', CODENAMES_VOICE_SCRIPT).replace('__DRAWING_ROOM_CSS__', DRAWING_ROOM_CSS).replace('__CHESS_LAYOUT_CSS__', CHESS_RESPONSIVE_CSS).replace('__CHESS_LAYOUT_SCRIPT__', CHESS_RESPONSIVE_SCRIPT).replaceAll('__OG_TITLE__', title).replaceAll('__OG_DESCRIPTION__', description).replaceAll('__CHESS_TRAINERS_URI__', encodeURIComponent(JSON.stringify(CHESS_TRAINERS))).replaceAll('__CHESS_LESSONS_URI__', encodeURIComponent(JSON.stringify(lessons))).replaceAll('__CHESS_PUZZLES_URI__', encodeURIComponent(JSON.stringify(puzzles)));
 }

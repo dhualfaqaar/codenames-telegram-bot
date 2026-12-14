@@ -9,14 +9,14 @@ function auth(id:number,username='friend_user'){const p=new URLSearchParams({aut
 let mf=new Miniflare(opts);
 async function send(header:string,body:unknown){const r=await mf.dispatchFetch('https://local.test/api/who-knows',{method:'POST',headers:{Authorization:header,'Content-Type':'application/json'},body:JSON.stringify({kind:'support',action:'send',body})});return {status:r.status,data:await r.json() as any}}
 try{
+ // Browser Who Knows stays off production until the owner explicitly approves it.
+ assert.equal((await mf.dispatchFetch('https://local.test/api/who-knows',{method:'POST'})).status,404);
+ await mf.dispose();mf=new Miniflare({...opts,bindings:{TELEGRAM_BOT_TOKEN:token,PREVIEW_MODE:'true'}});
  assert.equal((await send('tma forged',{message:'test'})).status,401);
  assert.equal((await send(auth(123457),{message:' '.repeat(3)})).status,400);
  assert.equal((await send(auth(123457),{message:'x'.repeat(1201)})).status,400);
- const [a,b]=await Promise.all([send(auth(123457),{message:'رسالة * <tag>',id:'999',username:'spoofed'}),send(auth(123457),{message:'second'})]);
- assert.deepEqual([a.status,b.status].sort(),[200,429]);const messages=events.filter(e=>e.method==='sendMessage');assert.equal(messages.length,1);assert.equal(String(messages[0].body.chat_id),'8885518661');assert.match(messages[0].body.text,/صديق تجربة/);assert.match(messages[0].body.text,/@friend_user/);assert(!messages[0].body.text.includes('spoofed'));assert.equal(messages[0].body.parse_mode,undefined);
- await mf.dispose();events.length=0;mf=new Miniflare({...opts,bindings:{TELEGRAM_BOT_TOKEN:token,PREVIEW_MODE:'true'}});
  const demo=await send(auth(123458),{message:'مرحبا'});assert.equal(demo.status,200);assert.equal(demo.data.demo,true);assert.equal(demo.data.delivered,false);assert.equal(events.filter(e=>e.method==='sendMessage').length,0);
  await mf.dispose();events.length=0;mf=new Miniflare({...opts,bindings:{TELEGRAM_BOT_TOKEN:token,DEPLOYMENT_ENV:'test',OWNER_ID:'999999',WEBHOOK_SECRET:'secret',WEBHOOK_URL:'https://codenames-telegram-bot-test.m85-iraq.workers.dev'}});
  const test=await send(auth(123459),{message:'مرحبا'});assert.equal(test.data.demo,true);assert.equal(test.data.delivered,false);assert.equal(events.filter(e=>e.method==='sendMessage').length,0,'test must never send to the main owner');
- console.log('Support: signed identity, fixed owner-only recipient, plain text, validation, rate limit and non-sending preview passed (Telegram mocked).');
+ console.log('Support: production browser API disabled; preview/test signed identity, validation and non-sending demo passed (Telegram mocked).');
 }finally{await mf.dispose()}

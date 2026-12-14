@@ -3318,9 +3318,13 @@ export class TelegramBotManager {
         }
         const knownInvite = rawPayload.match(/^wk([pdq])_([A-Z2-9]{16})$/i);
         if (knownInvite) {
-          const appUrl=new URL('/who-knows',this.interactiveGamesUrl);
-          appUrl.searchParams.set(knownInvite[1].toLowerCase()==='p'?'profile':knownInvite[1].toLowerCase()==='q'?'challenge':'duel',knownInvite[2].toUpperCase());
-          await this.sendMessage(chatId,'🤝 وصلت دعوة لعبة منو يعرف الثاني، افتحها حتى تلعب.',[[{text:'🎮 افتح الدعوة',web_app:{url:appUrl.toString()}}]],'HTML');
+          // The native handler processes private invitations before this fallback.
+          // Never send a Mini App button for a Telegram-only game.
+          const botName = await this.getBotUsername();
+          const deepLink = botName && /^[A-Za-z0-9_]{5,32}$/.test(botName)
+            ? `https://t.me/${botName}?start=wk${knownInvite[1].toLowerCase()}_${knownInvite[2].toUpperCase()}` : '';
+          await this.sendMessage(chatId, '🤝 افتح دعوة اللعبة بخاص البوت حتى تلعب بالأزرار.',
+            deepLink ? [[{text:'🎮 افتح اللعبة بالبوت',url:deepLink}]] : undefined, 'HTML');
           return;
         }
         if (rawPayload.startsWith('st_')) {
@@ -9051,8 +9055,12 @@ export class TelegramBotManager {
         if (outcome === 'sent') {
           if (messageId) await this.deleteMessage(chatId, messageId);
         } else {
+          const sourcesBlocked = hit.videoId.startsWith('yt:') && youtStages.some(stage =>
+            stage.details.some(detail => /\b(?:HTTP (?:403|429|500|502|503|530)|LOGIN-REQUIRED|UNPLAYABLE)\b/.test(detail)));
           const text = outcome === 'unavailable'
-            ? '⚠️ ما گدرت أجهّز ملف صالح للنسخة المختارة من المصادر المتاحة هسه. جرّب بعد شوي أو اختار نسخة ثانية.'
+            ? sourcesBlocked
+              ? '⚠️ ما گدرت أجهّز ملف صوت: يوتيوب أو مصادر الصوت قيّدت الطلبات هسه. مو دليل إن الفيديو محذوف أو رابطك غلط؛ جرّب بعدين.'
+              : '⚠️ ما گدرت أجهّز ملف صالح للنسخة المختارة من المصادر المتاحة هسه. جرّب بعد شوي أو اختار نسخة ثانية.'
             : outcome === 'rejected'
               ? '⚠️ تيليگرام رفض ملفات النسخة المختارة اللي لكيتها. جرّب بعد شوي أو اختار نسخة ثانية.'
               : '⚠️ تيليگرام رفض الإرسال أو ما تأكدت من نتيجته. شوف المحادثة قبل ما تعيد المحاولة.';

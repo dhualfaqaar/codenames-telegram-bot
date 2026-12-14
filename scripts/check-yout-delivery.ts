@@ -128,7 +128,7 @@ try {
   assert(reports[0][1].includes('native: no-audio') && reports[0][1].includes('fak-audio: no-audio'));
   assert(!reports[0][1].includes('-100')); assert(!reports[0][1].includes('https://'));
   assert.equal(uploads,0,'no fabricated audio when the reported providers are blocked');
-  assert(edits.at(-1)[2].includes('ما گدرت أجهّز'), 'the user sees the preparation failure');
+  assert(edits.at(-1)[2].includes('ما گدرت أجهّز') && edits.at(-1)[2].includes('مو دليل إن الفيديو محذوف'), 'provider outage must not blame the video');
   assert(!calls.some(u=>/soundcloud|saavn|hearthis/i.test(u)), 'never substitute another video or song');
   await run('bad-media');
   assert.equal(uploads,2,'explicit file rejection may use a second provider');
