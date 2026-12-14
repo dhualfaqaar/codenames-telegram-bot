@@ -2218,6 +2218,32 @@ export function extractYoutubeVideoId(url: string): string | null {
 }
 
 /** جمع الكوكيز عبر سلسلة التحويلات اليدوية (ضروري لتحميل فيديو تيك توك مباشرة من CDN الأصلي بدون 403) */
+// Instagram throttles by the outgoing Worker IP, not by a post's tracking query.
+// Park only Instagram-owned hosts after 429; independent view mirrors remain usable.
+const INSTAGRAM_PARK_MS = 2 * 60_000;
+const INSTAGRAM_PARK_MAX_MS = 15 * 60_000;
+let instagramParkedUntil = 0;
+
+function isInstagramHost(raw: string): boolean {
+  try {
+    const host = new URL(raw).hostname.toLowerCase();
+    return host === 'instagram.com' || host.endsWith('.instagram.com');
+  } catch { return false; }
+}
+
+function instagramCooldownRemainingMs(now = Date.now()): number {
+  return Math.max(0, instagramParkedUntil - now);
+}
+
+function noteInstagramThrottle(raw: string, status: number, retryAfter?: string | null): boolean {
+  if (status !== 429 || !isInstagramHost(raw)) return false;
+  const seconds = Number(retryAfter || 0);
+  const requested = Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : 0;
+  instagramParkedUntil = Math.max(instagramParkedUntil,
+    Date.now() + Math.min(INSTAGRAM_PARK_MAX_MS, Math.max(INSTAGRAM_PARK_MS, requested)));
+  return true;
+}
+
 async function fetchWithCookieChain(initialUrl: string, ua = BROWSER_UA): Promise<{ finalUrl: string; html: string; cookies: string } | null> {
   let currentUrl = initialUrl;
   const cookieMap = new Map<string, string>();
@@ -2225,6 +2251,7 @@ async function fetchWithCookieChain(initialUrl: string, ua = BROWSER_UA): Promis
   for (let hop = 0; hop < 6; hop++) {
     // A parked host is not asked again: every extra call renews the throttle.
     if (isTikTokHost(currentUrl) && tiktokCooldownRemainingMs() > 0) return null;
+    if (isInstagramHost(currentUrl) && instagramCooldownRemainingMs() > 0) return null;
     const cookieHeader = Array.from(cookieMap.entries())
       .map(([k, v]) => `${k}=${v}`)
       .join('; ');
@@ -2236,6 +2263,10 @@ async function fetchWithCookieChain(initialUrl: string, ua = BROWSER_UA): Promis
     if (cookieHeader) headers.Cookie = cookieHeader;
 
     const res = await boundedFetch(currentUrl, { redirect: 'manual', headers });
+    if (noteInstagramThrottle(currentUrl, res.status, res.headers.get('retry-after'))) {
+      await res.body?.cancel().catch(() => undefined);
+      return null;
+    }
     if (noteTikTokThrottle(currentUrl, res.status, res.headers.get('retry-after'))) {
       await res.body?.cancel().catch(() => undefined);
       return null;
@@ -2931,6 +2962,7 @@ async function downloadInstagram(url: string): Promise<SocialDownloadResult> {
 
   // الطبقة 2: صفحة التضمين الرسمية Embed (تعمل بدون تسجيل دخول على جميع المنشورات العامة!)
   for (const embPath of [`https://www.instagram.com/p/${shortcode}/embed/captioned/`, `https://www.instagram.com/reel/${shortcode}/embed/`]) {
+    if (instagramCooldownRemainingMs() > 0) break;
     try {
       const emb = await boundedFetch(embPath, {
         headers: {
@@ -2939,6 +2971,10 @@ async function downloadInstagram(url: string): Promise<SocialDownloadResult> {
           'Accept-Language': 'en-US,en;q=0.9'
         }
       });
+      if (noteInstagramThrottle(embPath, emb.status, emb.headers.get('retry-after'))) {
+        await emb.body?.cancel().catch(() => undefined);
+        break;
+      }
       if (!emb.ok) continue;
       const rawHtml = await emb.text();
       const unescaped = rawHtml
@@ -2971,6 +3007,7 @@ async function downloadInstagram(url: string): Promise<SocialDownloadResult> {
     ['https://www.instagram.com/api/graphql', '8845758582119845'],
     ['https://www.instagram.com/graphql/query', '10015901848480474']
   ] as const) {
+    if (instagramCooldownRemainingMs() > 0) break;
     try {
       const form = new URLSearchParams({
         av: '0',
@@ -3013,6 +3050,10 @@ async function downloadInstagram(url: string): Promise<SocialDownloadResult> {
         headers: gqlHeaders,
         body: form.toString()
       });
+      if (noteInstagramThrottle(gqlEndpoint, r.status, r.headers.get('retry-after'))) {
+        await r.body?.cancel().catch(() => undefined);
+        break;
+      }
       if (!r.ok) continue;
       const j: any = await r.json();
       const media = j?.data?.xdt_shortcode_media;
@@ -3053,13 +3094,19 @@ async function downloadInstagram(url: string): Promise<SocialDownloadResult> {
     {
       name: 'instagram:embed',
       run: async () => {
-        const r = await boundedFetch(`https://www.instagram.com/${igPathKind}/${shortcode}/embed/captioned/`, {
+        if (instagramCooldownRemainingMs() > 0) return null;
+        const embedUrl = `https://www.instagram.com/${igPathKind}/${shortcode}/embed/captioned/`;
+        const r = await boundedFetch(embedUrl, {
           headers: {
             'User-Agent': BROWSER_UA,
             'Accept-Language': 'en-US,en;q=0.9',
             Referer: 'https://www.instagram.com/'
           }
         });
+        if (noteInstagramThrottle(embedUrl, r.status, r.headers.get('retry-after'))) {
+          await r.body?.cancel().catch(() => undefined);
+          return null;
+        }
         if (!r.ok) return null;
         const html = await r.text();
         const videoUrl =
@@ -3405,7 +3452,7 @@ function attemptsSince(since: number): ProviderAttempt[] {
 
 /** How long the platform's own throttle still runs, so the message can say it. */
 function cooldownFor(platform: SocialPlatform): number {
-  return platform === 'tt' ? tiktokCooldownRemainingMs() : 0;
+  return platform === 'tt' ? tiktokCooldownRemainingMs() : platform === 'ig' ? instagramCooldownRemainingMs() : 0;
 }
 
 function plainPlatformLabel(platform: SocialPlatform): string {
@@ -3471,13 +3518,13 @@ export async function downloadFromPlatform(platform: SocialPlatform, rawInput: s
   const attempts = attemptsSince(started);
   const summary = summarizeFailures(attempts, label, { waitMs: cooldownFor(platform) });
   const trace = traceSnapshotSince(started);
-  const instagramBlocked = platform === 'ig' && trace.some(entry =>
-    !entry.ok && /(^|\.)instagram\.com$/.test(entry.provider) && (entry.status === 403 || entry.status === 429));
+  const instagramBlocked = platform === 'ig' && (instagramCooldownRemainingMs() > 0 || trace.some(entry =>
+    !entry.ok && /(^|\.)instagram\.com$/.test(entry.provider) && (entry.status === 403 || entry.status === 429)));
   const instagramStatuses = [...new Set(trace.filter(entry =>
     !entry.ok && /(^|\.)instagram\.com$/.test(entry.provider) && (entry.status === 403 || entry.status === 429))
     .map(entry => entry.status))];
   const instagramError = instagramBlocked
-    ? `⚠️ إنستغرام رفض أو حدّد طلبات التحميل هسه (HTTP ${instagramStatuses.join('/')})، والمصادر البديلة ما وفّرت ملف صالح. ما نكدر نجزم إن حساب المنشور خاص أو الرابط غلط. جرّب بعدين.`
+    ? `⚠️ إنستغرام رفض أو حدّد طلبات التحميل هسه (${instagramStatuses.length ? `HTTP ${instagramStatuses.join('/')}` : 'تقييد 429 مستمر من محاولة سابقة'})، والمصادر البديلة ما وفّرت ملف صالح. ما نكدر نجزم إن حساب المنشور خاص أو الرابط غلط. جرّب بعدين.`
     : undefined;
   return {
     ...result,
@@ -3533,6 +3580,7 @@ export function mediaProviderReport(now = Date.now()) {
 export function resetMediaProviders(): void {
   providerHealth.reset();
   resetTikTokCooldown();
+  instagramParkedUntil = 0;
 }
 
 export {

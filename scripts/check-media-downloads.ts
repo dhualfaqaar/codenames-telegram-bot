@@ -254,6 +254,32 @@ async function main(): Promise<void> {
     Boolean(igBlocked.error?.includes('ما نكدر نجزم')) && !igBlocked.error?.includes('تأكد أن الحساب عام'));
   check('منشور صورة يبقى بمسار p الأصلي', igPaths.includes('/p/MockPostId/'));
 
+  resetMediaProviders();
+  const reelCalls: string[] = [];
+  const blockedReelFetch: Stub = async input => {
+    const url = new URL(String(input));
+    reelCalls.push(`${url.hostname}${url.pathname}`);
+    return new Response('', { status: url.hostname === 'www.instagram.com' ? 429 :
+      url.hostname === 'ddinstagram.com' ? 530 : 404 });
+  };
+  const firstReel = await withFetch(blockedReelFetch, () =>
+    downloadFromPlatform('ig', 'https://www.instagram.com/reel/SampleReel1/?hvrq=tracking'));
+  check('ريل: 429 واحد ما يعيد ضرب مضيفات إنستغرام',
+    reelCalls.filter(call => call.startsWith('www.instagram.com')).length === 1,
+    JSON.stringify(reelCalls.filter(call => call.startsWith('www.instagram.com'))));
+  check('ريل: الرابط يُطلب بلا معامل المشاركة', reelCalls.includes('www.instagram.com/reel/SampleReel1/') &&
+    !reelCalls.some(call => call.includes('tracking')));
+  check('ريل: المرايا المستقلة تبقى متاحة بعد 429', reelCalls.some(call => call.startsWith('ddinstagram.com')));
+  reelCalls.length = 0;
+  const retryReel = await withFetch(blockedReelFetch, () =>
+    downloadFromPlatform('ig', 'https://www.instagram.com/reel/SampleReel1/'));
+  check('ريل: إعادة المحاولة لا تجدّد تقييد إنستغرام',
+    !reelCalls.some(call => call.startsWith('www.instagram.com')) && !retryReel.ok &&
+    Boolean(retryReel.error?.includes('429')) && Boolean(retryReel.error?.includes('ما نكدر نجزم')));
+  check('ريل: أول فشل يوضح التقييد ولا يلوم الرابط', !firstReel.ok &&
+    Boolean(firstReel.error?.includes('HTTP 429')) && Boolean(firstReel.error?.includes('ما نكدر نجزم')));
+  resetMediaProviders();
+
   // 7) كاش المنشور (نفس الرابط مرتين) ─────────────────────────────────────────
   console.log('\n7) كاش المنشور');
   clearMediaCache();
