@@ -2826,8 +2826,8 @@ export class TelegramBotManager {
       const diag = await MS.diagnoseDownload(platform, firstUrl);
       const rows = diag.trace.slice(-18).map(entry => {
         const status = entry.status ? `HTTP ${entry.status}` : 'بلا استجابة';
-        const size = entry.bytes ? ` · ${Math.round(entry.bytes / 1024)}KB` : '';
-        const reason = !entry.ok && entry.reason ? ` (${this.mdSafe(entry.reason)})` : '';
+        const size = entry.bytes ? ` · حجم مُعلَن ${Math.round(entry.bytes / 1024)}KB (مو ملف مُتحقَّق)` : '';
+        const reason = entry.reason ? ` (${this.mdSafe(entry.reason)})` : '';
         return `• ${this.mdSafe(entry.provider)} → ${this.mdSafe(status)}${size} · ${entry.ms}ms${reason}`;
       });
       const head =

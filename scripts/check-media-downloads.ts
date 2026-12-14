@@ -280,6 +280,66 @@ async function main(): Promise<void> {
     Boolean(firstReel.error?.includes('HTTP 429')) && Boolean(firstReel.error?.includes('ما نكدر نجزم')));
   resetMediaProviders();
 
+  const mp4 = new Uint8Array(5000);
+  mp4.set([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70]);
+  const igMirrorStub: Stub = async input => {
+    const url = new URL(String(input));
+    if (url.hostname === 'www.instagram.com') return new Response('', { status: 429 });
+    if (url.hostname !== 'kkinstagram.com') return new Response('', { status: 404 });
+    return new Response(mp4, { status: 200,
+      headers: { 'content-type': 'video/mp4', 'content-length': String(mp4.length) } });
+  };
+  const directMirror = await withFetch(igMirrorStub, () =>
+    downloadFromPlatform('ig', 'https://www.instagram.com/reel/DirectMirror1/'));
+  check('ريل: مرآة ترجع MP4 مباشر بدون og:video ينجح',
+    directMirror.ok && directMirror.items[0]?.kind === 'video' && directMirror.items[0]?.bytes?.length === mp4.length);
+  resetMediaProviders();
+  clearMediaCache();
+
+  const igCoverOnly: Stub = async input => {
+    const url = new URL(String(input));
+    if (url.hostname === 'www.instagram.com') return new Response('', { status: 429 });
+    if (url.hostname !== 'kkinstagram.com') return new Response('', { status: 404 });
+    return new Response('<meta property="og:image" content="https://cdn.example.test/cover.jpg">',
+      { status: 200, headers: { 'content-type': 'text/html', 'content-length': '72' } });
+  };
+  const coverOnly = await withFetch(igCoverOnly, () =>
+    diagnoseDownload('ig', 'https://www.instagram.com/reel/CoverOnly1/'));
+  check('ريل: مرآة 200 فيها صورة غلاف فقط لا تُقبل كفيديو', !coverOnly.result.ok &&
+    coverOnly.trace.some(entry => entry.reason?.includes('cover image only; no video')));
+  resetMediaProviders();
+  clearMediaCache();
+
+  const igLinkedVideo: Stub = async input => {
+    const url = new URL(String(input));
+    if (url.hostname === 'www.instagram.com') return new Response('', { status: 429 });
+    if (url.hostname === 'cdn.example.test') return new Response(mp4, { status: 200,
+      headers: { 'content-type': 'video/mp4', 'content-length': String(mp4.length) } });
+    if (url.hostname !== 'kkinstagram.com') return new Response('', { status: 404 });
+    return new Response('<meta property="og:video" content="https://cdn.example.test/reel.mp4">',
+      { status: 200, headers: { 'content-type': 'text/html' } });
+  };
+  const linkedVideo = await withFetch(igLinkedVideo, () =>
+    downloadFromPlatform('ig', 'https://www.instagram.com/reel/LinkedVideo1/'));
+  check('ريل: صفحة مرآة HTML برابط فيديو MP4 موثّق تنجح', linkedVideo.ok &&
+    linkedVideo.items[0]?.kind === 'video' && linkedVideo.items[0]?.bytes?.length === mp4.length);
+  resetMediaProviders();
+  clearMediaCache();
+
+  const igFakeVideo: Stub = async input => {
+    const url = new URL(String(input));
+    if (url.hostname === 'www.instagram.com') return new Response('', { status: 429 });
+    if (url.hostname !== 'kkinstagram.com') return new Response('', { status: 404 });
+    return new Response(new Uint8Array(5000).fill(0xff), { status: 200,
+      headers: { 'content-type': 'video/mp4', 'content-length': '5000' } });
+  };
+  const fakeVideo = await withFetch(igFakeVideo, () =>
+    diagnoseDownload('ig', 'https://www.instagram.com/reel/FakeVideo1/'));
+  check('ريل: مرآة تعلن MP4 لكن البايتات مو فيديو تُرفض', !fakeVideo.result.ok &&
+    fakeVideo.trace.some(entry => entry.reason?.includes('direct video response invalid')));
+  resetMediaProviders();
+  clearMediaCache();
+
   // 7) كاش المنشور (نفس الرابط مرتين) ─────────────────────────────────────────
   console.log('\n7) كاش المنشور');
   clearMediaCache();
