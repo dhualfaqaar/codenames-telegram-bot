@@ -15,8 +15,13 @@ export function ownerIssueContext(update: any): string {
   if (/^(yts:|\/?(?:يوت|yout)(?:\s|:|$))/.test(callback || text)) return 'بحث/إرسال أغنية يوت';
   if (/^(dl|social|svc:dl)/.test(callback) || /^(?:\/)?(?:تحميل|download)(?:\s|$)/.test(text)) return 'تحميل ميديا';
   for (const [key, name] of Object.entries(games)) {
-    if (callback.includes(key) || (text.startsWith('/') && text.slice(1).startsWith(key))) return `لعبة ${name}`;
+    // Short game IDs only match a namespace, not random button tokens.
+    if (callback === key || callback.startsWith(`${key}:`) || callback.startsWith(`${key}j:`) ||
+        callback.startsWith(`hub:g:${key}`) || callback.startsWith(`hub:bot:${key}`) ||
+        (text.startsWith('/') && (text.slice(1) === key || text.slice(1).startsWith(`${key} `)))) return `لعبة ${name}`;
   }
+  if (callback.startsWith('rpsb:')) return 'لعبة حجرة ورقة مقص';
+  if (callback.startsWith('wn:')) return 'لعبة من يعرفني';
   if (callback.startsWith('wh:') || text.startsWith('/whisper')) return 'همسات';
   return callback ? 'زر داخل البوت (اللعبة غير معروفة)' : text ? 'رسالة/أمر (القسم غير معروف)' : 'تحديث تيليگرام (القسم غير معروف)';
 }
