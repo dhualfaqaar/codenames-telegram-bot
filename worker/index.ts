@@ -326,6 +326,7 @@ export class BotState {
       testWhoKnowsInvites: this.env.DEPLOYMENT_ENV === 'test',
       testUserAccess: this.env.DEPLOYMENT_ENV === 'test' && this.env.PREVIEW_MODE !== 'true' ? async uid => (await this.state.storage.get(testerKey(uid))) === true : undefined,
       // Atomic reservation before reporting, separate from the game snapshot.
+      ownerIssueReportsEnabled: this.env.DEPLOYMENT_ENV !== 'test' && this.env.PREVIEW_MODE !== 'true',
       nextYoutIssueNumber: async () => this.state.storage.transaction(async (txn:any) => {
         const previous=await txn.get('yout:issue-counter');
         if (previous !== undefined && (!Number.isSafeInteger(previous) || previous < 0)) throw new Error('invalid yout issue counter');
@@ -506,8 +507,31 @@ export class BotState {
       const result = await this.studyRooms.handle(payload.user, payload.action === 'snapshot' ? 'GET' : 'POST', payload.body);
       return Response.json(result.data, {status: result.status, headers: {'Cache-Control':'no-store'}});
     }
-    if (pathname.startsWith('/api/amongus')) return this.amongUsRooms.handle(request);
-    if (pathname.startsWith('/api/interactive/rooms') || pathname.startsWith('/api/interactive/matchmaking')) return this.interactiveRooms.handle(request);
+    if (pathname.startsWith('/api/amongus') || pathname.startsWith('/api/interactive/rooms') || pathname.startsWith('/api/interactive/matchmaking')) {
+      // Only server failures, not invalid buttons/expired rooms (4xx). A room
+      // request may have no verified Telegram user, so never attribute it to one.
+      const gameNames: Record<string, string> = {chess:'شطرنج',uno:'أونو',gartic:'رسم',poker:'بوكر',sudoku:'سودوكو',codenames:'كودنيمز'};
+      const kind = pathname.startsWith('/api/amongus') ? 'لعبة أمونغ أس' :
+        pathname.startsWith('/api/interactive/matchmaking') ? 'مطابقة الألعاب' : 'لعبة تفاعلية';
+      const payload = request.method === 'POST' && pathname === '/api/interactive/rooms'
+        ? await request.clone().json().catch(() => null) as {game?: string} | null : null;
+      const context = payload?.game && gameNames[payload.game] ? `لعبة ${gameNames[payload.game]}` : kind;
+      try {
+        const result = pathname.startsWith('/api/amongus') ? await this.amongUsRooms.handle(request) : await this.interactiveRooms.handle(request);
+        if (result.status >= 500 && this.env.PREVIEW_MODE !== 'true') {
+          try { const bot = await this.getBot(); await bot.reportMiniAppFailure(context, `الخادم رجع HTTP ${result.status}`); }
+          catch { console.error('GAME_ROOM_REPORT_FAILED'); }
+        }
+        return result;
+      } catch (error) {
+        logRuntimeFailure('GAME_ROOM_FAILED', error, this.env);
+        if (this.env.PREVIEW_MODE !== 'true') {
+          try { const bot = await this.getBot(); await bot.reportMiniAppFailure(context, 'خطأ بالخادم أثناء اللعب'); }
+          catch { console.error('GAME_ROOM_REPORT_FAILED'); }
+        }
+        return Response.json({error:'تعذّر الاتصال بالغرفة، حاول مرة ثانية'}, {status:503});
+      }
+    }
     const bot = await this.getBot();
     if (pathname === '/interactive-config' && request.method === 'GET') return Response.json({ botUsername: await bot.getBotUsername() }, { headers: { 'Cache-Control': 'public, max-age=300' } });
 

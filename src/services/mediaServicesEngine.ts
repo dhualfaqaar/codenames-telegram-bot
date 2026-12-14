@@ -2875,7 +2875,8 @@ async function downloadInstagram(url: string): Promise<SocialDownloadResult> {
 
   // الطبقة 1: السحب المباشر من صفحة إنستغرام الرسمية SSR (<script type="application/json"> Polaris video_versions / image_versions2) تماماً مثل طريقة تيك توك الشغّالة 100%!
   try {
-    const pageChain = await fetchWithCookieChain(`https://www.instagram.com/reel/${shortcode}/`, BROWSER_UA);
+    // Keep the original post type: Instagram can reject /reel/ for photo shortcodes.
+    const pageChain = await fetchWithCookieChain(`https://www.instagram.com/${igPathKind}/${shortcode}/`, BROWSER_UA);
     if (pageChain?.html) {
       liveCookies = pageChain.cookies || '';
       const lsdMatch =
@@ -3466,14 +3467,23 @@ export async function downloadFromPlatform(platform: SocialPlatform, rawInput: s
     return result;
   }
 
-  // A plain "make sure it is public" hides a broken mirror: say what really failed.
+  // A plain "make sure it is public" hides a blocked origin or broken mirrors.
   const attempts = attemptsSince(started);
   const summary = summarizeFailures(attempts, label, { waitMs: cooldownFor(platform) });
+  const trace = traceSnapshotSince(started);
+  const instagramBlocked = platform === 'ig' && trace.some(entry =>
+    !entry.ok && /(^|\.)instagram\.com$/.test(entry.provider) && (entry.status === 403 || entry.status === 429));
+  const instagramStatuses = [...new Set(trace.filter(entry =>
+    !entry.ok && /(^|\.)instagram\.com$/.test(entry.provider) && (entry.status === 403 || entry.status === 429))
+    .map(entry => entry.status))];
+  const instagramError = instagramBlocked
+    ? `⚠️ إنستغرام رفض أو حدّد طلبات التحميل هسه (HTTP ${instagramStatuses.join('/')})، والمصادر البديلة ما وفّرت ملف صالح. ما نكدر نجزم إن حساب المنشور خاص أو الرابط غلط. جرّب بعدين.`
+    : undefined;
   return {
     ...result,
-    error: summary.serviceDown ? summary.text : result.error || summary.text,
+    error: instagramError || (summary.serviceDown ? summary.text : result.error || summary.text),
     diagnostics: {
-      serviceDown: summary.serviceDown,
+      serviceDown: instagramBlocked || summary.serviceDown,
       providers: summary.providers,
       kinds: summary.kinds,
       elapsedMs: Date.now() - started,

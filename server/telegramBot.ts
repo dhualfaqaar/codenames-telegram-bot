@@ -17,6 +17,7 @@ import { classifyTelegramMedia } from '../src/services/mediaKind';
 import * as ARX from '../src/services/arenaGamesEngine';
 import * as Measure from '../src/services/measurementGames';
 import { escapeTelegramHtml, telegramUserLink, telegramUsername } from '../src/services/telegramUserHtml';
+import { ownerIssueContext, ownerIssueReason, socialIssueReason } from '../src/services/ownerIssueContext';
 import { randomMeasurementComments } from '../src/services/measurementComments';
 import * as TRN from '../src/services/tournamentEngine';
 import * as STORY from '../src/services/truthLieEngine';
@@ -1264,6 +1265,8 @@ export class TelegramBotManager {
   private songSearches: Map<string, MS.SongSearchHit[]> = new Map();
   private youtDeliveries = new Set<string>();
   private youtIssueCounter = 0;
+  private ownerIssueReportsEnabled = true;
+  private readonly recentOwnerIssues = new Map<string, number>();
   private youtIssueQueue: Promise<void> = Promise.resolve();
   private readonly nextYoutIssueNumber?: () => Promise<number>;
   private commandsSyncVer: number = 0;
@@ -1287,6 +1290,7 @@ export class TelegramBotManager {
       bookStorage?: BookStorageAdapter;
       scheduleChannelImport?: () => Promise<void>;
       nextYoutIssueNumber?: () => Promise<number>;
+      ownerIssueReportsEnabled?: boolean;
     } = {}
   ) {
     if (initialToken) {
@@ -1298,6 +1302,7 @@ export class TelegramBotManager {
     this.testWhoKnowsInvites = serviceConfig.testWhoKnowsInvites === true;
     this.testUserAccess = serviceConfig.testUserAccess;
     this.nextYoutIssueNumber = serviceConfig.nextYoutIssueNumber;
+    this.ownerIssueReportsEnabled = serviceConfig.ownerIssueReportsEnabled !== false;
     this.geminiApiKey = String(serviceConfig.geminiApiKey || process.env.GEMINI_API_KEY || '').trim();
     this.openSubtitlesApiKey = String(serviceConfig.openSubtitlesApiKey || process.env.OPEN_SUBTITLES_API_KEY || '').trim();
     this.openSubtitlesUserAgent = String(serviceConfig.openSubtitlesUserAgent || process.env.OPEN_SUBTITLES_USER_AGENT || 'CodenamesTelegramBot v1.0').trim();
@@ -2589,8 +2594,34 @@ export class TelegramBotManager {
         await this.handleInlineQuery(update.inline_query);
       }
     } catch (e: any) {
-      console.error('Error handling Telegram update:', e);
+      console.error('Error handling Telegram update:', ownerIssueReason(e));
+      const sender = update.message?.from || update.channel_post?.from || update.callback_query?.from || update.inline_query?.from;
+      await this.reportOwnerIssue(sender, ownerIssueContext(update), ownerIssueReason(e));
     }
+  }
+
+  /** Server-side Mini App failures can have no trustworthy Telegram actor; never guess one. */
+  public async reportMiniAppFailure(game: string, reason: string): Promise<void> {
+    // A polling game can issue many requests per second during an outage.
+    const key = `${game}:${reason}`;
+    if (Date.now() - (this.recentOwnerIssues.get(key) || 0) < 60_000) return;
+    if (this.recentOwnerIssues.size > 100) this.recentOwnerIssues.clear();
+    this.recentOwnerIssues.set(key, Date.now());
+    await this.reportOwnerIssue(undefined, game, reason);
+  }
+
+  /** Report actual failures only; do not send raw messages, callback data or stack traces. */
+  private async reportOwnerIssue(sender: Pick<TelegramUser, 'id' | 'first_name' | 'last_name'> | undefined, context: string, reason: string): Promise<void> {
+    if (!this.ownerId || !this.ownerIssueReportsEnabled) return;
+    const task = this.youtIssueQueue.then(async () => {
+      const number = this.nextYoutIssueNumber ? await this.nextYoutIssueNumber() : ++this.youtIssueCounter;
+      const actor = sender ? telegramUserLink(sender.id, [sender.first_name, sender.last_name].filter(Boolean).join(' ') || 'مستخدم') : 'مستخدم غير معروف';
+      const text = `🧪 مشكلة #${number}\n👤 ${actor}\nالقسم: ${escapeTelegramHtml(context)}\nالسبب: ${escapeTelegramHtml(reason)}`;
+      const sent = await this.sendMessage(this.ownerId!, text, undefined, 'HTML', 5000);
+      if (!sent?.ok) console.error('OWNER_ISSUE_REPORT_FAILED');
+    });
+    this.youtIssueQueue = task.catch(() => {});
+    await task.catch(() => console.error('OWNER_ISSUE_REPORT_FAILED'));
   }
 
   private isWhisperLauncherTrigger(rawText: string): boolean {
@@ -8999,7 +9030,7 @@ export class TelegramBotManager {
         await this.acquireDownloadSlot(); acquired = true;
         let outcome: MS.YoutDeliveryOutcome;
         // Capture bounded diagnostics for the owner only, for any user's selection.
-        const ownerDiagnostic = Boolean(this.ownerId);
+        const ownerDiagnostic = Boolean(this.ownerId && this.ownerIssueReportsEnabled);
         const youtStages: MS.YoutStage[] = [];
         const telegramDetails: string[] = [];
         if (hit.videoId.startsWith('yt:')) {
@@ -9033,7 +9064,7 @@ export class TelegramBotManager {
               ? `YouTube ID: ${hit.videoId.slice(3)}` : hit.videoId.startsWith('sc:') && /^\d{1,20}$/.test(hit.videoId.slice(3))
                 ? `SoundCloud ID: ${hit.videoId.slice(3)}` : `المصدر: ${hit.videoId.split(':')[0]}`;
             const rows = youtStages.map(stage => `${stage.provider}: ${stage.result} (${(stage.ms/1000).toFixed(1)}s) ${stage.details.join(', ')}`);
-            const lines=[source, `النتيجة: ${outcome}`, ...rows, ...telegramDetails.map(detail => `Telegram: ${detail}`)];
+            const lines=['القسم: بحث/إرسال أغنية يوت', source, `النتيجة: ${outcome}`, ...rows, ...telegramDetails.map(detail => `Telegram: ${detail}`)];
             const owner=this.ownerId!;
             // Serial allocation/send prevents concurrent failures reusing a number.
             // Only a sequence number is stored; no search text, URLs or media.
@@ -11595,6 +11626,12 @@ export class TelegramBotManager {
         } else {
           await this.sendMessage(userId, errText, failKb);
         }
+        // Validation errors are not service outages; report only attempted downloads.
+        if (result.diagnostics?.trace?.length || result.diagnostics?.timedOut) {
+          const rec = this.users.get(userId);
+          await this.reportOwnerIssue({ id: Number(userId), first_name: rec?.name || 'مستخدم' },
+            `تحميل ${MS.socialPlatformLabel(platform)}`, socialIssueReason(result.diagnostics?.trace));
+        }
         return;
       }
 
@@ -11612,6 +11649,9 @@ export class TelegramBotManager {
         await this.sendMessage(userId, deliveredInline
           ? 'انرسلت الملفات المتاحة، وبعض الملفات ما كدرت أرسلها بصيغتها الصحيحة أو حجمها كبير.'
           : 'ما كدرت أرسل الملف بصيغته الصحيحة أو حجمه أكبر من حد الإرسال. جرّب رابط ثاني أو أعد المحاولة.');
+        const rec = this.users.get(userId);
+        await this.reportOwnerIssue({ id: Number(userId), first_name: rec?.name || 'مستخدم' },
+          `إرسال ملف ${MS.socialPlatformLabel(platform)}`, deliveredInline ? 'بعض الملفات فشلت بالإرسال' : 'كل الملفات فشلت بالإرسال أو حجمها كبير');
       }
     } finally {
       this.releaseDownloadSlot();
