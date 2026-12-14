@@ -2874,6 +2874,45 @@ async function downloadPinterest(url: string): Promise<SocialDownloadResult> {
   return { ok: false, items: [], error: '⚠️ تعذّر استخراج المنشور من بنترست — تأكد من إرسال رابط المنشور الصحيح.' };
 }
 
+/** Instagram reels must be actual MP4 files, never thumbnails or an HTTP 200 HTML challenge. */
+function isIgMp4(bytes: Uint8Array): boolean {
+  return bytes.length >= 8 && bytes[4] === 0x66 && bytes[5] === 0x74 &&
+    bytes[6] === 0x79 && bytes[7] === 0x70;
+}
+
+async function tryFetchIgVideo(url: string, headers?: Record<string, string>): Promise<Uint8Array | null> {
+  const bytes = await tryFetchMediaBytes(url, headers, 4_000);
+  if (bytes && isIgMp4(bytes)) return bytes;
+  const host = (() => { try { return new URL(url).hostname; } catch { return 'invalid-media-url'; } })();
+  tracePush({ provider: `ig:video:${host}`, ok: false, reason: bytes ? 'video is not MP4' : 'video URL did not return complete media bytes', ms: 0, at: Date.now() });
+  return null;
+}
+
+/** The mirror itself can return the MP4, not an HTML page with og:video. */
+async function readIgMirrorVideo(response: Response): Promise<Uint8Array | null> {
+  const limit = 49 * 1024 * 1024;
+  const length = Number(response.headers.get('content-length') || 0);
+  if (response.status !== 200 || (length && length > limit) || !response.body) return null;
+  const reader = response.body.getReader();
+  const parts: Uint8Array[] = [];
+  const signature = new Uint8Array(8);
+  let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value?.length) continue;
+      if (size < 8) signature.set(value.subarray(0, 8 - size), size);
+      size += value.length;
+      if (size > limit || (size >= 8 && !isIgMp4(signature))) return null;
+      parts.push(value);
+    }
+    if (size < 4_000 || (length && size !== length)) return null;
+    return concatUint8Arrays(parts);
+  } catch { return null; }
+  finally { await reader.cancel().catch(() => undefined); }
+}
+
 /** 📸 تحميل من إنستغرام (5 طبقات مفحوصة بالبايتات: SSR Polaris JSON + Embed الرسمي + GraphQL الحي + وسطاء العرض الفعّالة) */
 async function downloadInstagram(url: string): Promise<SocialDownloadResult> {
   let targetUrl = url;
@@ -2926,7 +2965,7 @@ async function downloadInstagram(url: string): Promise<SocialDownloadResult> {
       if (vidMatches.length > 0) {
         const verifiedItems: DownloadedMediaItem[] = [];
         for (const vu of Array.from(new Set(vidMatches)).slice(0, 5)) {
-          const b = await tryFetchMediaBytes(vu, igHeaders, 4_000);
+          const b = await tryFetchIgVideo(vu, igHeaders);
           if (b) verifiedItems.push({ kind: 'video', url: vu, bytes: b, headers: igHeaders });
         }
         if (verifiedItems.length > 0) {
@@ -2937,7 +2976,7 @@ async function downloadInstagram(url: string): Promise<SocialDownloadResult> {
       // ب) فحص video_url المباشر داخل SSR JSON
       const directVid = unescaped.match(/"video_url"\s*:\s*"(https:\/\/[^"]+)"/)?.[1];
       if (directVid) {
-        const b = await tryFetchMediaBytes(directVid, igHeaders, 4_000);
+        const b = await tryFetchIgVideo(directVid, igHeaders);
         if (b) return { ok: true, items: [{ kind: 'video', url: directVid, bytes: b, headers: igHeaders }] };
       }
 
@@ -2985,7 +3024,7 @@ async function downloadInstagram(url: string): Promise<SocialDownloadResult> {
 
       const vMatch = unescaped.match(/"video_url"\s*:\s*"(https:\/\/[^"]+)"/);
       if (vMatch?.[1]) {
-        const b = await tryFetchMediaBytes(vMatch[1], igHeaders, 4_000);
+        const b = await tryFetchIgVideo(vMatch[1], igHeaders);
         if (b) return { ok: true, items: [{ kind: 'video', url: vMatch[1], bytes: b, headers: igHeaders }] };
       }
 
@@ -3075,7 +3114,7 @@ async function downloadInstagram(url: string): Promise<SocialDownloadResult> {
       }
 
       if (media.is_video && media.video_url) {
-        const b = await tryFetchMediaBytes(String(media.video_url), igHeaders, 4_000);
+        const b = await tryFetchIgVideo(String(media.video_url), igHeaders);
         if (b) return { ok: true, items: [{ kind: 'video', url: String(media.video_url), bytes: b, headers: igHeaders }] };
       }
       if (!media.is_video && media.display_url) {
@@ -3115,7 +3154,7 @@ async function downloadInstagram(url: string): Promise<SocialDownloadResult> {
           '';
         const cleanVideo = videoUrl.replace(/\\u002F/gi, '/').replace(/\\\//g, '/').replace(/&amp;/g, '&');
         if (cleanVideo.startsWith('http')) {
-          const verified = await tryFetchMediaBytes(cleanVideo, { 'User-Agent': BROWSER_UA }, 4_000);
+          const verified = await tryFetchIgVideo(cleanVideo, { 'User-Agent': BROWSER_UA });
           if (verified) {
             return { kind: 'video' as const, url: cleanVideo, bytes: verified, headers: { 'User-Agent': BROWSER_UA } };
           }
@@ -3139,18 +3178,32 @@ async function downloadInstagram(url: string): Promise<SocialDownloadResult> {
     ...['instagramez.com', 'kkinstagram.com', 'vxinstagram.com', 'eeinstagram.com', 'ddinstagram.com'].map(host => ({
       name: host,
       run: async () => {
+        const started = Date.now();
         const r = await boundedFetch(`https://${host}/${igPathKind}/${shortcode}`, {
           headers: { 'User-Agent': TG_BOT_UA },
+          signal: AbortSignal.timeout(MEDIA_STREAM_TIMEOUT_MS),
           redirect: 'follow'
         });
-        if (!r.ok) return null;
+        if (!r.ok) { await r.body?.cancel().catch(() => undefined); return null; }
+        const contentType = (r.headers.get('content-type') || '').toLowerCase();
+        if (contentType.startsWith('video/')) {
+          const bytes = await readIgMirrorVideo(r);
+          if (bytes) return { kind: 'video' as const, url: r.url || `https://${host}/${igPathKind}/${shortcode}`, bytes, headers: { 'User-Agent': TG_BOT_UA } };
+          traceMiss(`ig:mirror:${host}`, 'direct video response invalid or incomplete', started, r.status);
+          return null;
+        }
+        if (contentType && !contentType.includes('html') && !contentType.includes('text/plain')) {
+          traceMiss(`ig:mirror:${host}`, `non-video response (${contentType.slice(0, 60)})`, started, r.status);
+          await r.body?.cancel().catch(() => undefined);
+          return null;
+        }
         const html = await r.text();
         const vidUrl =
           html.match(/property=["']og:video(?::secure_url)?["']\s+content=["']([^"']+)["']/i)?.[1] ||
           html.match(/content=["']([^"']+)["']\s+property=["']og:video["']/i)?.[1];
         if (vidUrl && vidUrl.startsWith('http')) {
           const cleanVid = vidUrl.replace(/&amp;/g, '&');
-          const verified = await tryFetchMediaBytes(cleanVid, { 'User-Agent': BROWSER_UA }, 4000);
+          const verified = await tryFetchIgVideo(cleanVid, { 'User-Agent': BROWSER_UA });
           if (verified) return { kind: 'video' as const, url: cleanVid, bytes: verified, headers: { 'User-Agent': BROWSER_UA } };
         }
         const imgUrl =
@@ -3161,6 +3214,10 @@ async function downloadInstagram(url: string): Promise<SocialDownloadResult> {
           const verified = await tryFetchMediaBytes(cleanImg, { 'User-Agent': BROWSER_UA }, 3000);
           if (verified) return { kind: 'photo' as const, url: cleanImg, bytes: verified, headers: { 'User-Agent': BROWSER_UA } };
         }
+        traceMiss(`ig:mirror:${host}`,
+          vidUrl ? 'og:video found but video bytes rejected' :
+          imgUrl && igPathKind === 'reel' ? 'cover image only; no video' :
+          'HTML has no usable video URL', started, r.status);
         return null;
       }
     }))
