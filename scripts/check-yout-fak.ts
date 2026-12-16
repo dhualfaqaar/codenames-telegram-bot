@@ -1,13 +1,41 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { deliverExactYouTubeAudio, type YoutStage } from '../src/services/mediaServicesEngine';
-import { extractMp4Audio } from '../src/services/mp4Audio';
+import { extractMp4Audio, extractFragmentedMp4Audio, mp4AudioLayout } from '../src/services/mp4Audio';
+import { youtAudioFormat } from '../src/services/youtAudioValidation';
 
 // Real generated MP3, but all providers and delivery are simulated.
 const mp3 = new Uint8Array(readFileSync('scripts/fixtures/yout-tone.mp3'));
 const m4a = new Uint8Array(readFileSync('scripts/fixtures/yout-tone.m4a'));
 const muxed = new Uint8Array(readFileSync('scripts/fixtures/yout-muxed.mp4'));
+const fragmented = new Uint8Array(readFileSync('scripts/fixtures/yout-fragmented-muxed.mp4'));
+const fragmentedAudio = new Uint8Array(readFileSync('scripts/fixtures/yout-fragmented-audio.mp4'));
 const extracted=extractMp4Audio(muxed); assert(extracted);
+const extractedFragmented = extractFragmentedMp4Audio(fragmented); assert(extractedFragmented);
+assert.equal(youtAudioFormat(extractedFragmented), 'm4a');
+assert.equal(mp4AudioLayout(fragmented), 'fragmented');
+assert.equal(mp4AudioLayout(muxed), 'flat');
+assert.equal(extractFragmentedMp4Audio(muxed), null, 'normal MP4 is handled by the existing extractor');
+assert.equal(extractFragmentedMp4Audio(fragmentedAudio), null, 'audio-only input needs no video removal');
+assert.equal(extractFragmentedMp4Audio(fragmented.subarray(0, fragmented.length - 50)), null, 'truncated fragment rejected');
+const missingAudio = Uint8Array.from(fragmented);
+const audioHdlr = new TextEncoder().encode('soun');
+let audioHdlrAt = -1;
+for (let i = 0; i < missingAudio.length - 4; i++) if (audioHdlr.every((byte, j) => missingAudio[i + j] === byte)) { audioHdlrAt = i; break; }
+assert(audioHdlrAt >= 0);
+missingAudio.set(new TextEncoder().encode('vide'), audioHdlrAt);
+assert.equal(extractFragmentedMp4Audio(missingAudio), null, 'no audio track rejected');
+assert(fragmented.some((byte, i) => byte !== extractedFragmented[i]), 'video track and samples must be stripped');
+const mdatAt = fragmented.findIndex((_, i) => i > 1284 && String.fromCharCode(...fragmented.subarray(i, i + 4)) === 'mdat');
+assert(mdatAt > 0);
+assert(extractedFragmented.subarray(mdatAt + 4, mdatAt + 4 + 1023).every(byte => byte === 0), 'video samples must be erased, not merely hidden');
+assert.deepEqual(extractedFragmented.subarray(mdatAt + 4 + 1023, mdatAt + 4 + 1039),
+  fragmented.subarray(mdatAt + 4 + 1023, mdatAt + 4 + 1039), 'audio samples are preserved byte-for-byte');
+const badOffset = Uint8Array.from(fragmented);
+const trunAt = badOffset.findIndex((_, i) => i > 1284 && String.fromCharCode(...badOffset.subarray(i, i + 4)) === 'trun');
+assert(trunAt > 0);
+badOffset.set([0x7f, 0xff, 0xff, 0xff], trunAt + 12); // outside any mdat
+assert.equal(extractFragmentedMp4Audio(badOffset), null, 'out-of-bounds sample offset rejected');
 const largeMuxed = new Uint8Array(20*1024*1024+1);largeMuxed.set(muxed);
 new DataView(largeMuxed.buffer).setUint32(muxed.length,largeMuxed.length-muxed.length);largeMuxed.set([102,114,101,101],muxed.length+4);
 // ID from the owner's production report; all traffic and upload are mocked.
@@ -15,7 +43,7 @@ const id = '0QlCVnE-4YI';
 const origin = 'https://yt-dl-api.faizankhichi.me';
 const hit = {videoId:`yt:${id}`, title:'', artist:'', duration:'', thumbnail:''};
 const oldFetch=globalThis.fetch; const realClock=Date.now;
-type Scenario='valid'|'muxed'|'bad-mp4'|'large-mp4'|'wrong-id'|'wrong-url'|'other-host'|'redirect'|'html'|'partial'|'too-large'|'rate-limit'|'file-rate-limit'|'retry-503'|'always-503'|'retry-after-long'|'retry-429'|'retry-alt-success'|'retry-wrong-id'|'retry-after-huge';
+type Scenario='valid'|'muxed'|'fragmented'|'bad-mp4'|'large-mp4'|'wrong-id'|'wrong-url'|'other-host'|'redirect'|'html'|'partial'|'too-large'|'rate-limit'|'file-rate-limit'|'retry-503'|'always-503'|'retry-after-long'|'retry-429'|'retry-alt-success'|'retry-wrong-id'|'retry-after-huge';
 let scenario:Scenario='valid';
 let requests:string[]=[]; let delivered=0; let metadataCalls=0; let clockOffset=0, advanceClock=false;
 
@@ -47,6 +75,7 @@ globalThis.fetch=async(input:any, init?:RequestInit) => {
   if (scenario==='html') return new Response('<html>oops</html>',{headers:{'content-type':'text/html'}});
   if (scenario==='partial') return new Response(mp3 as unknown as BodyInit,{status:206,headers:{'content-type':'audio/mpeg','content-range':`bytes 0-${mp3.length-1}/${mp3.length*2}`}});
   if (scenario==='muxed') return new Response(muxed as unknown as BodyInit,{headers:{'content-type':'audio/mpeg','content-length':String(muxed.length)}});
+  if (scenario==='fragmented') return new Response(fragmented as unknown as BodyInit,{headers:{'content-type':'video/mp4','content-length':String(fragmented.length)}});
   if (scenario==='large-mp4') return new Response(largeMuxed as unknown as BodyInit,{headers:{'content-type':'video/mp4','content-length':String(largeMuxed.length)}});
   if (scenario==='bad-mp4') return new Response(muxed.subarray(0,muxed.length-128) as unknown as BodyInit,{headers:{'content-type':'video/mp4'}});
   return new Response(mp3 as unknown as BodyInit,{headers:{'content-type':'audio/mpeg','content-length':String(mp3.length)}});
@@ -55,7 +84,7 @@ const run=async(which:Scenario, decision:'sent'|'stop' = 'sent') => {
   scenario=which; requests=[]; delivered=0; metadataCalls=0; advanceClock=false; const stages:YoutStage[]=[];
   const outcome=await deliverExactYouTubeAudio(hit,async payload=>{
     delivered++;
-    if (which==='muxed') {assert.equal(payload.ext,'m4a');assert.deepEqual(payload.bytes,extracted);}
+    if (which==='muxed' || which==='fragmented') {assert.equal(payload.ext,'m4a');assert.deepEqual(payload.bytes,which==='muxed' ? extracted : extractedFragmented);}
     else if (which==='retry-alt-success') {assert.equal(payload.ext,'m4a');assert.deepEqual(payload.bytes,m4a);}
     else {assert.equal(payload.ext,'mp3');assert.deepEqual(payload.bytes,mp3);}
     return decision;
@@ -67,6 +96,9 @@ try {
   assert.equal(result.outcome,'sent'); assert.equal(delivered,1);
   assert(result.stages.some(s=>s.provider==='fak-audio' && s.result==='sent'));
   result=await run('muxed');
+  assert.equal(result.outcome,'sent');assert.equal(delivered,1);
+  assert(result.stages.some(s=>s.details.includes('extracted MP4 audio')));
+  result=await run('fragmented');
   assert.equal(result.outcome,'sent');assert.equal(delivered,1);
   assert(result.stages.some(s=>s.details.includes('extracted MP4 audio')));
   for (const name of ['wrong-id','wrong-url','other-host','redirect','html','partial','too-large','bad-mp4','large-mp4'] as const) {
