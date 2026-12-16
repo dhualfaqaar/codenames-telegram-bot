@@ -43,7 +43,7 @@ const id = '0QlCVnE-4YI';
 const origin = 'https://yt-dl-api.faizankhichi.me';
 const hit = {videoId:`yt:${id}`, title:'', artist:'', duration:'', thumbnail:''};
 const oldFetch=globalThis.fetch; const realClock=Date.now;
-type Scenario='valid'|'muxed'|'fragmented'|'bad-mp4'|'large-mp4'|'wrong-id'|'wrong-url'|'other-host'|'redirect'|'html'|'partial'|'too-large'|'rate-limit'|'file-rate-limit'|'retry-503'|'always-503'|'retry-after-long'|'retry-429'|'retry-alt-success'|'retry-wrong-id'|'retry-after-huge';
+type Scenario='valid'|'muxed'|'fragmented'|'file-502'|'bad-mp4'|'large-mp4'|'wrong-id'|'wrong-url'|'other-host'|'redirect'|'html'|'partial'|'too-large'|'rate-limit'|'file-rate-limit'|'retry-503'|'always-503'|'retry-after-long'|'retry-429'|'retry-alt-success'|'retry-wrong-id'|'retry-after-huge';
 let scenario:Scenario='valid';
 let requests:string[]=[]; let delivered=0; let metadataCalls=0; let clockOffset=0, advanceClock=false;
 
@@ -71,6 +71,7 @@ globalThis.fetch=async(input:any, init?:RequestInit) => {
   }
   assert.equal(url.pathname,'/dl');
   if (scenario==='file-rate-limit') return new Response('',{status:429,headers:{'Retry-After':'60'}});
+  if (scenario==='file-502') return Response.json({error:'upstream failed'}, {status:502});
   if (scenario==='redirect') return new Response(null,{status:302,headers:{location:'https://attacker.example/secret'}});
   if (scenario==='html') return new Response('<html>oops</html>',{headers:{'content-type':'text/html'}});
   if (scenario==='partial') return new Response(mp3 as unknown as BodyInit,{status:206,headers:{'content-type':'audio/mpeg','content-range':`bytes 0-${mp3.length-1}/${mp3.length*2}`}});
@@ -143,5 +144,20 @@ try {
     result=await run('valid');
     assert.equal(delivered,0,'metadata 429 also puts source in cooldown');
   } finally { Date.now=clock; }
+  const after429=Date.now;
+  try {
+    Date.now=()=>after429()+180_000;
+    result=await run('file-502');
+    assert.equal(result.outcome,'unavailable'); assert.equal(delivered,0);
+    assert(result.stages.some(s=>s.provider==='fak-audio' && s.details.includes('file HTTP 502')));
+    result=await run('file-502');
+    assert.equal(delivered,0);
+    assert(!requests.some(u=>u.startsWith(origin)),'same broken video is parked, not hammered again');
+    assert(result.stages.some(s=>s.details.includes('file 5xx cooldown for selected video')));
+    const after502=Date.now;
+    Date.now=()=>after502()+46_000;
+    result=await run('valid'); assert.equal(result.outcome,'sent');
+    assert.equal(delivered,1,'a short file outage must not permanently block the selected ID');
+  } finally { Date.now=after429; }
 } finally {globalThis.fetch=oldFetch; Date.now=realClock;}
-console.log('FAK audio fallback: real MP3 bytes with mocked API, exact ID, URL/redirect safety, partials, size caps, and 429 cooldown passed.');
+console.log('FAK audio fallback: validated MP3/MP4, exact ID, URL safety, 502 per-ID cooldown, partials, size caps and 429 cooldown passed (mocked).');

@@ -337,7 +337,8 @@ async function probeMediaStreamOrBytes(
   minBytes = 1500,
   redirect: RequestRedirect = 'follow',
   onStatus?: (status:number, headers:Headers) => void,
-  maxBytes = 49 * 1024 * 1024
+  maxBytes = 49 * 1024 * 1024,
+  streamTimeoutMs = MEDIA_STREAM_TIMEOUT_MS
 ): Promise<ProbedMediaResult | null> {
   const MAX_TG_BYTES = maxBytes;
   try {
@@ -346,12 +347,12 @@ async function probeMediaStreamOrBytes(
     const r = await boundedFetch(url, {
       redirect,
       // Keep the deadline active while the body is being read too.
-      signal: AbortSignal.timeout(MEDIA_STREAM_TIMEOUT_MS),
+      signal: AbortSignal.timeout(streamTimeoutMs),
       headers: {
         'User-Agent': BROWSER_UA,
         ...(headers || {})
       }
-    }, MEDIA_STREAM_TIMEOUT_MS);
+    }, streamTimeoutMs);
     onStatus?.(r.status,r.headers);
     if (!r.ok) {
       await r.body?.cancel().catch(() => undefined);
@@ -852,8 +853,17 @@ async function extractViaSavetubeCloud(
   const keyBytes = new Uint8Array(keyHex.match(/.{1,2}/g)!.map(b => parseInt(b, 16)));
 
   const cdns: string[] = [];
+  // Metadata and the media body share the same deadline; a failed CDN must
+  // not turn a twelve-second fallback budget into several nine-second waits.
+  const remaining = () => Number.isFinite(deadline)
+    ? Math.max(0, Math.min(MEDIA_STEP_TIMEOUT_MS, deadline - Date.now())) : MEDIA_STEP_TIMEOUT_MS;
+  const fetchStage = (target: string, init: RequestInit) => {
+    const budget = Math.max(1, remaining());
+    return boundedFetch(target, { ...init, signal: AbortSignal.timeout(budget) }, budget);
+  };
   try {
-    const cdnRes = await boundedFetch('https://media.savetube.me/api/random-cdn', {
+    if (remaining() <= 0) return null;
+    const cdnRes = await fetchStage('https://media.savetube.me/api/random-cdn', {
       headers: { 'User-Agent': BROWSER_UA, Accept: 'application/json' }
     });
     detail?.(`cdn HTTP ${cdnRes.status}`);
@@ -874,7 +884,7 @@ async function extractViaSavetubeCloud(
   for (const cdn of cdns.slice(0, 3)) {
     if (Date.now() >= deadline) break;
     try {
-      const infoRes = await boundedFetch(`https://${cdn}/v2/info`, {
+      const infoRes = await fetchStage(`https://${cdn}/v2/info`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -906,7 +916,7 @@ async function extractViaSavetubeCloud(
       const qualities = customQualities || (mode === 'audio' ? ['128'] : ['360', '240', '144']);
       for (const q of qualities) {
         if (Date.now() >= deadline) break;
-        const dlRes = await boundedFetch(`https://${cdn}/download`, {
+        const dlRes = await fetchStage(`https://${cdn}/download`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -926,7 +936,9 @@ async function extractViaSavetubeCloud(
         const dlJson: any = await dlRes.json();
         const fileUrl = dlJson?.data?.downloadUrl;
         if (fileUrl && String(fileUrl).startsWith('http')) {
-          const probed = await probeMediaStreamOrBytes(String(fileUrl), { 'User-Agent': BROWSER_UA }, 8_000);
+          if (Date.now() >= deadline) break;
+          const probed = await probeMediaStreamOrBytes(String(fileUrl), { 'User-Agent': BROWSER_UA }, 8_000, 'follow', undefined, 49 * 1024 * 1024,
+            Math.max(1, Math.min(MEDIA_STREAM_TIMEOUT_MS, deadline - Date.now())));
           if (probed?.bytes && (mode !== 'audio' || !acceptAudio || acceptAudio(probed.bytes))) {
             return {
               url: probed.directUrl,
@@ -967,12 +979,19 @@ async function extractViaOceanSaverCloud(
   detail?: YoutDetail
 ): Promise<CloudExtractResult | null> {
   try {
+    const remaining = () => Number.isFinite(deadline)
+      ? Math.max(0, Math.min(MEDIA_STEP_TIMEOUT_MS, deadline - Date.now())) : MEDIA_STEP_TIMEOUT_MS;
+    const fetchStage = (target: string, init: RequestInit) => {
+      const budget = Math.max(1, remaining());
+      return boundedFetch(target, { ...init, signal: AbortSignal.timeout(budget) }, budget);
+    };
+    if (remaining() <= 0) return null;
     const ytUrl = `https://www.youtube.com/watch?v=${videoId}`;
     const fmt = preferredFormat || (mode === 'audio' ? 'm4a' : '360');
     const startUrl =
       `https://p.oceansaver.in/ajax/download.php?copyright=0&format=${fmt}` +
       `&url=${encodeURIComponent(ytUrl)}&api=dfcb6d76f2f6a9894gjkege8a4ab232222`;
-    const r = await boundedFetch(startUrl, {
+    const r = await fetchStage(startUrl, {
       headers: {
         'User-Agent': BROWSER_UA,
         Accept: 'application/json',
@@ -986,15 +1005,18 @@ async function extractViaOceanSaverCloud(
     if (!jobId) return null;
 
     for (let poll = 0; poll < 9 && Date.now() < deadline; poll++) {
-      await new Promise(res => setTimeout(res, poll === 0 ? 500 : 900));
-      const pr = await boundedFetch(`https://p.oceansaver.in/ajax/progress.php?id=${encodeURIComponent(String(jobId))}`, {
+      await new Promise(res => setTimeout(res, Math.min(remaining(), poll === 0 ? 500 : 900)));
+      if (remaining() <= 0) break;
+      const pr = await fetchStage(`https://p.oceansaver.in/ajax/progress.php?id=${encodeURIComponent(String(jobId))}`, {
         headers: { 'User-Agent': BROWSER_UA, Accept: 'application/json' }
       });
       detail?.(`progress HTTP ${pr.status}`);
       if (!pr.ok) continue;
       const pj: any = await pr.json();
       if (pj?.download_url && String(pj.download_url).startsWith('http')) {
-        const probed = await probeMediaStreamOrBytes(String(pj.download_url), { 'User-Agent': BROWSER_UA }, 8_000);
+        if (remaining() <= 0) break;
+        const probed = await probeMediaStreamOrBytes(String(pj.download_url), { 'User-Agent': BROWSER_UA }, 8_000, 'follow', undefined, 49 * 1024 * 1024,
+          Math.max(1, Math.min(MEDIA_STREAM_TIMEOUT_MS, deadline - Date.now())));
         if (probed?.bytes && (mode !== 'audio' || !acceptAudio || acceptAudio(probed.bytes))) {
           return {
             url: probed.directUrl,
@@ -1824,6 +1846,17 @@ const YOUT_FAK_ORIGIN = 'https://yt-dl-api.faizankhichi.me';
 let fakAttempts:number[] = [];
 let fakBusy = false;
 let fakCooldownUntil = 0;
+// A signed /dl 5xx can be specific to one video. Park that exact ID briefly,
+// not every user's FAK requests; a good metadata response is not a media file.
+const fakFileOutages = new Map<string, number>();
+function fakFileOutageRemaining(videoId: string, now = Date.now()): number {
+  for (const [id, until] of fakFileOutages) if (until <= now) fakFileOutages.delete(id);
+  return Math.max(0, (fakFileOutages.get(videoId) || 0) - now);
+}
+function noteFakFileOutage(videoId: string): void {
+  if (fakFileOutages.size >= 128) fakFileOutages.delete(fakFileOutages.keys().next().value!);
+  fakFileOutages.set(videoId, Date.now() + 45_000);
+}
 function fakBackoff(headers:Headers):void {
   const value=headers.get('retry-after') || '';
   const seconds=Number(value);
@@ -1834,6 +1867,7 @@ function fakBackoff(headers:Headers):void {
 
 async function extractViaFakAudio(videoId:string, detail:YoutDetail, on503?:(notBefore:number)=>void):Promise<ResolvedAudioPayload | null> {
   const now=Date.now();
+  if (fakFileOutageRemaining(videoId, now)) { detail('file 5xx cooldown for selected video'); return null; }
   fakAttempts=fakAttempts.filter(at => at > now - 3_600_000 && at <= now);
   // Below the documented fair-use limit (60/min and 300/hour). The Worker IP
   // may be shared with other clients, so 429 always overrides this local limit.
@@ -1882,6 +1916,7 @@ async function extractViaFakAudio(videoId:string, detail:YoutDetail, on503?:(not
       const type=(headers.get('content-type') || '').toLowerCase();
       detail(`file content-type ${type.includes('json') ? 'json' : type.includes('html') ? 'html' : type.includes('mpeg') ? 'mpeg' : type.includes('mp4') ? 'mp4' : 'other'}`);
       if (status===429) fakBackoff(headers);
+      if (status === 500 || status === 502 || status === 503 || status === 530) noteFakFileOutage(videoId);
     });
     if (!probed?.bytes) { detail(probed?.oversized ? 'file over limit' : 'file body rejected'); return null; }
     const format=youtAudioFormat(probed.bytes);
@@ -2014,26 +2049,47 @@ export async function deliverExactYouTubeAudio(
     const payload = await provider.run(value => { if (details.length < 24) details.push(value); }).catch(() => null);
     return { payload, started, details };
   };
-  // Only prefetch fallbacks after native fails. Fak and Knight are independent
-  // sources for the *same selected ID*; preparing them together removes their
-  // serial network wait, while upload attempts still happen strictly in order.
-  let prefetched: Array<Promise<Prepared>> | null = null;
-  for (let index = 0; index < providers.length; index++) {
-    const provider = providers[index];
-    const { payload, started, details } = index === 1 || index === 2
-      ? await (prefetched ||= [prepare(providers[1]), prepare(providers[2])])[index - 1]
-      : await prepare(provider);
+  // Launch independent sources only after the earlier tier fails. All requests
+  // use the same selected ID; only one Telegram upload runs at a time, and a
+  // successful/uncertain upload never tries another candidate.
+  const use = async (provider: typeof providers[number], prepared: Prepared): Promise<'sent' | 'stop' | 'next'> => {
+    const { payload, started, details } = prepared;
     if (!payload || !isYoutUploadableAudio(payload.bytes)) {
       stages.push(`${provider.name}:no-audio`);
       onStage?.({provider:provider.name,result:'no-audio',ms:Date.now()-started,details});
-      continue;
+      return 'next';
     }
     const result = await deliver(payload).catch(() => 'stop' as const);
     stages.push(`${provider.name}:${result}`);
     onStage?.({provider:provider.name,result,ms:Date.now()-started,details});
+    if (result === 'next') rejected = true;
+    return result;
+  };
+  let prefetched: Array<Promise<Prepared>> | null = null;
+  let independent: Array<Promise<Prepared>> | null = null;
+  for (let index = 0; index < 5; index++) {
+    const provider = providers[index];
+    const prepared = index === 1 || index === 2
+      ? await (prefetched ||= [prepare(providers[1]), prepare(providers[2])])[index - 1]
+      : index === 3 || index === 4
+        ? await (independent ||= [prepare(providers[3]), prepare(providers[4])])[index - 3]
+        : await prepare(provider);
+    const result = await use(provider, prepared);
     if (result === 'sent') return 'sent';
     if (result === 'stop') return finish('uncertain');
-    rejected = true;
+  }
+  // Last two cloud providers can fail independently. Handle the first usable
+  // result as soon as it is prepared rather than blocking on a dead SaveTube
+  // before a ready OceanSaver file. A second file is never uploaded after a
+  // successful or ambiguous Telegram response.
+  const cloud = new Map([5, 6].map(index => [index,
+    prepare(providers[index]).then(prepared => ({ index, prepared }))] as const));
+  while (cloud.size) {
+    const { index, prepared } = await Promise.race(cloud.values());
+    cloud.delete(index);
+    const result = await use(providers[index], prepared);
+    if (result === 'sent') return 'sent';
+    if (result === 'stop') return finish('uncertain');
   }
   // A 503 means this video could not be resolved right now. The provider
   // documents one later retry; other mirrors were tried in the meantime. Never
