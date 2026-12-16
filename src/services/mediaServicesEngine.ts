@@ -1756,7 +1756,15 @@ export async function searchYoutSongs(query:string, limit=5): Promise<SongSearch
   });
   // Do not fill a strong title search with unrelated partial matches. For a
   // longer lyrics query, provider-ranked phrase suggestions remain available.
-  const ordered = complete.length ? complete : usePhraseSearch ? (phrase.length ? phrase : candidates) : ranked;
+  const phraseRanked = [...phrase].map((hit, index) => {
+    // A lyrics hit is only a suggestion. Prefer a plausible official upload
+    // over an unrequested cover/remix without claiming either is the original.
+    const alt = /(?:remix|ريميكس|ريمكس|cover|كفر|karaoke|كاريوكي|slowed|بطيء|live|حفلة)/iu.test(hit.title) &&
+      !/(?:remix|ريميكس|ريمكس|cover|كفر|karaoke|كاريوكي|slowed|بطيء|live|حفلة)/iu.test(q);
+    return { hit, index, alt, official: Boolean(hit.official) };
+  }).sort((a, b) => Number(a.alt) - Number(b.alt) || Number(b.official) - Number(a.official) || a.index - b.index)
+    .map(item => item.hit);
+  const ordered = complete.length ? complete : usePhraseSearch ? (phraseRanked.length ? phraseRanked : candidates) : ranked;
   const seen = new Set<string>(), suggestions:SongSearchHit[] = [];
   for (const hit of ordered) {
     if (suggestions.length >= limit) break;
@@ -1978,10 +1986,21 @@ export async function deliverExactYouTubeAudio(
     if (outcome !== 'sent') console.warn('YOUT_DELIVERY_FAILED', outcome, stages.join(','));
     return outcome;
   };
-  for (const provider of providers) {
-    const started = Date.now();
-    const details:string[] = [];
+  type Prepared = { payload: ResolvedAudioPayload | null; started: number; details: string[] };
+  const prepare = async (provider: typeof providers[number]): Promise<Prepared> => {
+    const started = Date.now(), details: string[] = [];
     const payload = await provider.run(value => { if (details.length < 24) details.push(value); }).catch(() => null);
+    return { payload, started, details };
+  };
+  // Only prefetch fallbacks after native fails. Fak and Knight are independent
+  // sources for the *same selected ID*; preparing them together removes their
+  // serial network wait, while upload attempts still happen strictly in order.
+  let prefetched: Array<Promise<Prepared>> | null = null;
+  for (let index = 0; index < providers.length; index++) {
+    const provider = providers[index];
+    const { payload, started, details } = index === 1 || index === 2
+      ? await (prefetched ||= [prepare(providers[1]), prepare(providers[2])])[index - 1]
+      : await prepare(provider);
     if (!payload || !isYoutUploadableAudio(payload.bytes)) {
       stages.push(`${provider.name}:no-audio`);
       onStage?.({provider:provider.name,result:'no-audio',ms:Date.now()-started,details});
@@ -2766,7 +2785,10 @@ async function downloadPinterest(url: string): Promise<SocialDownloadResult> {
           name: 'pinterest:cookie-chain',
           run: async () => {
             const chain = await fetchWithCookieChain(url, BROWSER_UA);
-            if (!chain?.html || chain.html.length < 4000) return null;
+            if (!chain) return null;
+            // Short pin.it links may resolve to a small but valid Pin page; keep
+            // the canonical URL even when Pinterest sends only sparse metadata.
+            if (!/\/pin\/\d{8,24}/.test(chain.finalUrl) && !/property=["']og:image|"video_list"|pinimg\.com\/videos\//i.test(chain.html)) return null;
             return { finalUrl: chain.finalUrl || url, html: chain.html };
           }
         },
@@ -2776,14 +2798,16 @@ async function downloadPinterest(url: string): Promise<SocialDownloadResult> {
             const r = await boundedFetch(url, { redirect: 'follow', headers: pinPageHeaders });
             if (!r.ok) return null;
             const html = await r.text();
-            if (html.length < 4000) return null;
-            return { finalUrl: (r as any).url || url, html };
+            const finalUrl = r.url || url;
+            if (!/\/pin\/\d{8,24}/.test(finalUrl) && !/property=["']og:image|"video_list"|pinimg\.com\/videos\//i.test(html)) return null;
+            return { finalUrl, html };
           }
         }
       ],
       { timeoutMs: 12_000 }
     );
     const chain = racedPage.value;
+    if (!chain) traceMiss('pinterest:page', 'no usable Pin page or redirect', Date.now());
     let finalUrl = chain?.finalUrl || url;
     let rawHtml = chain?.html || '';
 
@@ -2823,7 +2847,10 @@ async function downloadPinterest(url: string): Promise<SocialDownloadResult> {
       // HLS segments are not necessarily MP4 and cannot be concatenated into one.
       // Never substitute the preview when the page identifies a video pin.
       const looksLikeVideo = mp4Matches.length > 0 || /(?:\.m3u8|"is_video"\s*:\s*true|"video_list"\s*:|property=["']og:video|"type"\s*:\s*"video")/i.test(html);
-      if (looksLikeVideo) return { ok: false, items: [], error: 'تعذّر تحميل الفيديو الأصلي من بنترست.' };
+      if (looksLikeVideo) {
+        traceMiss('pinterest:video', mp4Matches.length ? 'MP4 candidates rejected by CDN or incomplete' : 'video page has no downloadable MP4', Date.now());
+        return { ok: false, items: [], error: 'تعذّر تحميل الفيديو الأصلي من بنترست.' };
+      }
       // 2) استخراج صورة المنشور الحقيقية حصراً عبر وسم المنشور نفسه (og:image / twitter:image) ثم ترقية نفس البصمة فقط إلى originals!
       // ⚠️ ممنوع تماماً التقاط أول رابط originals عشوائي بالصفحة لأن بنترست يضع صورة خلفية متدرجة ملونة بأعلى الصفحة!
       const pinMetaImg =
@@ -2864,7 +2891,8 @@ async function downloadPinterest(url: string): Promise<SocialDownloadResult> {
             };
           }
         }
-      }
+        traceMiss('pinterest:image', 'Pin image candidates rejected by CDN or incomplete', Date.now());
+      } else traceMiss('pinterest:image', 'Pin page has no original image metadata', Date.now());
     }
   } catch {
     // ignore
