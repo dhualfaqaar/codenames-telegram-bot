@@ -6,7 +6,7 @@
  */
 
 import { youtAudioFormat } from './youtAudioValidation';
-import { extractMp4Audio } from './mp4Audio';
+import { extractMp4Audio, extractFragmentedMp4Audio, mp4AudioLayout } from './mp4Audio';
 
 import {
   boundedFetch,
@@ -1892,12 +1892,12 @@ async function extractViaFakAudio(videoId:string, detail:YoutDetail, on503?:(not
     // MP4, remove video tracks without re-encoding; never send video as audio.
     // Limit the input because extraction makes a copy inside the Worker.
     if (format==='m4a' && probed.bytes.length<=20*1024*1024) {
-      const audio=extractMp4Audio(probed.bytes);
+      const audio=extractMp4Audio(probed.bytes) || extractFragmentedMp4Audio(probed.bytes);
       if (audio && youtAudioFormat(audio)==='m4a') {
         detail('extracted MP4 audio');
         return {bytes:audio,ext:'m4a'};
       }
-      detail('MP4 extraction unsupported');
+      detail(`MP4 extraction unsupported (${mp4AudioLayout(probed.bytes)})`);
     }
     detail('invalid or incomplete MP3'); return null;
   } catch {
