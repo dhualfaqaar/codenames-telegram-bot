@@ -1261,6 +1261,8 @@ export class TelegramBotManager {
   private avatarDeliveredV2: boolean = false;
   private pendingVocalSep: Set<string> = new Set();
   private songSearches: Map<string, MS.SongSearchHit[]> = new Map();
+  /** Brief, persisted outage for one exact YouTube ID; never claim the song is gone. */
+  private youtUnavailable = new Map<string, number>();
   private youtDeliveries = new Set<string>();
   private youtIssueCounter = 0;
   private ownerIssueReportsEnabled = true;
@@ -2079,6 +2081,7 @@ export class TelegramBotManager {
       avatarDeliveredV2: this.avatarDeliveredV2,
       pendingVocalSep: Array.from(this.pendingVocalSep.values()),
       songSearches: Array.from(this.songSearches.entries()).slice(-200),
+      youtUnavailable: Array.from(this.youtUnavailable.entries()).filter(([, until]) => until > Date.now()).slice(-100),
       youtIssueCounter: this.youtIssueCounter,
       commandsSyncVer: this.commandsSyncVer,
       pendingChannelGame: Array.from(this.pendingChannelGame.entries()),
@@ -2162,6 +2165,9 @@ export class TelegramBotManager {
     if (typeof state.avatarDeliveredV2 === 'boolean') this.avatarDeliveredV2 = state.avatarDeliveredV2;
     if (Array.isArray(state.pendingVocalSep)) this.pendingVocalSep = new Set(state.pendingVocalSep);
     if (Array.isArray(state.songSearches)) this.songSearches = new Map(state.songSearches);
+    if (Array.isArray(state.youtUnavailable)) this.youtUnavailable = new Map(state.youtUnavailable
+      .filter((entry: any) => Array.isArray(entry) && /^yt:[A-Za-z0-9_-]{11}$/.test(entry[0]) &&
+        Number.isFinite(entry[1]) && entry[1] > Date.now() && entry[1] < Date.now() + 5 * 60_000).slice(-100));
     if (Number.isSafeInteger(state.youtIssueCounter) && state.youtIssueCounter >= 0) this.youtIssueCounter = state.youtIssueCounter;
     if (typeof state.commandsSyncVer === 'number') this.commandsSyncVer = state.commandsSyncVer;
     if (Array.isArray(state.pendingChannelGame)) this.pendingChannelGame = new Map(state.pendingChannelGame);
@@ -9005,6 +9011,11 @@ export class TelegramBotManager {
         await this.answerCallbackQuery(cb.id, '⚠️ انتهت صلاحية البحث — اكتب «يوت» واسم الأغنية من جديد.', true);
         return;
       }
+      const outage = this.youtOutageSeconds(hit.videoId);
+      if (outage) {
+        await this.answerCallbackQuery(cb.id, `⏳ مصادر هالنسخة فشلت قبل شوي. جرّب بعد ${outage} ثانية أو اختار نسخة ثانية؛ مو دليل إن الفيديو محذوف.`, true);
+        return;
+      }
 
       const lockKey = `${chatId}:${messageId || searchKey}`;
       if (this.youtDeliveries.has(lockKey)) {
@@ -9026,7 +9037,7 @@ export class TelegramBotManager {
           outcome = await MS.deliverExactYouTubeAudio(hit,
             payload => this.sendAudioPayloadDecision(chatId, payload, hit.title, hit.artist, true,
               ownerDiagnostic ? detail => { if (telegramDetails.length < 5) telegramDetails.push(detail); } : undefined),
-            ownerDiagnostic ? stage => youtStages.push(stage) : undefined);
+            stage => { if (ownerDiagnostic || stage.provider === 'fak-audio' || stage.provider === 'fak-audio-retry') youtStages.push(stage); });
         } else {
           // Diagnose only this owner's own choice; no additional fetches or retries.
           const started=Date.now(), details:string[]=[];
@@ -9038,8 +9049,17 @@ export class TelegramBotManager {
           if (ownerDiagnostic && hit.videoId.startsWith('sc:')) youtStages.push({provider:'soundcloud',result:decision || 'no-audio',ms:Date.now()-started,details});
         }
         if (outcome === 'sent') {
+          this.youtUnavailable.delete(hit.videoId);
           if (messageId) await this.deleteMessage(chatId, messageId);
         } else {
+          // Cache only the proven signed-file 502 case after every independent
+          // source failed. A temporary outage is not a permanent bad video.
+          if (outcome === 'unavailable' && /^yt:[A-Za-z0-9_-]{11}$/.test(hit.videoId) &&
+              youtStages.some(stage => (stage.provider === 'fak-audio' || stage.provider === 'fak-audio-retry') &&
+                stage.details.some(detail => /^file HTTP 502\b/.test(detail)))) {
+            this.youtUnavailable.set(hit.videoId, Date.now() + 90_000);
+            if (this.youtUnavailable.size > 100) this.youtUnavailable.delete(this.youtUnavailable.keys().next().value!);
+          }
           const sourcesBlocked = hit.videoId.startsWith('yt:') && youtStages.some(stage =>
             stage.details.some(detail => /\b(?:HTTP (?:403|429|500|502|503|530)|LOGIN-REQUIRED|UNPLAYABLE)\b/.test(detail)));
           const text = outcome === 'unavailable'
@@ -9049,7 +9069,7 @@ export class TelegramBotManager {
             : outcome === 'rejected'
               ? '⚠️ تيليگرام رفض ملفات النسخة المختارة اللي لكيتها. جرّب بعد شوي أو اختار نسخة ثانية.'
               : '⚠️ تيليگرام رفض الإرسال أو ما تأكدت من نتيجته. شوف المحادثة قبل ما تعيد المحاولة.';
-          const keyboard = list.map((h, i) => [{ text: MS.youtChoiceLabel(h), callback_data: `yts:${searchKey}:${i}` }]);
+          const keyboard = list.map((h, i) => [{ text: (this.youtOutageSeconds(h.videoId) ? '⏳ ' : '') + MS.youtChoiceLabel(h), callback_data: `yts:${searchKey}:${i}` }]);
           if (messageId) await this.editMessageText(chatId, messageId, text, keyboard);
           else await this.sendMessage(chatId, text, keyboard);
           if (ownerDiagnostic) {
@@ -11652,6 +11672,14 @@ export class TelegramBotManager {
     }
   }
 
+  /** Last attempted exact ID failed at every source. This is a short outage,
+   * not a verdict on the song or a reason to replace its recording silently. */
+  private youtOutageSeconds(videoId: string): number {
+    const until = this.youtUnavailable.get(videoId) || 0;
+    if (until <= Date.now()) { this.youtUnavailable.delete(videoId); return 0; }
+    return Math.ceil((until - Date.now()) / 1000);
+  }
+
   /** البحث بأمر «يوت <اسم الأغنية>» بالخاص أو الكروبات أو القنوات */
   private async handleYoutSongSearch(chatId: string, query: string, replyToMessageId?: number) {
     const request = MS.parseYoutQuery(query);
@@ -11659,6 +11687,8 @@ export class TelegramBotManager {
       await this.sendMessage(chatId, '⚠️ هذا الرابط مو رابط فيديو يوتيوب صالح. دز رابط الفيديو أو اكتب اسم الأغنية.'); return;
     }
     const hits = request.kind === 'video' ? [await MS.youtVideoHit(request.id)] : await MS.searchYoutChoices(request.text, 6);
+    if (request.kind === 'text') hits.sort((a, b) =>
+      Number(this.youtOutageSeconds(a.videoId) > 0) - Number(this.youtOutageSeconds(b.videoId) > 0));
     if (!hits.length) {
       await this.sendMessage(chatId, `⚠️ ما ظهرت نتائج لـ «${this.mdSafe(query)}» هسه؛ ممكن البحث ما لكى نتيجة أو المصدر غير متاح.`);
       return;
@@ -11669,7 +11699,7 @@ export class TelegramBotManager {
 
     const kb = hits.map((h, i) => [
       {
-        text: MS.youtChoiceLabel(h),
+        text: (this.youtOutageSeconds(h.videoId) ? '⏳ ' : '') + MS.youtChoiceLabel(h),
         callback_data: `yts:${searchKey}:${i}`
       }
     ]);
@@ -11678,7 +11708,7 @@ export class TelegramBotManager {
       chat_id: chatId,
       text: request.kind === 'video'
         ? `🎶 *الفيديو المحدد:* ${this.mdSafe(hits[0].title)}\nاضغط حتى أرسل صوته:`
-        : `🎶 *نتائج البحث عن:* «${this.mdSafe(query)}»\nاختار النسخة؛ بعض نتائج الكلمات اقتراحات:`,
+        : `🎶 *نتائج البحث عن:* «${this.mdSafe(query)}»\nاختار النسخة؛ ⏳ يعني هالنسخة فشلت مؤقتاً، مو إن الأغنية محذوفة. بعض نتائج الكلمات اقتراحات:`,
       parse_mode: 'Markdown',
       reply_markup: { inline_keyboard: kb }
     };
