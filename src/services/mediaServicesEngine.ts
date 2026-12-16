@@ -464,6 +464,8 @@ export interface SongSearchHit {
   directExt?: 'mp3' | 'm4a';
   views?: number;
   official?: boolean;
+  /** YouTube Music explicitly labels this result a Song and links an artist entity. Not proof of ownership. */
+  musicSong?: boolean;
 }
 
 
@@ -1665,8 +1667,10 @@ export function parseYouTubeMusicSearch(json: unknown, limit = 25): SongSearchHi
       const artist = details.find((r:any) => r?.navigationEndpoint?.browseEndpoint?.browseEndpointContextSupportedConfigs?.browseEndpointContextMusicConfig?.pageType === 'MUSIC_PAGE_TYPE_ARTIST')?.text || details.map((r:any)=>String(r.text || '')).join('').split('•').map((x:string)=>x.trim()).find((x:string)=>x && !/^(song|single|album|اغنية|أغنية)$/i.test(x)) || 'YouTube Music';
       const text = details.map((r:any)=>String(r.text || '')).join('');
       const duration = text.match(/\b\d{1,2}:\d{2}(?::\d{2})?\b/)?.[0] || '';
+      const musicSong = details.some((r:any) => /^(song|أغنية|اغنية)$/iu.test(String(r?.text || '').trim())) &&
+        details.some((r:any) => r?.navigationEndpoint?.browseEndpoint?.browseEndpointContextSupportedConfigs?.browseEndpointContextMusicConfig?.pageType === 'MUSIC_PAGE_TYPE_ARTIST');
       if (/^[A-Za-z0-9_-]{11}$/.test(String(id || '')) && title && !seen.has(String(id))) {
-        seen.add(String(id)); hits.push({videoId:`yt:${id}`, title:title.replace(/\s+/g, ' ').trim(), artist:String(artist).slice(0,120), duration, thumbnail:`https://i.ytimg.com/vi/${id}/hqdefault.jpg`});
+        seen.add(String(id)); hits.push({videoId:`yt:${id}`, title:title.replace(/\s+/g, ' ').trim(), artist:String(artist).slice(0,120), duration, thumbnail:`https://i.ytimg.com/vi/${id}/hqdefault.jpg`, musicSong});
       }
     }
     for (const value of Object.values(node)) visit(value, depth + 1);
@@ -1764,7 +1768,25 @@ export async function searchYoutSongs(query:string, limit=5): Promise<SongSearch
     return { hit, index, alt, official: Boolean(hit.official) };
   }).sort((a, b) => Number(a.alt) - Number(b.alt) || Number(b.official) - Number(a.official) || a.index - b.index)
     .map(item => item.hit);
-  const ordered = complete.length ? complete : usePhraseSearch ? (phraseRanked.length ? phraseRanked : candidates) : ranked;
+  const baseline = complete.length ? complete : usePhraseSearch ? (phraseRanked.length ? phraseRanked : candidates) : ranked;
+  // A lyric video can contain every query word yet be a cover. Only promote a
+  // shorter YouTube Music *Song* when a separate video result corroborates both
+  // its song title and its named artist. Do not infer ownership from "Official"
+  // in a title, popularity, or an uncorroborated Music recommendation.
+  const corroborated = usePhraseSearch && tokens.length >= 4 ? music.filter(hit => {
+    if (!hit.musicSong) return false;
+    const titleWords = songTokens(hit.title);
+    const artistWords = songTokens(hit.artist);
+    if (!titleWords.some(t => t.length >= 4 && tokens.includes(t)) || !artistWords.length) return false;
+    return [...phrase, ...youtube].some(other => {
+      if (other.videoId === hit.videoId) return false;
+      const otherTitle = songTokens(other.title);
+      const otherIdentity = songTokens(`${other.title} ${other.artist}`);
+      return titleWords.some(t => t.length >= 4 && otherTitle.includes(t)) &&
+        artistWords.every(t => otherIdentity.includes(t));
+    });
+  }) : [];
+  const ordered = [...corroborated, ...baseline];
   const seen = new Set<string>(), suggestions:SongSearchHit[] = [];
   for (const hit of ordered) {
     if (suggestions.length >= limit) break;
@@ -2263,7 +2285,7 @@ function noteInstagramThrottle(raw: string, status: number, retryAfter?: string 
   return true;
 }
 
-async function fetchWithCookieChain(initialUrl: string, ua = BROWSER_UA): Promise<{ finalUrl: string; html: string; cookies: string } | null> {
+async function fetchWithCookieChain(initialUrl: string, ua = BROWSER_UA, onHop?: (url: string) => void): Promise<{ finalUrl: string; html: string; cookies: string } | null> {
   let currentUrl = initialUrl;
   const cookieMap = new Map<string, string>();
 
@@ -2281,6 +2303,7 @@ async function fetchWithCookieChain(initialUrl: string, ua = BROWSER_UA): Promis
     };
     if (cookieHeader) headers.Cookie = cookieHeader;
 
+    onHop?.(currentUrl);
     const res = await boundedFetch(currentUrl, { redirect: 'manual', headers });
     if (noteInstagramThrottle(currentUrl, res.status, res.headers.get('retry-after'))) {
       await res.body?.cancel().catch(() => undefined);
@@ -2305,7 +2328,8 @@ async function fetchWithCookieChain(initialUrl: string, ua = BROWSER_UA): Promis
     if (res.status >= 300 && res.status < 400) {
       const loc = res.headers.get('location');
       if (!loc) break;
-      currentUrl = loc.startsWith('http') ? loc : new URL(loc, currentUrl).toString();
+      currentUrl = new URL(loc, currentUrl).toString();
+      onHop?.(currentUrl);
       continue;
     }
 
@@ -2768,9 +2792,100 @@ async function downloadTikTok(url: string): Promise<SocialDownloadResult> {
   return { ok: false, items: [], error: '⚠️ تعذّر تحميل منشور تيك توك — تأكد أن المنشور عام وصحيح.' };
 }
 
+/** Read a Pin ID only from Pinterest-owned redirect URLs or a canonical tag.
+ * Never use an arbitrary /pin/ link from a page's recommendations. */
+function pinterestPinIdFromUrl(raw: string): string {
+  try {
+    let value = raw;
+    for (let depth = 0; depth < 3; depth++) {
+      const url = new URL(value);
+      if (!['pin.it', 'www.pin.it', 'pinterest.com', 'www.pinterest.com', 'api.pinterest.com', 'in.pinterest.com', 'm.pinterest.com'].includes(url.hostname.toLowerCase())) return '';
+      const direct = url.pathname.match(/\/pin\/(?:[^/?#]*--)?(\d{8,24})(?:\/|$)/)?.[1];
+      if (direct) return direct;
+      // Some Pinterest share redirects carry the ID as a query parameter
+      // rather than a canonical /pin/ path.
+      const queryId = ['pin_id', 'pinId', 'pin'].map(key => url.searchParams.get(key)).find(value => /^\d{8,24}$/.test(value || ''));
+      if (queryId) return queryId;
+      const wrapped = ['url', 'redirect_url', 'target', 'link', 'u', 'source_url'].map(key => url.searchParams.get(key)).find(Boolean);
+      if (!wrapped) return '';
+      value = new URL(wrapped, url).toString();
+    }
+  } catch { /* not a trusted URL */ }
+  return '';
+}
+
+function pinterestCanonicalPinId(html: string): string {
+  const candidates = [
+    html.match(/<link\b[^>]*rel=["']canonical["'][^>]*href=["']([^"']+)/i)?.[1],
+    html.match(/<link\b[^>]*href=["']([^"']+)["'][^>]*rel=["']canonical["']/i)?.[1],
+    html.match(/<meta\b[^>]*property=["']og:url["'][^>]*content=["']([^"']+)/i)?.[1],
+    html.match(/<meta\b[^>]*content=["']([^"']+)["'][^>]*property=["']og:url["']/i)?.[1]
+  ];
+  for (const candidate of candidates) {
+    const id = pinterestPinIdFromUrl(String(candidate || '').replace(/&amp;/g, '&'));
+    if (id) return id;
+  }
+  return '';
+}
+
+function pinterestPageHasMedia(html: string): boolean {
+  return /(?:<meta[^>]*property=["']og:image|<meta[^>]*name=["']twitter:image|pinimg\.com\/videos\/|"video_list"\s*:)/i.test(html);
+}
+
+/** Public PinResource response is tied to the resolved Pin ID, not arbitrary
+ * page thumbnails. This is a best-effort fallback when Pinterest serves a JS
+ * shell instead of post metadata; no credentials, scraping service or cover. */
+async function pinterestResourceMedia(pinId: string): Promise<DownloadedMediaItem | null> {
+  if (!/^\d{8,24}$/.test(pinId)) return null;
+  const started = Date.now();
+  try {
+    const data = JSON.stringify({ options: { id: pinId, field_set_key: 'detailed' }, context: {} });
+    const endpoint = new URL('https://www.pinterest.com/resource/PinResource/get/');
+    endpoint.searchParams.set('source_url', `/pin/${pinId}/`);
+    endpoint.searchParams.set('data', data);
+    const response = await boundedFetch(endpoint.toString(), { headers: {
+      'User-Agent': BROWSER_UA, Accept: 'application/json', Referer: `https://www.pinterest.com/pin/${pinId}/`
+    } }, 6_000);
+    if (!response.ok) return null;
+    const result: any = await response.json();
+    const pin = result?.resource_response?.data;
+    if (String(pin?.id) !== pinId) {
+      traceMiss('pinterest:resource', 'Pin ID mismatch or no Pin data', started);
+      return null;
+    }
+    const videoList = pin?.videos?.video_list || pin?.video_list;
+    if (videoList || pin?.is_video) {
+      const urls = Object.values(videoList || {}).map((v: any) => String(v?.url || ''));
+      for (const raw of urls.slice(0, 6)) {
+        const url = raw.replace(/&amp;/g, '&');
+        if (!/^https:\/\/v\d*\.pinimg\.com\/videos\/[^\s"']+\.mp4(?:\?|$)/i.test(url)) continue;
+        const bytes = await tryFetchMediaBytes(url, { 'User-Agent': BROWSER_UA }, 4_000);
+        if (bytes && bytes.length > 8 && String.fromCharCode(...bytes.slice(4, 8)) === 'ftyp')
+          return { kind: 'video', url, bytes, headers: { 'User-Agent': BROWSER_UA } };
+      }
+      traceMiss('pinterest:resource', 'video Pin has no verified MP4', started);
+      return null; // never return a video cover as a photo
+    }
+    for (const image of [pin?.images?.orig?.url, pin?.images?.['736x']?.url]) {
+      const url = String(image || '').replace(/&amp;/g, '&');
+      if (!/^https:\/\/i\.pinimg\.com\/[^\s"']+\.(?:jpg|jpeg|png|webp)(?:\?|$)/i.test(url)) continue;
+      const bytes = await tryFetchMediaBytes(url, { 'User-Agent': BROWSER_UA }, 2_000);
+      if (bytes && (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff ||
+        bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 ||
+        String.fromCharCode(...bytes.slice(0, 4)) === 'RIFF'))
+        return { kind: 'photo', url, bytes, headers: { 'User-Agent': BROWSER_UA } };
+    }
+    traceMiss('pinterest:resource', 'Pin image URL rejected or incomplete', started);
+  } catch { traceMiss('pinterest:resource', 'Pin resource unavailable', started); }
+  return null;
+}
+
 /** 📌 تحميل من بنترست (يستخرج وسائط المنشور الحقيقية حصراً عبر بصمة المنشور نفسه دون التقاط صور واجهة بنترست الخلفية أبداً!) */
 async function downloadPinterest(url: string): Promise<SocialDownloadResult> {
+  let diagnosedPinId = '';
   try {
+    let redirectPinId = pinterestPinIdFromUrl(url);
+    const noteHop = (hop: string) => { redirectPinId ||= pinterestPinIdFromUrl(hop); };
     // The cookie chain and a plain browser request fail for different reasons
     // (cookies, redirects, soft blocks), so both run at once and the first real
     // page wins instead of waiting for a blocked hop to time out.
@@ -2784,11 +2899,11 @@ async function downloadPinterest(url: string): Promise<SocialDownloadResult> {
         {
           name: 'pinterest:cookie-chain',
           run: async () => {
-            const chain = await fetchWithCookieChain(url, BROWSER_UA);
+            const chain = await fetchWithCookieChain(url, BROWSER_UA, noteHop);
             if (!chain) return null;
             // Short pin.it links may resolve to a small but valid Pin page; keep
             // the canonical URL even when Pinterest sends only sparse metadata.
-            if (!/\/pin\/\d{8,24}/.test(chain.finalUrl) && !/property=["']og:image|"video_list"|pinimg\.com\/videos\//i.test(chain.html)) return null;
+            if (!redirectPinId && !pinterestPinIdFromUrl(chain.finalUrl) && !pinterestCanonicalPinId(chain.html)) return null;
             return { finalUrl: chain.finalUrl || url, html: chain.html };
           }
         },
@@ -2799,7 +2914,8 @@ async function downloadPinterest(url: string): Promise<SocialDownloadResult> {
             if (!r.ok) return null;
             const html = await r.text();
             const finalUrl = r.url || url;
-            if (!/\/pin\/\d{8,24}/.test(finalUrl) && !/property=["']og:image|"video_list"|pinimg\.com\/videos\//i.test(html)) return null;
+            noteHop(finalUrl);
+            if (!redirectPinId && !pinterestPinIdFromUrl(finalUrl) && !pinterestCanonicalPinId(html)) return null;
             return { finalUrl, html };
           }
         }
@@ -2807,21 +2923,24 @@ async function downloadPinterest(url: string): Promise<SocialDownloadResult> {
       { timeoutMs: 12_000 }
     );
     const chain = racedPage.value;
-    if (!chain) traceMiss('pinterest:page', 'no usable Pin page or redirect', Date.now());
+    if (!chain) traceMiss('pinterest:page', redirectPinId ? 'redirect has Pin ID, but no media page' : 'redirects and HTML have no canonical Pin ID or media', Date.now());
     let finalUrl = chain?.finalUrl || url;
     let rawHtml = chain?.html || '';
 
     // إذا كان الرابط المختصر قد حوّل إلى مسار فرعي مثل /sent/ نجلب صفحة الـ Pin النقية مباشرة
-    const pinId = finalUrl.match(/\/pin\/(?:[^/?#]*--)?(\d{8,24})/)?.[1] || url.match(/\/pin\/(?:[^/?#]*--)?(\d{8,24})/)?.[1] || '';
-    if ((!rawHtml || rawHtml.length < 4000) && pinId) {
+    const pinId = pinterestPinIdFromUrl(finalUrl) || pinterestCanonicalPinId(rawHtml) || redirectPinId;
+    diagnosedPinId = pinId;
+    if (!pinterestPageHasMedia(rawHtml) && pinId) {
       const cleanPage = await fetchWithCookieChain(`https://www.pinterest.com/pin/${pinId}/`, BROWSER_UA);
-      if (cleanPage?.html) {
+      if (cleanPage?.html && pinterestPageHasMedia(cleanPage.html)) {
         finalUrl = cleanPage.finalUrl || finalUrl;
         rawHtml = cleanPage.html;
       }
     }
 
-    if (rawHtml) {
+    // A pin.it /sent landing page can advertise its own og:image (site logo).
+    // Only parse media from a page canonically bound to the selected Pin.
+    if (rawHtml && pinId && (pinterestPinIdFromUrl(finalUrl) === pinId || pinterestCanonicalPinId(rawHtml) === pinId)) {
       const html = rawHtml.replace(/\\u002F/gi, '/').replace(/\\\//g, '/').replace(/&amp;/g, '&');
 
       // 1) فحص مقاطع الفيديو الحقيقية الخاصة بالمنشور (MP4 مباشر مفحوص بالبايتات)
@@ -2849,6 +2968,8 @@ async function downloadPinterest(url: string): Promise<SocialDownloadResult> {
       const looksLikeVideo = mp4Matches.length > 0 || /(?:\.m3u8|"is_video"\s*:\s*true|"video_list"\s*:|property=["']og:video|"type"\s*:\s*"video")/i.test(html);
       if (looksLikeVideo) {
         traceMiss('pinterest:video', mp4Matches.length ? 'MP4 candidates rejected by CDN or incomplete' : 'video page has no downloadable MP4', Date.now());
+        const resourceVideo = await pinterestResourceMedia(pinId);
+        if (resourceVideo?.kind === 'video') return { ok: true, items: [resourceVideo] };
         return { ok: false, items: [], error: 'تعذّر تحميل الفيديو الأصلي من بنترست.' };
       }
       // 2) استخراج صورة المنشور الحقيقية حصراً عبر وسم المنشور نفسه (og:image / twitter:image) ثم ترقية نفس البصمة فقط إلى originals!
@@ -2894,12 +3015,16 @@ async function downloadPinterest(url: string): Promise<SocialDownloadResult> {
         traceMiss('pinterest:image', 'Pin image candidates rejected by CDN or incomplete', Date.now());
       } else traceMiss('pinterest:image', 'Pin page has no original image metadata', Date.now());
     }
+    const resource = await pinterestResourceMedia(pinId);
+    if (resource) return { ok: true, items: [resource] };
   } catch {
     // ignore
   }
 
   // oEmbed thumbnails may be video covers, not the original media.
-  return { ok: false, items: [], error: '⚠️ تعذّر استخراج المنشور من بنترست — تأكد من إرسال رابط المنشور الصحيح.' };
+  return { ok: false, items: [], error: diagnosedPinId
+    ? '⚠️ عرفنا رقم منشور بنترست، بس الصفحة والمصدر المباشر ما وفّروا ملف صالح هسه؛ مو دليل إن الرابط خطأ.'
+    : '⚠️ بنترست رجّع صفحة بدون رقم منشور واضح بعد التحويلات؛ ما نكدر نجزم إن الرابط خطأ.' };
 }
 
 /** Instagram reels must be actual MP4 files, never thumbnails or an HTTP 200 HTML challenge. */

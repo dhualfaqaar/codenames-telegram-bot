@@ -33,12 +33,16 @@ assert.equal(rankYoutCandidates('انغام بكرة',[tomorrowLong,tomorrowLive
 assert.deepEqual(rankYoutCandidates('كلمات لا توجد بالعناوين',[original,slowed]),[],'lyrics with no title match remain provider-ranked suggestions');
 
 const originalFetch = globalThis.fetch;
-let calls:{url:string, init?:RequestInit}[] = [], message:any, sentAudio:FormData|undefined, rejectSend = false, providersFail = false, phraseHit = false, titleSearch = false, lyricGroup = false, multiGroup = false, lyricAlternates = false, expectedId = id;
+let calls:{url:string, init?:RequestInit}[] = [], message:any, sentAudio:FormData|undefined, rejectSend = false, providersFail = false, phraseHit = false, titleSearch = false, lyricGroup = false, multiGroup = false, lyricAlternates = false, lyricOriginal = false, expectedId = id;
 const audio = new Uint8Array(readFileSync('scripts/fixtures/yout-tone.m4a'));
 globalThis.fetch = async (input:any, init?:RequestInit) => {
   const url = String(input); calls.push({url,init});
   if (url.includes('music.youtube.com/youtubei/v1/search')) {
     const query = JSON.parse(String(init?.body)).query;
+    if (lyricOriginal) return Response.json({contents:[{musicResponsiveListItemRenderer:{playlistItemData:{videoId:'ArtistSong1'},flexColumns:[
+      {musicResponsiveListItemFlexColumnRenderer:{text:{runs:[{text:'الأماكن'}]}}},
+      {musicResponsiveListItemFlexColumnRenderer:{text:{runs:[{text:'أغنية'},{text:' • '},{text:'محمد عبده',navigationEndpoint:{browseEndpoint:{browseEndpointContextSupportedConfigs:{browseEndpointContextMusicConfig:{pageType:'MUSIC_PAGE_TYPE_ARTIST'}}}}}]}}}
+    ]}}]});
     if (lyricGroup) return Response.json({contents:[{musicResponsiveListItemRenderer:{playlistItemData:{videoId:'othermusic1'},flexColumns:[
       {musicResponsiveListItemFlexColumnRenderer:{text:{runs:[{text:'بالمختصر'}]}}},
       {musicResponsiveListItemFlexColumnRenderer:{text:{runs:[{text:'أنغام'}]}}}
@@ -61,6 +65,10 @@ globalThis.fetch = async (input:any, init?:RequestInit) => {
   }
   if (url.includes('youtube.com/youtubei/v1/search')) {
     const query = JSON.parse(String(init?.body)).query;
+    if (lyricOriginal) return Response.json({contents:{twoColumnSearchResultsRenderer:{primaryContents:{sectionListRenderer:{contents:[{itemSectionRenderer:{contents:[
+      {videoRenderer:{videoId:'LyricsMatch1',title:{runs:[{text:'الأماكن كلها مشتاقه لك - محمد عبده | كلمات'}]},lengthText:{simpleText:'8:00'},ownerText:{runs:[{text:'قناة معجب'}]}}},
+      {videoRenderer:{videoId:'OtherCover1',title:{runs:[{text:'الأماكن كلها مشتاقه لك Cover'}]},lengthText:{simpleText:'4:00'},ownerText:{runs:[{text:'قناة ثانية'}]}}}
+    ]}}]}}}}});
     if (lyricAlternates) return Response.json({contents:{twoColumnSearchResultsRenderer:{primaryContents:{sectionListRenderer:{contents:[{itemSectionRenderer:{contents:query.startsWith('\"') ? [
       {videoRenderer:{videoId:'Cover_12345',title:{runs:[{text:'اسم الأغنية Cover'}]},lengthText:{simpleText:'3:20'},ownerText:{runs:[{text:'مغنّي آخر'}]}}},
       {videoRenderer:{videoId:'Official123',title:{runs:[{text:'اسم الأغنية Official Audio'}]},lengthText:{simpleText:'3:21'},ownerText:{runs:[{text:'الفنان الرسمي'}]}}}
@@ -120,6 +128,12 @@ try {
   assert.equal((await searchYoutSongs('كلمات لم تذكر في العنوان'))[0].videoId, 'yt:Official123',
     'unrequested cover should not outrank a plausible official lyrics suggestion');
   lyricAlternates=false;
+  lyricOriginal=true;
+  const originalLyrics = await searchYoutSongs('الاماكن كلها مشتاقه لك');
+  assert.equal(originalLyrics[0].videoId, 'yt:ArtistSong1',
+    'corroborated YouTube Music Song+artist outranks a full-lyrics fan upload');
+  assert(originalLyrics.some(hit => hit.videoId === 'yt:LyricsMatch1'), 'keep the exact lyric video selectable');
+  lyricOriginal=false;
   const bot:any = new TelegramBotManager('TEST:TOKEN');
   bot.answerCallbackQuery = async()=>({ok:true}); bot.editMessageText = async (...args:any[])=>{ edits.push(args); return {ok:true}; }; bot.deleteMessage = async()=>{ deleted++; }; bot.getSongBotQuote = async()=>null;
   const edits:any[]=[]; let deleted=0;
