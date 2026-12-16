@@ -33,7 +33,7 @@ assert.equal(rankYoutCandidates('انغام بكرة',[tomorrowLong,tomorrowLive
 assert.deepEqual(rankYoutCandidates('كلمات لا توجد بالعناوين',[original,slowed]),[],'lyrics with no title match remain provider-ranked suggestions');
 
 const originalFetch = globalThis.fetch;
-let calls:{url:string, init?:RequestInit}[] = [], message:any, sentAudio:FormData|undefined, rejectSend = false, providersFail = false, phraseHit = false, titleSearch = false, lyricGroup = false, multiGroup = false, expectedId = id;
+let calls:{url:string, init?:RequestInit}[] = [], message:any, sentAudio:FormData|undefined, rejectSend = false, providersFail = false, phraseHit = false, titleSearch = false, lyricGroup = false, multiGroup = false, lyricAlternates = false, expectedId = id;
 const audio = new Uint8Array(readFileSync('scripts/fixtures/yout-tone.m4a'));
 globalThis.fetch = async (input:any, init?:RequestInit) => {
   const url = String(input); calls.push({url,init});
@@ -61,6 +61,10 @@ globalThis.fetch = async (input:any, init?:RequestInit) => {
   }
   if (url.includes('youtube.com/youtubei/v1/search')) {
     const query = JSON.parse(String(init?.body)).query;
+    if (lyricAlternates) return Response.json({contents:{twoColumnSearchResultsRenderer:{primaryContents:{sectionListRenderer:{contents:[{itemSectionRenderer:{contents:query.startsWith('\"') ? [
+      {videoRenderer:{videoId:'Cover_12345',title:{runs:[{text:'اسم الأغنية Cover'}]},lengthText:{simpleText:'3:20'},ownerText:{runs:[{text:'مغنّي آخر'}]}}},
+      {videoRenderer:{videoId:'Official123',title:{runs:[{text:'اسم الأغنية Official Audio'}]},lengthText:{simpleText:'3:21'},ownerText:{runs:[{text:'الفنان الرسمي'}]}}}
+    ] : []}}]}}}}});
     if (lyricGroup) {
       const results=query.startsWith('\"') ? [
         {videoRenderer:{videoId:'lqyQnk028IA',title:{runs:[{text:'انغام - بالمختصر | من الألبوم'}]},lengthText:{simpleText:'5:43'},ownerText:{runs:[{text:'محمد'}]}}}
@@ -112,6 +116,10 @@ try {
   calls=[]; await searchYoutSongs('انغام بالمختصر');
   assert(!calls.some(x=>x.url.includes('youtube.com/youtubei/v1/search') && JSON.parse(String(x.init?.body)).query.startsWith('\"')),'short name searches do not trigger an additional phrase search');
   phraseHit=false;
+  lyricAlternates=true;
+  assert.equal((await searchYoutSongs('كلمات لم تذكر في العنوان'))[0].videoId, 'yt:Official123',
+    'unrequested cover should not outrank a plausible official lyrics suggestion');
+  lyricAlternates=false;
   const bot:any = new TelegramBotManager('TEST:TOKEN');
   bot.answerCallbackQuery = async()=>({ok:true}); bot.editMessageText = async (...args:any[])=>{ edits.push(args); return {ok:true}; }; bot.deleteMessage = async()=>{ deleted++; }; bot.getSongBotQuote = async()=>null;
   const edits:any[]=[]; let deleted=0;

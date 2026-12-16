@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { TelegramBotManager } from '../server/telegramBot';
 import { classifyTelegramMedia } from '../src/services/mediaKind';
-import { clearMediaCache, resetMediaProviders, resetTikTokCooldown, downloadFromPlatform } from '../src/services/mediaServicesEngine';
+import { clearMediaCache, resetMediaProviders, resetTikTokCooldown, downloadFromPlatform, diagnoseDownload } from '../src/services/mediaServicesEngine';
 import { resetProviderHealth } from '../src/services/mediaResilience';
 
 const buf = (prefix: number[], ...parts: string[]) => { const data = new Uint8Array(6000); data.set(prefix); let at = 24; for (const part of parts) { data.set(new TextEncoder().encode(part), at); at += part.length; } return data; };
@@ -69,6 +69,28 @@ globalThis.fetch = (async (input: any) => {
   if (url.includes('pinimg.com')) throw new Error('video cover must never be fetched');
   return new Response('no', {status:404});
 }) as typeof fetch;
-const hlsCover = await downloadFromPlatform('pin', 'https://www.pinterest.com/pin/123456789012/');
-assert.equal(hlsCover.ok, false, 'HLS cannot be concatenated or replaced by its thumbnail');
-console.log('Media sources: TikTok video previews and Pinterest HLS covers are not delivered as photos.');
+const hlsCover = await diagnoseDownload('pin', 'https://www.pinterest.com/pin/123456789012/');
+assert.equal(hlsCover.result.ok, false, 'HLS cannot be concatenated or replaced by its thumbnail');
+assert(hlsCover.trace.some(entry => entry.provider === 'pinterest:video' && entry.reason?.includes('no downloadable MP4')));
+// A pin.it redirect and a sparse, valid Pin page must not be discarded only
+// because Pinterest omitted the several kilobytes of hydration scripts.
+clearMediaCache(); resetMediaProviders(); resetProviderHealth();
+let fetchedPinImage = false;
+globalThis.fetch = (async (input: any) => {
+  const url = String(input);
+  if (url === 'https://pin.it/example') return new Response(null, { status: 302,
+    headers: { location: 'https://www.pinterest.com/pin/123456789012/' } });
+  if (url === 'https://www.pinterest.com/pin/123456789012/')
+    return new Response('<meta property="og:image" content="https://i.pinimg.com/originals/ab/cd/ef/abcdef0123456789.jpg">',
+      { headers: { 'content-type': 'text/html' } });
+  if (url === 'https://i.pinimg.com/originals/ab/cd/ef/abcdef0123456789.jpg') {
+    fetchedPinImage = true;
+    return new Response(jpg as unknown as BodyInit, { headers: { 'content-type': 'image/jpeg' } });
+  }
+  return new Response('no', { status: 404 });
+}) as typeof fetch;
+const sparsePin = await downloadFromPlatform('pin', 'https://pin.it/example');
+assert.equal(sparsePin.ok, true, 'a sparse public Pin page should still resolve its original image');
+assert.equal(sparsePin.items[0]?.kind, 'photo');
+assert.equal(fetchedPinImage, true);
+console.log('Media sources: TikTok previews and Pinterest HLS covers rejected; sparse short-link Pin resolves its real image (mocked).');

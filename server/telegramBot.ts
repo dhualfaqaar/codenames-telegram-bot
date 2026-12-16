@@ -9014,7 +9014,8 @@ export class TelegramBotManager {
       let acquired = false;
       try {
         await this.answerCallbackQuery(cb.id, '🎶 جاري تجهيز الأغنية...');
-        if (messageId) await this.editMessageText(chatId, messageId, `⏳ جاري إرسال الأغنية: *${this.mdSafe(hit.title)}* ...`);
+        // The callback toast already confirms the choice. Editing the search
+        // message here delays resolution and can race with the final delete.
         await this.acquireDownloadSlot(); acquired = true;
         let outcome: MS.YoutDeliveryOutcome;
         // Capture bounded diagnostics for the owner only, for any user's selection.
