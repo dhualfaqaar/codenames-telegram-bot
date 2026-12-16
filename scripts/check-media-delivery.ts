@@ -93,4 +93,89 @@ const sparsePin = await downloadFromPlatform('pin', 'https://pin.it/example');
 assert.equal(sparsePin.ok, true, 'a sparse public Pin page should still resolve its original image');
 assert.equal(sparsePin.items[0]?.kind, 'photo');
 assert.equal(fetchedPinImage, true);
-console.log('Media sources: TikTok previews and Pinterest HLS covers rejected; sparse short-link Pin resolves its real image (mocked).');
+// Reproduce a short-link bounce: 308 -> API 302 -> Pinterest 302 -> pin.it
+// 200 JS shell. Only an intermediate, trusted redirect carries the Pin ID.
+clearMediaCache(); resetMediaProviders(); resetProviderHealth();
+let resourceCalls = 0, imageCalls = 0;
+globalThis.fetch = (async (input: any, init?: RequestInit) => {
+  const url = String(input);
+  if (url === 'https://pin.it/1xToExmna' && init?.redirect === 'manual')
+    return new Response(null, { status: 308, headers: { location: 'https://api.pinterest.com/url_shortener/?url=https%3A%2F%2Fwww.pinterest.com%2Fpin%2F123456789012%2F' } });
+  if (url.startsWith('https://api.pinterest.com/url_shortener/'))
+    return new Response(null, { status: 302, headers: { location: 'https://www.pinterest.com/sent/?pin=123456789012' } });
+  if (url.startsWith('https://www.pinterest.com/sent/'))
+    return new Response(null, { status: 302, headers: { location: 'https://pin.it/1xToExmna?s=1' } });
+  if (url.startsWith('https://pin.it/')) return new Response('<meta property="og:image" content="https://i.pinimg.com/originals/aa/bb/cc/aaaaaaaaaaaaaaaa.jpg">');
+  if (url === 'https://www.pinterest.com/pin/123456789012/') return new Response('<html>Login to continue</html>');
+  if (url.startsWith('https://www.pinterest.com/resource/PinResource/get/')) {
+    resourceCalls++;
+    assert.equal(new URL(url).searchParams.get('source_url'), '/pin/123456789012/');
+    return Response.json({ resource_response: { data: { id: '123456789012',
+      images: { orig: { url: 'https://i.pinimg.com/originals/ab/cd/ef/abcdef0123456789.jpg' } } } } });
+  }
+  if (url === 'https://i.pinimg.com/originals/ab/cd/ef/abcdef0123456789.jpg') {
+    imageCalls++; return new Response(jpg as unknown as BodyInit, { headers: { 'content-type': 'image/jpeg' } });
+  }
+  if (url.includes('i.pinimg.com')) throw new Error('pin.it landing image must not be fetched');
+  return new Response('no', { status: 404 });
+}) as typeof fetch;
+const bounced = await downloadFromPlatform('pin', 'https://pin.it/1xToExmna');
+assert.equal(bounced.ok, true, 'a Pin ID in a trusted intermediate redirect should survive the JS-shell bounce');
+assert.equal(bounced.items[0]?.kind, 'photo');
+assert.equal(resourceCalls, 1); assert.equal(imageCalls, 1);
+
+// Video Pins can use the ID-bound resource too; never return the cover.
+clearMediaCache(); resetMediaProviders(); resetProviderHealth();
+globalThis.fetch = (async (input: any) => {
+  const url = String(input);
+  if (url.startsWith('https://www.pinterest.com/resource/PinResource/get/'))
+    return Response.json({ resource_response: { data: { id: '123456789012', is_video: true,
+      videos: { video_list: { V_720P: { url: 'https://v1.pinimg.com/videos/demo/clip.mp4' } } },
+      images: { orig: { url: 'https://i.pinimg.com/originals/ab/cd/ef/abcdef0123456789.jpg' } } } } });
+  if (url.startsWith('https://www.pinterest.com/pin/')) return new Response('<html>Login required</html>');
+  if (url === 'https://v1.pinimg.com/videos/demo/clip.mp4') return new Response(mp4 as unknown as BodyInit, { headers: { 'content-type': 'video/mp4' } });
+  if (url.includes('i.pinimg.com')) throw new Error('do not fetch video cover');
+  return new Response('no', { status: 404 });
+}) as typeof fetch;
+const resourceVideo = await downloadFromPlatform('pin', 'https://www.pinterest.com/pin/123456789012/');
+assert.equal(resourceVideo.ok, true);
+assert.equal(resourceVideo.items[0]?.kind, 'video');
+
+// The same resource must not turn a video cover into a photo.
+clearMediaCache(); resetMediaProviders(); resetProviderHealth();
+globalThis.fetch = (async (input: any) => {
+  const url = String(input);
+  if (url.startsWith('https://www.pinterest.com/resource/PinResource/get/'))
+    return Response.json({ resource_response: { data: { id: '123456789012', is_video: true,
+      images: { orig: { url: 'https://i.pinimg.com/originals/ab/cd/ef/abcdef0123456789.jpg' } } } } });
+  if (url.startsWith('https://www.pinterest.com/pin/')) return new Response('<html>Login required</html>');
+  if (url.includes('pinimg.com')) throw new Error('video cover must not be fetched');
+  return new Response('no', { status: 404 });
+}) as typeof fetch;
+const resourceCover = await downloadFromPlatform('pin', 'https://www.pinterest.com/pin/123456789012/');
+assert.equal(resourceCover.ok, false);
+clearMediaCache(); resetMediaProviders(); resetProviderHealth();
+globalThis.fetch = (async (input: any) => {
+  const url = String(input);
+  if (url.startsWith('https://www.pinterest.com/resource/PinResource/get/'))
+    return Response.json({ resource_response: { data: { id: '999999999999',
+      images: { orig: { url: 'https://i.pinimg.com/originals/ab/cd/ef/abcdef0123456789.jpg' } } } } });
+  if (url.startsWith('https://www.pinterest.com/pin/')) return new Response('<html>Login required</html>');
+  if (url.includes('pinimg.com')) throw new Error('other Pin must not be fetched');
+  return new Response('no', { status: 404 });
+}) as typeof fetch;
+const wrongPin = await diagnoseDownload('pin', 'https://www.pinterest.com/pin/123456789012/');
+assert.equal(wrongPin.result.ok, false);
+assert(wrongPin.trace.some(entry => entry.reason?.includes('Pin ID mismatch')));
+clearMediaCache(); resetMediaProviders(); resetProviderHealth();
+globalThis.fetch = (async (input: any) => {
+  const url = String(input);
+  if (url.startsWith('https://pin.it/')) return new Response('<html>Login or Javascript</html>');
+  if (url.includes('pinimg.com')) throw new Error('a pin.it shell is not a Pin image');
+  return new Response('no', { status: 404 });
+}) as typeof fetch;
+const unresolved = await diagnoseDownload('pin', 'https://pin.it/no-id');
+assert.equal(unresolved.result.ok, false);
+assert(unresolved.result.error?.includes('ما نكدر نجزم إن الرابط خطأ'));
+assert(unresolved.trace.some(entry => entry.reason?.includes('no canonical Pin ID')));
+console.log('Media sources: Pinterest short-link bounce recovers same Pin image via ID-bound resource; foreign Pins and video covers rejected (mocked).');
