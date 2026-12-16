@@ -1324,6 +1324,50 @@ async function extractViaYouTubeNative(
     (await extractViaInvidious(videoId, mode, acceptAudio, deadline));
 }
 
+/** Try the public YouTube Music player for the selected ID, not a new search.
+ * Music search results can have a playable WEB_REMIX stream even when the
+ * ordinary YouTube clients report UNPLAYABLE. No cookies, keys or PO token.
+ * This path is best-effort: Music may still require login or block Workers. */
+async function extractViaYouTubeMusicAudio(videoId: string, detail?: YoutDetail): Promise<ResolvedAudioPayload | null> {
+  const version = '1.20250224.01.00';
+  try {
+    const response = await boundedFetch('https://music.youtube.com/youtubei/v1/player?prettyPrint=false', {
+      method: 'POST', signal: AbortSignal.timeout(2500),
+      headers: {
+        'Content-Type': 'application/json', 'User-Agent': BROWSER_UA,
+        'Origin': 'https://music.youtube.com', 'Referer': 'https://music.youtube.com/',
+        'X-YouTube-Client-Name': '67', 'X-YouTube-Client-Version': version
+      },
+      body: JSON.stringify({ videoId, contentCheckOk: true, racyCheckOk: true,
+        context: { client: { clientName: 'WEB_REMIX', clientVersion: version, hl: 'ar', gl: 'IQ' } } })
+    }, 2500);
+    detail?.(`WEB-REMIX HTTP ${response.status}`);
+    if (!response.ok) { await response.body?.cancel().catch(() => undefined); return null; }
+    const player: any = await response.json();
+    const status = String(player?.playabilityStatus?.status || 'unknown');
+    detail?.(`play ${/^[A-Z_]{1,32}$/.test(status) ? status.replaceAll('_', '-') : 'unknown'}`);
+    if (status !== 'OK' || player?.videoDetails?.videoId !== videoId) {
+      if (status === 'OK') detail?.('video ID missing or mismatched');
+      return null;
+    }
+    const formats: any[] = player?.streamingData?.adaptiveFormats || [];
+    const candidates = formats.filter(f => f.url && (f.itag === 140 || String(f.mimeType || '').startsWith('audio/mp4')))
+      .sort((a, b) => Number(b.itag === 140) - Number(a.itag === 140)).slice(0, 2);
+    detail?.(`audio candidates ${candidates.length}`);
+    for (const format of candidates) {
+      // The player JSON is untrusted. Never fetch an arbitrary host supplied as a media URL.
+      let url: URL;
+      try { url = new URL(String(format.url)); } catch { continue; }
+      if (url.protocol !== 'https:' || url.username || url.password ||
+          !(url.hostname === 'googlevideo.com' || url.hostname.endsWith('.googlevideo.com'))) continue;
+      const result = await probeMediaStreamOrBytes(url.toString(), { 'User-Agent': BROWSER_UA },
+        2000, 'manual', undefined, 49 * 1024 * 1024, 7000);
+      if (isYoutUploadableAudio(result?.bytes)) return { bytes: result!.bytes!, ext: 'm4a' };
+    }
+  } catch { detail?.('network-or-parse-error'); }
+  return null;
+}
+
 /** Separate stages ensure a slow native client cannot consume all mirror time. */
 async function extractViaPiped(
   videoId: string, mode: 'audio' | 'video', acceptAudio?: (bytes: Uint8Array) => boolean, deadline = Infinity,
@@ -2018,6 +2062,7 @@ export async function deliverExactYouTubeAudio(
       const result = await extractViaYouTubeNative(id, 'audio', isYoutUploadableAudio, Date.now() + 12_000, false, detail);
       return result?.bytes ? {url:result.url,bytes:result.bytes,headers:{'User-Agent':result.ua},ext:'m4a'} : null;
     }},
+    {name:'music-player', run: async detail => extractViaYouTubeMusicAudio(id, detail)},
     {name:'fak-audio', run: async detail => extractViaFakAudio(id, detail, notBefore => { fakRetryAt=notBefore; })},
     {name:'knight-audio', run: async detail => extractViaKnightAudio(id, detail)},
     {name:'piped', run: async (detail): Promise<ResolvedAudioPayload | null> => {
@@ -2067,12 +2112,12 @@ export async function deliverExactYouTubeAudio(
   };
   let prefetched: Array<Promise<Prepared>> | null = null;
   let independent: Array<Promise<Prepared>> | null = null;
-  for (let index = 0; index < 5; index++) {
+  for (let index = 0; index < 6; index++) {
     const provider = providers[index];
-    const prepared = index === 1 || index === 2
-      ? await (prefetched ||= [prepare(providers[1]), prepare(providers[2])])[index - 1]
-      : index === 3 || index === 4
-        ? await (independent ||= [prepare(providers[3]), prepare(providers[4])])[index - 3]
+    const prepared = index === 2 || index === 3
+      ? await (prefetched ||= [prepare(providers[2]), prepare(providers[3])])[index - 2]
+      : index === 4 || index === 5
+        ? await (independent ||= [prepare(providers[4]), prepare(providers[5])])[index - 4]
         : await prepare(provider);
     const result = await use(provider, prepared);
     if (result === 'sent') return 'sent';
@@ -2082,7 +2127,7 @@ export async function deliverExactYouTubeAudio(
   // result as soon as it is prepared rather than blocking on a dead SaveTube
   // before a ready OceanSaver file. A second file is never uploaded after a
   // successful or ambiguous Telegram response.
-  const cloud = new Map([5, 6].map(index => [index,
+  const cloud = new Map([6, 7].map(index => [index,
     prepare(providers[index]).then(prepared => ({ index, prepared }))] as const));
   while (cloud.size) {
     const { index, prepared } = await Promise.race(cloud.values());
